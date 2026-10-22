@@ -40,7 +40,6 @@ public final class JdyBusinessForms {
         entries.put("comprehensive-disassembly", "662df8672ff334b695e36ea7");
         entries.put("settlement", "663b3f2ee0b00783765247b2");
         entries.put("payment-application", "66f8e827c75fa95816c2bef3");
-        entries.put("price-change", "66a1feb91fcd7c001cc5682f");
         entries.put("weighing-sync", "66a20b980183b692cab589c9");
         entries.put("payee-info", "672f20b05a9cca282dabcf68");
         entries.put("supplier", "6617543cbad6f2f89103bc62");
@@ -53,6 +52,8 @@ public final class JdyBusinessForms {
         entries.put("finished-product-approval", "67b5879e92f4293f780e230c");
         entries.put("part-ledger", "67b585f3e7521f1d18cd0cf2");
         entries.put("part-approval", "67b58a467e762ba59aee19e1");
+        entries.put("recycle-certificate", "67e0ef2b8e8acbc6c372b8ba");
+        entries.put("recycle-certificate-daily", "67b59bb417b36ae3764964ca");
         ENTRY_IDS = Collections.unmodifiableMap(entries);
 
         Map<String, Map<String, String>> maps = new LinkedHashMap<>();
@@ -65,7 +66,6 @@ public final class JdyBusinessForms {
         maps.put("comprehensive-disassembly", comprehensiveDisassemblyFields());
         maps.put("settlement", settlementFields());
         maps.put("payment-application", paymentApplicationFields());
-        maps.put("price-change", priceChangeFields());
         maps.put("weighing-sync", weighingSyncFields());
         maps.put("payee-info", payeeInfoFields());
         maps.put("supplier", supplierFields());
@@ -78,7 +78,9 @@ public final class JdyBusinessForms {
         maps.put("finished-product-ledger", finishedProductLedgerFields());
         maps.put("finished-product-approval", finishedProductApprovalFields());
         maps.put("part-ledger", partLedgerFields());
-        maps.put("part-approval", partLedgerFields());
+        maps.put("part-approval", partApprovalFields());
+        maps.put("recycle-certificate", recycleCertificateFields());
+        maps.put("recycle-certificate-daily", recycleCertificateDailyFields());
         FIELD_MAPS = Collections.unmodifiableMap(maps);
     }
 
@@ -259,6 +261,15 @@ public final class JdyBusinessForms {
         m.put("综合拆解人员", "disassembler");
         m.put("车辆型号", "vehicleModel");
         m.put("车辆照片", "photos");
+        m.put("撕碎料", "shreddedMaterial");
+        m.put("废钢", "scrapSteel");
+        m.put("底盘料", "chassisMaterial");
+        m.put("铜线", "copperWire");
+        m.put("铝件", "aluminumParts");
+        m.put("塑料", "plastic");
+        m.put("小件", "smallParts");
+        m.put("橡胶", "rubber");
+        m.put("其他", "other");
         m.put("价格", "price");
         return withSys(m);
     }
@@ -319,42 +330,10 @@ public final class JdyBusinessForms {
         m.put("收款账号2", "payeeAccount2");
         m.put("开户行2", "bankName2");
         m.put("银行账号2", "bankAccount2");
+        m.put("图片", "images");
+        m.put("附件", "attachments");
         m.put("付款事由", "paymentReason");
-        m.put("流程状态", "processStatus");
-        m.put("当前节点", "currentNode");
-        m.put("当前负责人", "currentHandler");
-        return withSys(m);
-    }
-
-    private static Map<String, String> priceChangeFields() {
-        Map<String, String> m = new LinkedHashMap<>();
-        m.put("编号", "code");
-        m.put("回车日期", "returnDate");
-        m.put("过磅日期", "weighDate");
-        m.put("车牌号", "plateNumber");
-        m.put("车辆类型", "vehicleType");
-        m.put("车辆型号", "vehicleModel");
-        m.put("供应商", "supplier");
-        m.put("业务员", "salesperson");
-        m.put("回车地", "returnLocation");
-        m.put("吨位", "tonnage");
-        m.put("铁", "iron");
-        m.put("铝", "aluminum");
-        m.put("三元", "ternary");
-        m.put("电瓶", "battery");
-        m.put("公斤差", "kgDiff");
-        m.put("扣净重", "deductNetWeight");
-        m.put("扣电瓶", "deductBattery");
-        m.put("车况较好", "goodCondition");
-        m.put("扣两厢", "deductTwoBox");
-        m.put("扣面包斗斗", "deductBreadBox");
-        m.put("扣铁圈", "deductIronRing");
-        m.put("扣柴油", "deductDiesel");
-        m.put("自送", "selfDelivery");
-        m.put("扣小件", "deductSmallParts");
-        m.put("单价", "unitPrice");
-        m.put("总价", "totalPrice");
-        m.put("备注", "remark");
+        m.put("付款回执单", "paymentReceipt");
         m.put("流程状态", "processStatus");
         m.put("当前节点", "currentNode");
         m.put("当前负责人", "currentHandler");
@@ -448,7 +427,9 @@ public final class JdyBusinessForms {
         Map<String, String> m = new LinkedHashMap<>();
         m.put("编号", "code");
         m.put("出货日期", "deliveryDate");
+        m.put("出库日期", "deliveryDate");
         m.put("过磅同步日期", "syncDate");
+        m.put("过磅司称日期", "syncDate");
         m.put("车号", "carNo");
         m.put("收货单位", "receiver");
         m.put("仓库", "warehouse");
@@ -469,13 +450,16 @@ public final class JdyBusinessForms {
         m.put("出库吨重", "outWeight");
         m.put("实际到账金额", "actualAmount");
         m.put("情况说明", "remark");
-        // 简道云英文控件名兜底（widget_schema 未刷新时）
+        // 简道云英文/控件名兜底（widget_schema 未刷新时直接从 raw_data 取值）
         m.put("number", "code");
         m.put("ales_date", "deliveryDate");
         m.put("sales_date", "deliveryDate");
+        m.put("_widget_1718847085783", "syncDate");
         m.put("receiving_unit", "receiver");
         m.put("category", "productName");
         m.put("car_number", "carNo");
+        m.put("_widget_1730183130200", "warehouse");
+        m.put("_widget_1721894434076", "model");
         m.put("gross_weight", "grossWeight");
         m.put("tare_weight", "tareWeight");
         m.put("net_weight", "netWeight");
@@ -484,18 +468,22 @@ public final class JdyBusinessForms {
         m.put("total_price", "totalPrice");
         m.put("collection_situation", "paymentStatus");
         m.put("telephone", "contact");
+        m.put("_widget_1747795452009", "outWeight");
+        m.put("_widget_1747795452010", "actualAmount");
+        m.put("mark", "remark");
         return withSys(m);
     }
 
+    /** 成品销售审批单：含磅单号/流程状态，控件名与台账略有差异 */
     private static Map<String, String> finishedProductApprovalFields() {
-        return finishedProductLedgerFields();
-    }
-
-    private static Map<String, String> partLedgerFields() {
         Map<String, String> m = new LinkedHashMap<>();
         m.put("编号", "code");
         m.put("出货日期", "deliveryDate");
+        m.put("出库日期", "deliveryDate");
+        m.put("磅单号", "poundNo");
+        m.put("提单号", "poundNo");
         m.put("过磅同步日期", "syncDate");
+        m.put("过磅司称日期", "syncDate");
         m.put("车号", "carNo");
         m.put("收货单位", "receiver");
         m.put("仓库", "warehouse");
@@ -505,7 +493,70 @@ public final class JdyBusinessForms {
         m.put("皮重", "tareWeight");
         m.put("净重", "netWeight");
         m.put("合同编号", "contractNo");
+        m.put("单价 (RMB/吨含税)", "unitPrice");
+        m.put("单价 (RMB/吨不含税)", "unitPrice");
         m.put("单价", "unitPrice");
+        m.put("总价 （含税）", "totalPrice");
+        m.put("总价", "totalPrice");
+        m.put("客户", "customer");
+        m.put("地址", "address");
+        m.put("联系方式", "contact");
+        m.put("回款情况", "paymentStatus");
+        m.put("出库吨重", "outWeight");
+        m.put("时间到账金额", "timeAmount");
+        m.put("实际到账金额", "timeAmount");
+        m.put("情况说明", "remark");
+        m.put("图片", "image");
+        m.put("附件", "attachment");
+        m.put("流程状态", "processStatus");
+        m.put("当前节点", "currentNode");
+        m.put("当前负责人", "currentHandler");
+        // 简道云控件名兜底（API 实测：entry 67b5879e92f4293f780e230c）
+        m.put("number", "code");
+        m.put("ales_date", "deliveryDate");
+        m.put("sales_date", "deliveryDate");
+        m.put("_widget_1779435072760", "poundNo");
+        m.put("_widget_1718847085783", "syncDate");
+        m.put("car_number", "carNo");
+        m.put("receiving_unit", "receiver");
+        m.put("_widget_1730183130200", "warehouse");
+        m.put("category", "productName");
+        m.put("_widget_1721894434076", "model");
+        m.put("gross_weight", "grossWeight");
+        m.put("tare_weight", "tareWeight");
+        m.put("net_weight", "netWeight");
+        m.put("contract_number", "contractNo");
+        m.put("unit_price", "unitPrice");
+        m.put("total_price", "totalPrice");
+        m.put("telephone", "contact");
+        m.put("collection_situation", "paymentStatus");
+        m.put("_widget_1747794480789", "outWeight");
+        m.put("_widget_1747794480790", "timeAmount");
+        m.put("mark", "remark");
+        m.put("_widget_1739950030613", "image");
+        m.put("_widget_1739950030614", "attachment");
+        return withSys(m);
+    }
+
+    private static Map<String, String> partLedgerFields() {
+        Map<String, String> m = new LinkedHashMap<>();
+        m.put("编号", "code");
+        m.put("出货日期", "deliveryDate");
+        m.put("出库日期", "deliveryDate");
+        m.put("过磅同步日期", "syncDate");
+        m.put("过磅司称日期", "syncDate");
+        m.put("车号", "carNo");
+        m.put("收货单位", "receiver");
+        m.put("仓库", "warehouse");
+        m.put("品名", "productName");
+        m.put("型号", "model");
+        m.put("毛重", "grossWeight");
+        m.put("皮重", "tareWeight");
+        m.put("净重", "netWeight");
+        m.put("合同编号", "contractNo");
+        m.put("单价 (RMB/吨不含税)", "unitPrice");
+        m.put("单价", "unitPrice");
+        m.put("总价 （含税）", "totalPrice");
         m.put("总价", "totalPrice");
         m.put("客户", "customer");
         m.put("地址", "address");
@@ -514,20 +565,134 @@ public final class JdyBusinessForms {
         m.put("出库吨重", "outWeight");
         m.put("实际到账金额", "actualAmount");
         m.put("情况说明", "remark");
+        // 简道云控件名兜底（API 实测：entry 67b585f3e7521f1d18cd0cf2）
         m.put("number", "code");
         m.put("ales_date", "deliveryDate");
         m.put("sales_date", "deliveryDate");
-        m.put("receiving_unit", "receiver");
-        m.put("category", "productName");
+        m.put("_widget_1718847085783", "syncDate");
         m.put("car_number", "carNo");
+        m.put("receiving_unit", "receiver");
+        m.put("_widget_1730183130200", "warehouse");
+        m.put("category", "productName");
+        m.put("_widget_1721894434076", "model");
         m.put("gross_weight", "grossWeight");
         m.put("tare_weight", "tareWeight");
         m.put("net_weight", "netWeight");
         m.put("contract_number", "contractNo");
         m.put("unit_price", "unitPrice");
         m.put("total_price", "totalPrice");
-        m.put("collection_situation", "paymentStatus");
         m.put("telephone", "contact");
+        m.put("collection_situation", "paymentStatus");
+        m.put("_widget_1747795479048", "outWeight");
+        m.put("_widget_1747795479049", "actualAmount");
+        m.put("mark", "remark");
+        return withSys(m);
+    }
+
+    /** 配件销售审批单1：与台账字段相近，出库吨重/到账金额控件不同，另含图片附件与流程 */
+    private static Map<String, String> partApprovalFields() {
+        Map<String, String> m = new LinkedHashMap<>();
+        m.put("编号", "code");
+        m.put("出货日期", "deliveryDate");
+        m.put("出库日期", "deliveryDate");
+        m.put("过磅同步日期", "syncDate");
+        m.put("过磅司称日期", "syncDate");
+        m.put("车号", "carNo");
+        m.put("收货单位", "receiver");
+        m.put("仓库", "warehouse");
+        m.put("品名", "productName");
+        m.put("型号", "model");
+        m.put("毛重", "grossWeight");
+        m.put("皮重", "tareWeight");
+        m.put("净重", "netWeight");
+        m.put("合同编号", "contractNo");
+        m.put("单价 (RMB/吨不含税)", "unitPrice");
+        m.put("单价", "unitPrice");
+        m.put("总价 （不含税）", "totalPrice");
+        m.put("总价 （含税）", "totalPrice");
+        m.put("总价", "totalPrice");
+        m.put("客户", "customer");
+        m.put("地址", "address");
+        m.put("联系方式", "contact");
+        m.put("回款情况", "paymentStatus");
+        m.put("出库吨重", "outWeight");
+        m.put("实际到账金额", "actualAmount");
+        m.put("情况说明", "remark");
+        m.put("图片", "image");
+        m.put("附件", "attachment");
+        m.put("流程状态", "processStatus");
+        m.put("当前节点", "currentNode");
+        m.put("当前负责人", "currentHandler");
+        // 简道云控件名兜底（API 实测：entry 67b58a467e762ba59aee19e1）
+        m.put("number", "code");
+        m.put("ales_date", "deliveryDate");
+        m.put("sales_date", "deliveryDate");
+        m.put("_widget_1718847085783", "syncDate");
+        m.put("car_number", "carNo");
+        m.put("receiving_unit", "receiver");
+        m.put("_widget_1730183130200", "warehouse");
+        m.put("category", "productName");
+        m.put("_widget_1721894434076", "model");
+        m.put("gross_weight", "grossWeight");
+        m.put("tare_weight", "tareWeight");
+        m.put("net_weight", "netWeight");
+        m.put("contract_number", "contractNo");
+        m.put("unit_price", "unitPrice");
+        m.put("total_price", "totalPrice");
+        m.put("telephone", "contact");
+        m.put("collection_situation", "paymentStatus");
+        m.put("_widget_1747794392997", "outWeight");
+        m.put("_widget_1747794392998", "actualAmount");
+        m.put("mark", "remark");
+        m.put("_widget_1739950030613", "image");
+        m.put("_widget_1739950030614", "attachment");
+        return withSys(m);
+    }
+
+    /** 手续-回收证明（单车明细） */
+    private static Map<String, String> recycleCertificateFields() {
+        Map<String, String> m = new LinkedHashMap<>();
+        m.put("编号", "no");
+        m.put("销户/议价", "closeOrNegotiate");
+        m.put("过磅日期", "weighDate");
+        m.put("车牌号", "plateNo");
+        m.put("回车日期", "returnDate");
+        m.put("车辆类型", "vehicleType");
+        m.put("车辆型号", "vehicleModel");
+        m.put("供应商", "supplier");
+        m.put("业务员", "salesperson");
+        m.put("回车地", "returnPlace");
+        m.put("吨位", "tonnage");
+        m.put("压扁", "flatten");
+        m.put("营运", "operation");
+        m.put("B 级", "bLevel");
+        m.put("B级", "bLevel");
+        m.put("铁", "iron");
+        m.put("铝", "aluminum");
+        m.put("三元", "ternary");
+        m.put("电瓶", "battery");
+        m.put("备注", "remark");
+        m.put("注销单", "cancelForm");
+        m.put("注销单备注", "cancelFormRemark");
+        m.put("移交手续", "handover");
+        m.put("移交手续备注", "handoverRemark");
+        m.put("回收证明", "recycleCert");
+        m.put("回收证明状态", "recycleCert");
+        m.put("回收证明编号", "recycleCertNo");
+        m.put("回收证明备注", "recycleCertNo");
+        return withSys(m);
+    }
+
+    /** 手续-山西华成攒碳回收证明台账（按日汇总） */
+    private static Map<String, String> recycleCertificateDailyFields() {
+        Map<String, String> m = new LinkedHashMap<>();
+        m.put("日期", "date");
+        m.put("回收证明领取数量", "received");
+        m.put("回收证明开具数量", "issued");
+        m.put("作废数量", "voided");
+        m.put("其他", "other");
+        m.put("回收证明未开具数", "unissued");
+        m.put("备注", "remark");
         return withSys(m);
     }
 }

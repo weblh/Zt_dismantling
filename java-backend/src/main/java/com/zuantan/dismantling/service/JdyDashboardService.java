@@ -5,6 +5,7 @@ import com.zuantan.dismantling.dto.JdyStatusResponse;
 import com.zuantan.dismantling.mapper.JdyFormDataMapper;
 import com.zuantan.dismantling.mapper.JdyPricingFormDataMapper;
 import com.zuantan.dismantling.util.JdyBusinessForms;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -71,6 +72,7 @@ public class JdyDashboardService {
     private final JdyBusinessDataService jdyBusinessDataService;
     private final JdySyncService jdySyncService;
     private final JdyMirrorStoreService jdyMirrorStoreService;
+    private final JdbcTemplate jdbcTemplate;
 
     private static final long DASHBOARD_CACHE_TTL_MS = 120_000L;
     private final ConcurrentHashMap<String, CachedDashboard> dashboardCache = new ConcurrentHashMap<>();
@@ -81,29 +83,58 @@ public class JdyDashboardService {
                                JdyPricingFormDataMapper jdyPricingFormDataMapper,
                                JdyBusinessDataService jdyBusinessDataService,
                                JdySyncService jdySyncService,
-                               JdyMirrorStoreService jdyMirrorStoreService) {
+                               JdyMirrorStoreService jdyMirrorStoreService,
+                               JdbcTemplate jdbcTemplate) {
         this.jdyFormDataMapper = jdyFormDataMapper;
         this.jdyPricingFormDataMapper = jdyPricingFormDataMapper;
         this.jdyBusinessDataService = jdyBusinessDataService;
         this.jdySyncService = jdySyncService;
         this.jdyMirrorStoreService = jdyMirrorStoreService;
+        this.jdbcTemplate = jdbcTemplate;
     }
 
     /**
-     * 业务一览看板。简道云镜像表已下线，返回空结构供前端兜底展示。
+     * 业务一览看板：基于本地业务表（jdy_form_data / 议价表）聚合。
      */
     public Map<String, Object> getBusinessOverview(Integer year, String startDate, String endDate) {
         DateRange range = resolveDashboardRange(year, startDate, endDate);
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("title", "华成攒碳汽车拆解有限公司业务一览");
-        result.put("year", range.year);
-        result.put("rangeLabel", range.label);
-        result.put("rows", new ArrayList<>());
-        result.put("dataSource", "empty");
-        result.put("sources", new ArrayList<>());
-        result.put("jdyStatus", offlineStatus());
-        result.put("message", "简道云镜像已下线");
-        return result;
+        String cacheKey = dashboardCacheKey("overview", range);
+        Map<String, Object> cached = getCachedDashboard(cacheKey);
+        if (cached != null) {
+            return cached;
+        }
+
+        requestRowCache.set(new HashMap<>());
+        try {
+            LocalDate today = LocalDate.now(ZONE);
+            LocalDate monthStart = today.withDayOfMonth(1);
+            LocalDate monthEnd = monthStart.plusMonths(1);
+            LocalDate dayStart = today;
+            LocalDate dayEnd = today.plusDays(1);
+            List<Map<String, Object>> rows = buildStageOverviewRows(range, monthStart, monthEnd, dayStart, dayEnd);
+
+            List<Map<String, Object>> sources = new ArrayList<>();
+            for (JdyBusinessForms.AppSource source : JdyBusinessForms.dashboardSources()) {
+                Map<String, Object> item = new LinkedHashMap<>();
+                item.put("label", source.getLabel());
+                item.put("code", source.getCode());
+                item.put("appId", source.getAppId());
+                sources.add(item);
+            }
+
+            Map<String, Object> result = new LinkedHashMap<>();
+            result.put("title", "华成攒碳汽车拆解有限公司业务一览");
+            result.put("year", range.year);
+            result.put("rangeLabel", range.label);
+            result.put("rows", rows);
+            result.put("dataSource", "local");
+            result.put("sources", sources);
+            result.put("jdyStatus", liteLocalStatus(estimateLocalDataCount()));
+            putCachedDashboard(cacheKey, result);
+            return result;
+        } finally {
+            requestRowCache.remove();
+        }
     }
 
     public void clearDashboardCache() {
@@ -125,78 +156,9 @@ public class JdyDashboardService {
     }
 
     /**
-     * 数字化可视大屏。简道云镜像表已下线，返回空结构供前端兜底展示。
+     * 数字化可视大屏：基于本地业务表（收货/入库/拆解/销售台账等）聚合。
      */
     public Map<String, Object> getDigitalDashboard(Integer year, String startDate, String endDate) {
-        DateRange range = resolveDashboardRange(year, startDate, endDate);
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("kpiCards", new ArrayList<>());
-        result.put("productionTrend", new ArrayList<>());
-        result.put("productionSummary", emptyProductionSummary());
-        result.put("staffRanking", new ArrayList<>());
-        result.put("staffRankingMonth", new ArrayList<>());
-        result.put("staffRankingYear", new ArrayList<>());
-        result.put("negotiationStats", emptyNegotiationStats());
-        result.put("sourcePeriodStats", null);
-        result.put("salesSummary", emptySalesSummary());
-        result.put("partStats", emptyPartStats());
-        result.put("salesTrend", new ArrayList<>());
-        result.put("activities", new ArrayList<>());
-        result.put("year", range.year);
-        result.put("rangeLabel", range.label);
-        result.put("startDate", range.start == null ? null : DATE_FMT.format(range.start));
-        result.put("endDate", range.endExclusive == null ? null : DATE_FMT.format(range.endExclusive.minusDays(1)));
-        result.put("dataSource", "empty");
-        result.put("jdyStatus", offlineStatus());
-        result.put("message", "简道云镜像已下线");
-        return result;
-    }
-
-    private JdyStatusResponse offlineStatus() {
-        JdyStatusResponse status = new JdyStatusResponse();
-        status.setConfigured(false);
-        status.setFormCount(0);
-        status.setDataCount(0);
-        status.setScheduledEnabled(false);
-        status.setMessage("简道云镜像已下线");
-        return status;
-    }
-
-    private Map<String, Object> emptyProductionSummary() {
-        Map<String, Object> m = new LinkedHashMap<>();
-        m.put("totalReceipt", 0);
-        m.put("totalDisassembly", 0);
-        m.put("totalWeight", 0);
-        m.put("avgPrice", 0);
-        return m;
-    }
-
-    private Map<String, Object> emptyNegotiationStats() {
-        Map<String, Object> m = new LinkedHashMap<>();
-        m.put("negotiated", 0);
-        m.put("cancelled", 0);
-        m.put("total", 0);
-        m.put("negotiatedRatio", 0);
-        return m;
-    }
-
-    private Map<String, Object> emptySalesSummary() {
-        Map<String, Object> m = new LinkedHashMap<>();
-        m.put("monthAmount", 0);
-        m.put("yearAmount", 0);
-        return m;
-    }
-
-    private Map<String, Object> emptyPartStats() {
-        Map<String, Object> m = new LinkedHashMap<>();
-        m.put("yearAmount", 0);
-        m.put("monthAmount", 0);
-        return m;
-    }
-
-    /** 保留原聚合实现供后续切换本地数据源时参考；当前不再调用。 */
-    @SuppressWarnings("unused")
-    private Map<String, Object> getDigitalDashboardLegacy(Integer year, String startDate, String endDate) {
         DateRange range = resolveDashboardRange(year, startDate, endDate);
         String cacheKey = dashboardCacheKey("digital", range);
         Map<String, Object> cached = getCachedDashboard(cacheKey);
@@ -220,7 +182,6 @@ public class JdyDashboardService {
         LocalDate monthStart = today.withDayOfMonth(1);
         LocalDate monthEnd = monthStart.plusMonths(1);
 
-        List<Map<String, Object>> kpiCards = new ArrayList<>();
         CountWithSources receiptCs = countBizDetailed("receipt", range.start, range.endExclusive);
         CountWithSources inboundCs = countBizDetailed("scrapped-vehicle", range.start, range.endExclusive);
         CountWithSources disassemblyCs = countBizDetailed("disassembly", range.start, range.endExclusive);
@@ -228,40 +189,66 @@ public class JdyDashboardService {
         long totalInbound = inboundCs.total;
         long totalDisassembly = disassemblyCs.total;
         double totalTonnage = sumTonnage(range.start, range.endExclusive);
-        // 成品销售台账：收车 + 议价双应用合计
         AmountWithSources salesCs = sumLedgerAmountDetailed(range.start, range.endExclusive);
         double totalSales = salesCs.total;
 
-        LocalDate monthSalesStart = intersectStart(monthStart, range.start);
-        LocalDate monthSalesEnd = intersectEnd(monthEnd, range.endExclusive);
-        LocalDate yearSalesStart = intersectStart(yearStart, range.start);
-        LocalDate yearSalesEnd = intersectEnd(yearEnd, range.endExclusive);
-        double monthSales = sumLedgerAmount(monthSalesStart, monthSalesEnd);
-        double yearSales = sumLedgerAmount(yearSalesStart, yearSalesEnd);
+        // 放油 / 拆解 / 综合拆解：与顶部筛选区间一致
+        CountWithSources oilCs = countBizDetailed("pick-top-photo", range.start, range.endExclusive);
+        CountWithSources stageDisassemblyCs = countBizDetailed("disassembly", range.start, range.endExclusive);
+        CountWithSources comprehensiveCs = countBizDetailed("comprehensive-disassembly", range.start, range.endExclusive);
 
-        // KPI：累计入库左第一；已去掉库存总价；销售金额暂按双源合计（议价数据不完整时先维持现状）
-        kpiCards.add(kpiWithSources("累计入库车辆", totalInbound, "辆",
-                "过磅 " + round1(totalTonnage) + " 吨", "#00b894", "scrapped-vehicle", inboundCs.bySource));
-        kpiCards.add(kpiWithSources("累计收货车辆", totalReceipt, "辆",
-                range.label + " " + totalReceipt + " 辆", "#00d9ff", "receipt", receiptCs.bySource));
-        kpiCards.add(kpiWithSources("累计拆解车辆", totalDisassembly, "辆",
-                range.label + " " + totalDisassembly + " 辆", "#6c5ce7", "disassembly", disassemblyCs.bySource));
-        Map<String, Object> salesKpi = kpiWithSources("累计销售金额", roundWan(totalSales), "万元",
-                "本月 " + roundWan(monthSales) + " 万 · 本年 " + roundWan(yearSales) + " 万",
+        double calendarMonthSales = sumSalesLineAmount("finished", monthStart, monthEnd);
+        double yearSales = range.start == null
+                ? totalSales
+                : sumSalesLineAmount("finished", yearStart, yearEnd);
+
+        // 对比口径：主值=筛选区间；次值=本年（全部时次值也用全部）
+        // 筛选为「今年」时主值改用自然月，便于本月/本年对照
+        LocalDate compareStart = range.start == null ? null : yearStart;
+        LocalDate compareEnd = range.start == null ? null : yearEnd;
+        boolean yearView = isCalendarYearRange(range, yearStart, yearEnd);
+        LocalDate primaryStart = yearView ? monthStart : range.start;
+        LocalDate primaryEnd = yearView ? monthEnd : range.endExclusive;
+        double monthSales = yearView ? calendarMonthSales : totalSales;
+
+        List<Map<String, Object>> kpiCards = new ArrayList<>();
+        kpiCards.add(kpiWithSources("入库车辆", totalInbound, "辆",
+                range.label + " · 过磅 " + round1(totalTonnage) + " 吨",
+                "#00b894", "scrapped-vehicle", inboundCs.bySource));
+        kpiCards.add(kpiWithSources("收货车辆", totalReceipt, "辆",
+                range.label,
+                "#00d9ff", "receipt", receiptCs.bySource));
+        kpiCards.add(kpiWithSources("拆解车辆", totalDisassembly, "辆",
+                range.label,
+                "#6c5ce7", "disassembly", disassemblyCs.bySource));
+        Map<String, Object> salesKpi = kpiWithSources("销售金额", roundWan(totalSales), "万元",
+                "本月 " + roundWan(calendarMonthSales) + " 万 · 本年 " + roundWan(yearSales) + " 万",
                 "#fdcb6e", "finished-product-ledger", salesCs.bySource);
-        salesKpi.put("monthValue", roundWan(monthSales));
+        salesKpi.put("monthValue", roundWan(calendarMonthSales));
         salesKpi.put("yearValue", roundWan(yearSales));
         kpiCards.add(salesKpi);
+        kpiCards.add(kpiWithSources("放油", oilCs.total, "辆",
+                range.label,
+                "#4ea1e8", "pick-top-photo", oilCs.bySource));
+        kpiCards.add(kpiWithSources("拆解", stageDisassemblyCs.total, "辆",
+                range.label,
+                "#6ec6ff", "disassembly", stageDisassemblyCs.bySource));
+        kpiCards.add(kpiWithSources("综合拆解", comprehensiveCs.total, "辆",
+                range.label,
+                "#9ec0e6", "comprehensive-disassembly", comprehensiveCs.bySource));
 
-        List<Map<String, Object>> productionTrend = buildProductionTrend(range, 8);
-        Map<String, Object> productionSummary = buildProductionSummary(productionTrend, totalTonnage);
+        List<Map<String, Object>> productionTrend = buildProductionTrendFast(range, 8);
+        Map<String, Object> productionSummary = buildProductionSummaryLite(productionTrend, totalTonnage);
         List<Map<String, Object>> staffRankingMonth = buildStaffRanking(monthStart, monthEnd);
-        List<Map<String, Object>> staffRankingYear = buildStaffRanking(yearStart, yearEnd);
-        Map<String, Object> negotiationStats = buildNegotiationStats(range.start, range.endExclusive);
-        Map<String, Object> sourcePeriodStats = buildSourcePeriodStats(yearStart, yearEnd, monthStart, monthEnd);
-        Map<String, Object> salesSummary = buildSalesSummary(monthSales, yearSales, monthSalesStart, monthSalesEnd,
-                yearSalesStart, yearSalesEnd);
-        Map<String, Object> partStats = buildPartSalesStats(yearStart, yearEnd, monthStart, monthEnd);
+        List<Map<String, Object>> staffRankingYear = buildStaffRanking(
+                compareStart == null ? null : yearStart,
+                compareEnd == null ? null : yearEnd);
+        Map<String, Object> sourcePeriodStats = buildSourcePeriodStats(
+                compareStart, compareEnd, primaryStart, primaryEnd);
+        Map<String, Object> salesSummary = buildSalesSummaryLite(monthSales, yearSales, primaryStart, primaryEnd,
+                compareStart, compareEnd, salesCs.bySource);
+        Map<String, Object> partStats = buildPartSalesStats(
+                compareStart, compareEnd, primaryStart, primaryEnd);
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("kpiCards", kpiCards);
@@ -270,22 +257,227 @@ public class JdyDashboardService {
         result.put("staffRanking", staffRankingMonth);
         result.put("staffRankingMonth", staffRankingMonth);
         result.put("staffRankingYear", staffRankingYear);
-        result.put("negotiationStats", negotiationStats);
+        result.put("negotiationStats", emptyNegotiationLite());
         result.put("sourcePeriodStats", sourcePeriodStats);
         result.put("salesSummary", salesSummary);
         result.put("partStats", partStats);
-        // 产品入库分析 / 出入库对比 / 库存总价 / 仓库库存：按需求下线，不再返回
-        result.put("salesTrend", buildSalesTrendFromLedger(range, 8));
-        result.put("activities", buildActivities(range.start, range.endExclusive));
+        result.put("salesTrend", buildSalesTrendFast(range, 8));
+        result.put("activities", new ArrayList<>());
         result.put("year", y);
         result.put("rangeLabel", range.label);
         result.put("startDate", range.start == null ? null : DATE_FMT.format(range.start));
         result.put("endDate", range.endExclusive == null ? null : DATE_FMT.format(range.endExclusive.minusDays(1)));
-        result.put("dataSource", "jdy");
-        result.put("jdyStatus", jdySyncService.getStatus());
-        persistSnapshot("digital", y, result);
+        result.put("dataSource", "local");
+        long localRows = estimateLocalDataCount();
+        result.put("localDataCount", localRows);
+        result.put("jdyStatus", liteLocalStatus(localRows));
         putCachedDashboard(cacheKey, result);
         return result;
+    }
+
+    /** 业务环节一览：累计(=筛选区间) / 月度 / 今日 × 收货查验入库放油拆解综合拆解 */
+    private List<Map<String, Object>> buildStageOverviewRows(DateRange range,
+                                                             LocalDate monthStart, LocalDate monthEnd,
+                                                             LocalDate dayStart, LocalDate dayEnd) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        rows.add(buildOverviewRow("累计", range.start, range.endExclusive, "累计"));
+        rows.add(buildOverviewRow("月度", monthStart, monthEnd, "月度"));
+        rows.add(buildOverviewRow("今日", dayStart, dayEnd, "今日"));
+        return rows;
+    }
+
+    /** 本地库业务行数：优先 information_schema 估算（毫秒级），避免对 jdy_form_data 全表 COUNT。 */
+    private volatile long cachedLocalDataCount = -1L;
+    private volatile long cachedLocalDataCountAtMs = 0L;
+    private static final long LOCAL_DATA_COUNT_TTL_MS = 600_000L;
+
+    private long estimateLocalDataCount() {
+        long now = System.currentTimeMillis();
+        if (cachedLocalDataCount >= 0 && now - cachedLocalDataCountAtMs < LOCAL_DATA_COUNT_TTL_MS) {
+            return cachedLocalDataCount;
+        }
+        long total = 0L;
+        try {
+            Long formRows = jdbcTemplate.queryForObject(
+                    "SELECT COALESCE(TABLE_ROWS, 0) FROM information_schema.TABLES "
+                            + "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'jdy_form_data'",
+                    Long.class);
+            Long pricingRows = jdbcTemplate.queryForObject(
+                    "SELECT COALESCE(TABLE_ROWS, 0) FROM information_schema.TABLES "
+                            + "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'jdy_pricing_form_data'",
+                    Long.class);
+            total = (formRows == null ? 0L : formRows) + (pricingRows == null ? 0L : pricingRows);
+            // 估算为 0 时再兜底精确计数（空库或统计未刷新）
+            if (total <= 0L) {
+                Long exactForm = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM jdy_form_data", Long.class);
+                Long exactPricing = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM jdy_pricing_form_data", Long.class);
+                total = (exactForm == null ? 0L : exactForm) + (exactPricing == null ? 0L : exactPricing);
+            }
+        } catch (Exception ignored) {
+            total = Math.max(cachedLocalDataCount, 0L);
+        }
+        cachedLocalDataCount = total;
+        cachedLocalDataCountAtMs = now;
+        return total;
+    }
+
+    private JdyStatusResponse liteLocalStatus(long localRows) {
+        JdyStatusResponse status = new JdyStatusResponse();
+        status.setConfigured(true);
+        status.setFormCount(0);
+        status.setDataCount((int) Math.min(Math.max(localRows, 0), Integer.MAX_VALUE));
+        status.setScheduledEnabled(false);
+        status.setMessage("本地业务数据");
+        return status;
+    }
+
+    private Map<String, Object> buildSalesSummaryLite(double monthSales, double yearSales,
+                                                      LocalDate monthStart, LocalDate monthEnd,
+                                                      LocalDate yearStart, LocalDate yearEnd,
+                                                      List<Map<String, Object>> yearBySource) {
+        Map<String, Object> summary = new LinkedHashMap<>();
+        summary.put("monthAmount", Math.round(monthSales));
+        summary.put("yearAmount", Math.round(yearSales));
+        summary.put("monthWan", roundWan(monthSales));
+        summary.put("yearWan", roundWan(yearSales));
+        summary.put("monthCount", countSalesLine("finished", monthStart, monthEnd));
+        summary.put("yearCount", countSalesLine("finished", yearStart, yearEnd));
+        summary.put("monthBySource", new ArrayList<>());
+        summary.put("yearBySource", yearBySource == null ? new ArrayList<>() : yearBySource);
+        return summary;
+    }
+
+    private Map<String, Object> buildProductionSummaryLite(List<Map<String, Object>> trend, double totalTonnage) {
+        long totalReceipt = trend.stream()
+                .mapToLong(m -> ((Number) m.get("receipt")).longValue())
+                .sum();
+        long totalDisassembly = trend.stream()
+                .mapToLong(m -> ((Number) m.get("disassembly")).longValue())
+                .sum();
+        Map<String, Object> summary = new LinkedHashMap<>();
+        summary.put("totalReceipt", totalReceipt);
+        summary.put("totalDisassembly", totalDisassembly);
+        summary.put("totalWeight", round1(totalTonnage));
+        summary.put("avgPrice", 0);
+        return summary;
+    }
+
+    /** 近 N 月趋势：各 1 条 GROUP BY，避免按月循环扫表。 */
+    private List<Map<String, Object>> buildProductionTrendFast(DateRange range, int maxMonths) {
+        YearMonth endMonth = range.endExclusive == null
+                ? YearMonth.now(ZONE)
+                : YearMonth.from(range.endExclusive.minusDays(1));
+        YearMonth nowMonth = YearMonth.now(ZONE);
+        if (endMonth.isAfter(nowMonth)) {
+            endMonth = nowMonth;
+        }
+        YearMonth startMonth = endMonth.minusMonths(maxMonths - 1L);
+        if (range.start != null && YearMonth.from(range.start).isAfter(startMonth)) {
+            startMonth = YearMonth.from(range.start);
+        }
+        LocalDate start = startMonth.atDay(1);
+        LocalDate endExclusive = endMonth.plusMonths(1).atDay(1);
+        if (range.endExclusive != null && endExclusive.isAfter(range.endExclusive)) {
+            endExclusive = range.endExclusive;
+        }
+
+        Map<String, Long> receiptByMonth = countBizByMonth("receipt", start, endExclusive);
+        Map<String, Long> disassemblyByMonth = countBizByMonth("disassembly", start, endExclusive);
+        Map<String, Double> weightByMonth = sumTonnageByMonth(start, endExclusive);
+
+        List<Map<String, Object>> trend = new ArrayList<>();
+        YearMonth cursor = startMonth;
+        while (!cursor.isAfter(endMonth)) {
+            String key = cursor.toString();
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("month", cursor.getMonthValue() + "月");
+            item.put("receipt", receiptByMonth.getOrDefault(key, 0L));
+            item.put("disassembly", disassemblyByMonth.getOrDefault(key, 0L));
+            item.put("weight", round1(weightByMonth.getOrDefault(key, 0.0)));
+            trend.add(item);
+            cursor = cursor.plusMonths(1);
+        }
+        return trend;
+    }
+
+    private List<Map<String, Object>> buildSalesTrendFast(DateRange range, int maxMonths) {
+        YearMonth endMonth = range.endExclusive == null
+                ? YearMonth.now(ZONE)
+                : YearMonth.from(range.endExclusive.minusDays(1));
+        YearMonth nowMonth = YearMonth.now(ZONE);
+        if (endMonth.isAfter(nowMonth)) {
+            endMonth = nowMonth;
+        }
+        YearMonth startMonth = endMonth.minusMonths(maxMonths - 1L);
+        if (range.start != null && YearMonth.from(range.start).isAfter(startMonth)) {
+            startMonth = YearMonth.from(range.start);
+        }
+        LocalDate start = startMonth.atDay(1);
+        LocalDate endExclusive = endMonth.plusMonths(1).atDay(1);
+        if (range.endExclusive != null && endExclusive.isAfter(range.endExclusive)) {
+            endExclusive = range.endExclusive;
+        }
+
+        String sql = "SELECT DATE_FORMAT(biz_date,'%Y-%m') AS ym, "
+                + "COALESCE(SUM(total_price),0) AS amount, COUNT(*) AS cnt "
+                + "FROM v_sales_line WHERE sales_type = 'finished' "
+                + "AND biz_date >= ? AND biz_date < ? "
+                + "GROUP BY DATE_FORMAT(biz_date,'%Y-%m')";
+        Map<String, Map<String, Object>> byMonth = new HashMap<>();
+        for (Map<String, Object> row : jdbcTemplate.queryForList(sql, DATE_FMT.format(start), DATE_FMT.format(endExclusive))) {
+            byMonth.put(String.valueOf(row.get("ym")), row);
+        }
+
+        List<Map<String, Object>> trend = new ArrayList<>();
+        YearMonth cursor = startMonth;
+        while (!cursor.isAfter(endMonth)) {
+            String key = cursor.toString();
+            Map<String, Object> src = byMonth.get(key);
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("month", cursor.getMonthValue() + "月");
+            item.put("amount", src == null ? 0 : Math.round(toDouble(src.get("amount"))));
+            item.put("count", src == null ? 0 : ((Number) src.getOrDefault("cnt", 0)).longValue());
+            trend.add(item);
+            cursor = cursor.plusMonths(1);
+        }
+        return trend;
+    }
+
+    private Map<String, Long> countBizByMonth(String bizKey, LocalDate start, LocalDate endExclusive) {
+        String entryId = JdyBusinessForms.entryIdOf(bizKey);
+        Map<String, Long> map = new HashMap<>();
+        if (!StringUtils.hasText(entryId)) {
+            return map;
+        }
+        String sql = "SELECT DATE_FORMAT(COALESCE(submit_date, DATE(SUBSTRING(jdy_create_time,1,10))),'%Y-%m') AS ym, "
+                + "COUNT(*) AS cnt FROM jdy_form_data WHERE entry_id = ? "
+                + "AND COALESCE(submit_date, DATE(SUBSTRING(jdy_create_time,1,10))) >= ? "
+                + "AND COALESCE(submit_date, DATE(SUBSTRING(jdy_create_time,1,10))) < ? "
+                + "GROUP BY DATE_FORMAT(COALESCE(submit_date, DATE(SUBSTRING(jdy_create_time,1,10))),'%Y-%m')";
+        for (Map<String, Object> row : jdbcTemplate.queryForList(sql, entryId,
+                DATE_FMT.format(start), DATE_FMT.format(endExclusive))) {
+            map.put(String.valueOf(row.get("ym")), ((Number) row.get("cnt")).longValue());
+        }
+        return map;
+    }
+
+    private Map<String, Double> sumTonnageByMonth(LocalDate start, LocalDate endExclusive) {
+        String entryId = JdyBusinessForms.entryIdOf("weighing-inspection");
+        Map<String, Double> map = new HashMap<>();
+        if (!StringUtils.hasText(entryId)) {
+            return map;
+        }
+        String sql = "SELECT DATE_FORMAT(COALESCE(submit_date, DATE(SUBSTRING(jdy_create_time,1,10))),'%Y-%m') AS ym, "
+                + "COALESCE(SUM(CAST(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(raw_data,'$.tonnage')),'') AS DECIMAL(18,4))),0) AS w "
+                + "FROM jdy_form_data WHERE entry_id = ? "
+                + "AND COALESCE(submit_date, DATE(SUBSTRING(jdy_create_time,1,10))) >= ? "
+                + "AND COALESCE(submit_date, DATE(SUBSTRING(jdy_create_time,1,10))) < ? "
+                + "GROUP BY DATE_FORMAT(COALESCE(submit_date, DATE(SUBSTRING(jdy_create_time,1,10))),'%Y-%m')";
+        for (Map<String, Object> row : jdbcTemplate.queryForList(sql, entryId,
+                DATE_FMT.format(start), DATE_FMT.format(endExclusive))) {
+            map.put(String.valueOf(row.get("ym")), toDouble(row.get("w")));
+        }
+        return map;
     }
 
     private String dashboardCacheKey(String type, DateRange range) {
@@ -321,6 +513,11 @@ public class JdyDashboardService {
     }
 
     private DateRange resolveDashboardRange(Integer year, String startDate, String endDate) {
+        if ("all".equalsIgnoreCase(trimToEmpty(startDate))
+                || "all".equalsIgnoreCase(trimToEmpty(endDate))) {
+            int y = year == null ? LocalDate.now(ZONE).getYear() : year;
+            return new DateRange(null, null, y, "全部");
+        }
         if (StringUtils.hasText(startDate) && StringUtils.hasText(endDate)) {
             LocalDate start = parseDate(startDate);
             LocalDate endInclusive = parseDate(endDate);
@@ -333,6 +530,17 @@ public class JdyDashboardService {
         LocalDate yearStart = LocalDate.of(y, 1, 1);
         LocalDate yearEnd = yearStart.plusYears(1);
         return new DateRange(yearStart, yearEnd, y, y + "年");
+    }
+
+    private static String trimToEmpty(String value) {
+        return value == null ? "" : value.trim();
+    }
+
+    private boolean isCalendarYearRange(DateRange range, LocalDate yearStart, LocalDate yearEnd) {
+        return range.start != null
+                && range.endExclusive != null
+                && range.start.equals(yearStart)
+                && range.endExclusive.equals(yearEnd);
     }
 
     private String formatRangeLabel(LocalDate start, LocalDate endInclusive) {
@@ -387,22 +595,13 @@ public class JdyDashboardService {
         if (!StringUtils.hasText(entryId)) {
             return new CountWithSources(0L, bySource);
         }
+        // 主应用按 entry 计数（不再强制 app_id，兼容历史数据）；议价表单独统计
+        long receiptValue = countEntrySql(entryId, null, false, start, end);
+        long pricingValue = countEntrySql(entryId, null, true, start, end);
         for (JdyBusinessForms.AppSource source : JdyBusinessForms.dashboardSources()) {
-            long value;
             boolean pricing = JdyBusinessForms.SOURCE_PRICING.equals(source.getLabel())
                     || "pricing".equals(source.getCode());
-            if (start == null || end == null) {
-                value = pricing
-                        ? jdyPricingFormDataMapper.countByEntryId(entryId)
-                        : jdyFormDataMapper.countByAppIdAndEntryId(source.getAppId(), entryId);
-            } else {
-                String startStr = DATE_FMT.format(start);
-                String endStr = DATE_FMT.format(end);
-                value = pricing
-                        ? jdyPricingFormDataMapper.countByEntryIdBizDateRange(entryId, startStr, endStr)
-                        : jdyFormDataMapper.countByAppIdAndEntryIdBizDateRange(
-                        source.getAppId(), entryId, startStr, endStr);
-            }
+            long value = pricing ? pricingValue : receiptValue;
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("source", source.getLabel());
             item.put("code", source.getCode());
@@ -410,9 +609,29 @@ public class JdyDashboardService {
             item.put("table", pricing ? "jdy_pricing_form_data" : "jdy_form_data");
             item.put("value", value);
             bySource.add(item);
-            total += value;
         }
+        total = receiptValue + pricingValue;
         return new CountWithSources(total, bySource);
+    }
+
+    private long countEntrySql(String entryId, String appId, boolean pricing,
+                               LocalDate start, LocalDate end) {
+        String table = pricing ? "jdy_pricing_form_data" : "jdy_form_data";
+        StringBuilder sql = new StringBuilder("SELECT COUNT(*) FROM ").append(table).append(" WHERE entry_id = ?");
+        List<Object> args = new ArrayList<>();
+        args.add(entryId);
+        if (StringUtils.hasText(appId)) {
+            sql.append(" AND app_id = ?");
+            args.add(appId);
+        }
+        if (start != null && end != null) {
+            sql.append(" AND COALESCE(submit_date, DATE(SUBSTRING(jdy_create_time, 1, 10))) >= ?");
+            sql.append(" AND COALESCE(submit_date, DATE(SUBSTRING(jdy_create_time, 1, 10))) < ?");
+            args.add(DATE_FMT.format(start));
+            args.add(DATE_FMT.format(end));
+        }
+        Long value = jdbcTemplate.queryForObject(sql.toString(), Long.class, args.toArray());
+        return value == null ? 0L : value;
     }
 
     private Map<String, Object> kpiWithSources(String title, Number value, String unit, String sub,
@@ -435,11 +654,52 @@ public class JdyDashboardService {
     }
 
     private double sumTonnage(LocalDate start, LocalDate end) {
-        return sumNumericField("weighing-inspection", "tonnage", start, end);
+        String entryId = JdyBusinessForms.entryIdOf("weighing-inspection");
+        if (!StringUtils.hasText(entryId)) {
+            return 0;
+        }
+        StringBuilder sql = new StringBuilder(
+                "SELECT COALESCE(SUM(CAST(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(raw_data,'$.tonnage')),'') AS DECIMAL(18,4))),0) "
+                        + "FROM jdy_form_data WHERE entry_id = ?");
+        List<Object> args = new ArrayList<>();
+        args.add(entryId);
+        if (start != null && end != null) {
+            sql.append(" AND COALESCE(submit_date, DATE(SUBSTRING(jdy_create_time, 1, 10))) >= ?");
+            sql.append(" AND COALESCE(submit_date, DATE(SUBSTRING(jdy_create_time, 1, 10))) < ?");
+            args.add(DATE_FMT.format(start));
+            args.add(DATE_FMT.format(end));
+        }
+        Double value = jdbcTemplate.queryForObject(sql.toString(), Double.class, args.toArray());
+        return value == null ? 0 : value;
     }
 
     private double sumSettlementAmount(LocalDate start, LocalDate end) {
-        return sumNumericField("settlement", "totalPrice", start, end);
+        String entryId = JdyBusinessForms.entryIdOf("settlement");
+        if (!StringUtils.hasText(entryId)) {
+            return 0;
+        }
+        StringBuilder sql = new StringBuilder(
+                "SELECT COALESCE(SUM(CAST(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(raw_data,'$.total_price')),'') AS DECIMAL(18,2))),0) "
+                        + "FROM jdy_form_data WHERE entry_id = ?");
+        List<Object> args = new ArrayList<>();
+        args.add(entryId);
+        if (start != null && end != null) {
+            sql.append(" AND COALESCE(submit_date, DATE(SUBSTRING(jdy_create_time, 1, 10))) >= ?");
+            sql.append(" AND COALESCE(submit_date, DATE(SUBSTRING(jdy_create_time, 1, 10))) < ?");
+            args.add(DATE_FMT.format(start));
+            args.add(DATE_FMT.format(end));
+        }
+        Double value = jdbcTemplate.queryForObject(sql.toString(), Double.class, args.toArray());
+        return value == null ? 0 : value;
+    }
+
+    private Map<String, Object> emptyNegotiationLite() {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("negotiated", 0);
+        m.put("cancelled", 0);
+        m.put("total", 0);
+        m.put("negotiatedRatio", 0);
+        return m;
     }
 
     private double sumNumericField(String bizKey, String field, LocalDate start, LocalDate end) {
@@ -469,15 +729,16 @@ public class JdyDashboardService {
         YearMonth endMonth = range.endExclusive == null
                 ? YearMonth.now(ZONE)
                 : YearMonth.from(range.endExclusive.minusDays(1));
-        YearMonth startMonth = range.start == null
-                ? endMonth.minusMonths(maxMonths - 1L)
-                : YearMonth.from(range.start);
+        YearMonth nowMonth = YearMonth.now(ZONE);
+        if (endMonth.isAfter(nowMonth)) {
+            endMonth = nowMonth;
+        }
+        YearMonth startMonth = endMonth.minusMonths(maxMonths - 1L);
         if (range.start != null && YearMonth.from(range.start).isAfter(startMonth)) {
             startMonth = YearMonth.from(range.start);
         }
-        int monthCount = 0;
         YearMonth cursor = startMonth;
-        while (!cursor.isAfter(endMonth) && monthCount < maxMonths) {
+        while (!cursor.isAfter(endMonth)) {
             LocalDate start = cursor.atDay(1);
             LocalDate end = cursor.plusMonths(1).atDay(1);
             if (range.start != null && start.isBefore(range.start)) {
@@ -493,7 +754,6 @@ public class JdyDashboardService {
             item.put("weight", round1(sumTonnage(start, end)));
             trend.add(item);
             cursor = cursor.plusMonths(1);
-            monthCount++;
         }
         if (trend.isEmpty()) {
             return buildProductionTrendMonths(maxMonths);
@@ -543,15 +803,16 @@ public class JdyDashboardService {
         YearMonth endMonth = range.endExclusive == null
                 ? YearMonth.now(ZONE)
                 : YearMonth.from(range.endExclusive.minusDays(1));
-        YearMonth startMonth = range.start == null
-                ? endMonth.minusMonths(maxMonths - 1L)
-                : YearMonth.from(range.start);
+        YearMonth nowMonth = YearMonth.now(ZONE);
+        if (endMonth.isAfter(nowMonth)) {
+            endMonth = nowMonth;
+        }
+        YearMonth startMonth = endMonth.minusMonths(maxMonths - 1L);
         if (range.start != null && YearMonth.from(range.start).isAfter(startMonth)) {
             startMonth = YearMonth.from(range.start);
         }
-        int monthCount = 0;
         YearMonth cursor = startMonth;
-        while (!cursor.isAfter(endMonth) && monthCount < maxMonths) {
+        while (!cursor.isAfter(endMonth)) {
             LocalDate start = cursor.atDay(1);
             LocalDate end = cursor.plusMonths(1).atDay(1);
             if (range.start != null && start.isBefore(range.start)) {
@@ -566,7 +827,6 @@ public class JdyDashboardService {
             item.put("count", countLedgerInRange(start, end));
             trend.add(item);
             cursor = cursor.plusMonths(1);
-            monthCount++;
         }
         if (trend.isEmpty()) {
             return buildSalesTrendFromLedgerMonths(maxMonths);
@@ -606,24 +866,12 @@ public class JdyDashboardService {
         return sumLedgerAmountDetailed(start, end).total;
     }
 
+    /** 成品销售：走 v_sales_line（与成品销售统计页同源）。 */
     private AmountWithSources sumLedgerAmountDetailed(LocalDate start, LocalDate end) {
-        String[] dateFields = BIZ_DATE_FIELDS.get("finished-product-ledger");
         List<Map<String, Object>> bySource = new ArrayList<>();
-        double total = 0;
+        double total = sumSalesLineAmount("finished", start, end);
         for (JdyBusinessForms.AppSource source : JdyBusinessForms.dashboardSources()) {
-            boolean pricing = "pricing".equals(source.getCode())
-                    || JdyBusinessForms.SOURCE_PRICING.equals(source.getLabel());
-            double sum = 0;
-            for (Map<String, Object> row : loadAllRows("finished-product-ledger", pricing)) {
-                if (!inDateRange(row, start, end, dateFields)) {
-                    continue;
-                }
-                Object val = row.get("totalPrice");
-                if (val == null) {
-                    val = row.get("actualAmount");
-                }
-                sum += toDouble(val);
-            }
+            double sum = sumSalesLineAmountByApp("finished", source.getAppId(), start, end);
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("source", source.getLabel());
             item.put("code", source.getCode());
@@ -631,16 +879,54 @@ public class JdyDashboardService {
             item.put("value", roundWan(sum));
             item.put("rawValue", Math.round(sum));
             bySource.add(item);
-            total += sum;
         }
         return new AmountWithSources(total, bySource);
     }
 
     private long countLedgerInRange(LocalDate start, LocalDate end) {
-        String[] dateFields = BIZ_DATE_FIELDS.get("finished-product-ledger");
-        return loadAllRows("finished-product-ledger").stream()
-                .filter(row -> inDateRange(row, start, end, dateFields))
-                .count();
+        return countSalesLine("finished", start, end);
+    }
+
+    private double sumSalesLineAmount(String salesType, LocalDate start, LocalDate end) {
+        StringBuilder sql = new StringBuilder(
+                "SELECT COALESCE(SUM(total_price),0) FROM v_sales_line WHERE sales_type = ?");
+        List<Object> args = new ArrayList<>();
+        args.add(salesType);
+        appendSalesBizDate(sql, args, start, end);
+        Double value = jdbcTemplate.queryForObject(sql.toString(), Double.class, args.toArray());
+        return value == null ? 0 : value;
+    }
+
+    private double sumSalesLineAmountByApp(String salesType, String appId, LocalDate start, LocalDate end) {
+        StringBuilder sql = new StringBuilder(
+                "SELECT COALESCE(SUM(total_price),0) FROM v_sales_line WHERE sales_type = ? AND app_id = ?");
+        List<Object> args = new ArrayList<>();
+        args.add(salesType);
+        args.add(appId);
+        appendSalesBizDate(sql, args, start, end);
+        Double value = jdbcTemplate.queryForObject(sql.toString(), Double.class, args.toArray());
+        return value == null ? 0 : value;
+    }
+
+    private long countSalesLine(String salesType, LocalDate start, LocalDate end) {
+        StringBuilder sql = new StringBuilder(
+                "SELECT COUNT(*) FROM v_sales_line WHERE sales_type = ?");
+        List<Object> args = new ArrayList<>();
+        args.add(salesType);
+        appendSalesBizDate(sql, args, start, end);
+        Long value = jdbcTemplate.queryForObject(sql.toString(), Long.class, args.toArray());
+        return value == null ? 0L : value;
+    }
+
+    private void appendSalesBizDate(StringBuilder sql, List<Object> args, LocalDate start, LocalDate end) {
+        if (start != null) {
+            sql.append(" AND biz_date >= ?");
+            args.add(DATE_FMT.format(start));
+        }
+        if (end != null) {
+            sql.append(" AND biz_date < ?");
+            args.add(DATE_FMT.format(end));
+        }
     }
 
     private Map<String, Object> buildSourcePeriodStats(LocalDate yearStart, LocalDate yearEnd,
@@ -707,47 +993,14 @@ public class JdyDashboardService {
 
     private Map<String, Object> buildPartSalesStats(LocalDate yearStart, LocalDate yearEnd,
                                                     LocalDate monthStart, LocalDate monthEnd) {
-        String[] dateFields = BIZ_DATE_FIELDS.get("part-ledger");
-        List<Map<String, Object>> rows = loadAllRows("part-ledger");
-
-        double yearAmount = 0;
-        double monthAmount = 0;
-        double yearWeight = 0;
-        double monthWeight = 0;
-        long yearCount = 0;
-        long monthCount = 0;
-        Map<String, Double> categoryYear = new LinkedHashMap<>();
-        Map<String, Double> categoryMonth = new LinkedHashMap<>();
-
-        for (Map<String, Object> row : rows) {
-            double amount = toDouble(row.get("totalPrice"));
-            if (amount <= 0) {
-                amount = toDouble(row.get("actualAmount"));
-            }
-            double weight = toDouble(row.get("netWeight"));
-            if (weight <= 0) {
-                weight = toDouble(row.get("outWeight"));
-            }
-            String category = stringify(row.get("productName"));
-            if (!StringUtils.hasText(category)) {
-                category = "其他";
-            }
-
-            boolean inYear = inDateRange(row, yearStart, yearEnd, dateFields);
-            boolean inMonth = inDateRange(row, monthStart, monthEnd, dateFields);
-            if (inYear) {
-                yearAmount += amount;
-                yearWeight += weight;
-                yearCount++;
-                categoryYear.merge(category, amount, Double::sum);
-            }
-            if (inMonth) {
-                monthAmount += amount;
-                monthWeight += weight;
-                monthCount++;
-                categoryMonth.merge(category, amount, Double::sum);
-            }
-        }
+        Map<String, Object> yearAgg = aggregateSalesTypeSql("part", yearStart, yearEnd);
+        Map<String, Object> monthAgg = aggregateSalesTypeSql("part", monthStart, monthEnd);
+        double yearAmount = toDouble(yearAgg.get("amount"));
+        double monthAmount = toDouble(monthAgg.get("amount"));
+        double yearWeight = toDouble(yearAgg.get("weight"));
+        double monthWeight = toDouble(monthAgg.get("weight"));
+        long yearCount = ((Number) yearAgg.getOrDefault("count", 0L)).longValue();
+        long monthCount = ((Number) monthAgg.getOrDefault("count", 0L)).longValue();
 
         Map<String, Object> stats = new LinkedHashMap<>();
         stats.put("yearAmount", Math.round(yearAmount));
@@ -758,9 +1011,58 @@ public class JdyDashboardService {
         stats.put("monthWeight", round1(monthWeight));
         stats.put("yearCount", yearCount);
         stats.put("monthCount", monthCount);
-        stats.put("categoryYear", toNamedAmountList(categoryYear, 8));
-        stats.put("categoryMonth", toNamedAmountList(categoryMonth, 8));
+        stats.put("categoryYear", listSalesCategoriesSql("part", yearStart, yearEnd, 8));
+        stats.put("categoryMonth", listSalesCategoriesSql("part", monthStart, monthEnd, 8));
         return stats;
+    }
+
+    private Map<String, Object> aggregateSalesTypeSql(String salesType, LocalDate start, LocalDate end) {
+        StringBuilder sql = new StringBuilder(
+                "SELECT COALESCE(SUM(total_price),0) AS amount, "
+                        + "COALESCE(SUM(net_weight),0) AS weight, "
+                        + "COUNT(*) AS cnt "
+                        + "FROM v_sales_line WHERE sales_type = ?");
+        List<Object> args = new ArrayList<>();
+        args.add(salesType);
+        appendSalesBizDate(sql, args, start, end);
+        return jdbcTemplate.query(sql.toString(), rs -> {
+            Map<String, Object> m = new LinkedHashMap<>();
+            if (rs.next()) {
+                m.put("amount", rs.getDouble("amount"));
+                m.put("weight", rs.getDouble("weight"));
+                m.put("count", rs.getLong("cnt"));
+            } else {
+                m.put("amount", 0);
+                m.put("weight", 0);
+                m.put("count", 0L);
+            }
+            return m;
+        }, args.toArray());
+    }
+
+    private List<Map<String, Object>> listSalesCategoriesSql(String salesType, LocalDate start,
+                                                             LocalDate end, int limit) {
+        StringBuilder sql = new StringBuilder(
+                "SELECT COALESCE(NULLIF(product_name,''),'其他') AS name, "
+                        + "ROUND(SUM(total_price),2) AS amount "
+                        + "FROM v_sales_line WHERE sales_type = ?");
+        List<Object> args = new ArrayList<>();
+        args.add(salesType);
+        appendSalesBizDate(sql, args, start, end);
+        sql.append(" GROUP BY COALESCE(NULLIF(product_name,''),'其他') "
+                + "ORDER BY amount DESC LIMIT ?");
+        args.add(limit);
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList(sql.toString(), args.toArray());
+        List<Map<String, Object>> list = new ArrayList<>();
+        for (Map<String, Object> row : rows) {
+            double amount = toDouble(row.get("amount"));
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("name", stringify(row.get("name")));
+            item.put("amount", Math.round(amount));
+            item.put("wan", roundWan(amount));
+            list.add(item);
+        }
+        return list;
     }
 
     private List<Map<String, Object>> toNamedAmountList(Map<String, Double> amounts, int limit) {
@@ -1091,42 +1393,35 @@ public class JdyDashboardService {
     }
 
     private List<Map<String, Object>> buildStaffRanking(LocalDate start, LocalDate end) {
-        List<Map<String, Object>> rows = loadAllRows("weighing-inspection");
-        Map<String, Long> counts = new LinkedHashMap<>();
+        String entryId = JdyBusinessForms.entryIdOf("weighing-inspection");
+        if (!StringUtils.hasText(entryId)) {
+            return new ArrayList<>();
+        }
+        StringBuilder sql = new StringBuilder(
+                "SELECT TRIM(JSON_UNQUOTE(JSON_EXTRACT(raw_data,'$.salesperson'))) AS name, COUNT(*) AS cnt "
+                        + "FROM jdy_form_data WHERE entry_id = ? "
+                        + "AND JSON_UNQUOTE(JSON_EXTRACT(raw_data,'$.salesperson')) IS NOT NULL "
+                        + "AND JSON_UNQUOTE(JSON_EXTRACT(raw_data,'$.salesperson')) NOT IN ('','null')");
+        List<Object> args = new ArrayList<>();
+        args.add(entryId);
+        if (start != null && end != null) {
+            sql.append(" AND COALESCE(submit_date, DATE(SUBSTRING(jdy_create_time, 1, 10))) >= ?");
+            sql.append(" AND COALESCE(submit_date, DATE(SUBSTRING(jdy_create_time, 1, 10))) < ?");
+            args.add(DATE_FMT.format(start));
+            args.add(DATE_FMT.format(end));
+        }
+        sql.append(" GROUP BY TRIM(JSON_UNQUOTE(JSON_EXTRACT(raw_data,'$.salesperson'))) "
+                + "ORDER BY cnt DESC LIMIT 6");
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList(sql.toString(), args.toArray());
+        List<Map<String, Object>> list = new ArrayList<>();
         for (Map<String, Object> row : rows) {
-            if (!inDateRange(row, start, end, BIZ_DATE_FIELDS.get("weighing-inspection"))) {
-                continue;
-            }
-            String name = stringify(row.get("salesperson"));
-            if (!StringUtils.hasText(name)) {
-                continue;
-            }
-            counts.merge(name.trim(), 1L, Long::sum);
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("name", stringify(row.get("name")));
+            item.put("monthly", ((Number) row.getOrDefault("cnt", 0)).longValue());
+            item.put("amount", 0);
+            list.add(item);
         }
-
-        Map<String, Double> amounts = new LinkedHashMap<>();
-        for (Map<String, Object> row : loadAllRows("finished-product-ledger")) {
-            if (!inDateRange(row, start, end, BIZ_DATE_FIELDS.get("finished-product-ledger"))) {
-                continue;
-            }
-            String name = stringify(row.get("receiver"));
-            if (!StringUtils.hasText(name)) {
-                continue;
-            }
-            amounts.merge(name.trim(), toDouble(row.get("totalPrice")), Double::sum);
-        }
-
-        return counts.entrySet().stream()
-                .sorted(Map.Entry.<String, Long>comparingByValue(Comparator.reverseOrder()))
-                .limit(6)
-                .map(e -> {
-                    Map<String, Object> item = new LinkedHashMap<>();
-                    item.put("name", e.getKey());
-                    item.put("monthly", e.getValue());
-                    item.put("amount", Math.round(findAmount(amounts, e.getKey())));
-                    return item;
-                })
-                .collect(Collectors.toList());
+        return list;
     }
 
     private double findAmount(Map<String, Double> amounts, String name) {

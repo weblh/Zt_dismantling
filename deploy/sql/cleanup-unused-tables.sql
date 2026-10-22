@@ -1,5 +1,5 @@
--- 开发库瘦身：删除已下线的 OA/简道云镜像、低代码附属表、Flowable 表
--- 保留：sys_*、钉钉/金蝶/费用、biz_app/biz_form/biz_form_data、biz_local_store、sys_dict_*
+-- 开发库瘦身：删除已下线的 OA 抄送、低代码附属表、Flowable 表
+-- 保留：sys_*、钉钉/金蝶/费用、biz_*、jdy_*（业务收货/过磅/议价镜像）、sys_dict_*
 
 SET FOREIGN_KEY_CHECKS = 0;
 
@@ -8,13 +8,6 @@ DROP TABLE IF EXISTS biz_form_acl;
 DROP TABLE IF EXISTS biz_print_template;
 DROP TABLE IF EXISTS biz_dashboard;
 DROP TABLE IF EXISTS biz_flow_cc;
-
-DROP TABLE IF EXISTS jdy_dashboard_snapshot;
-DROP TABLE IF EXISTS jdy_sync_log;
-DROP TABLE IF EXISTS jdy_pricing_form_data;
-DROP TABLE IF EXISTS jdy_pricing_form;
-DROP TABLE IF EXISTS jdy_form_data;
-DROP TABLE IF EXISTS jdy_form;
 
 -- Flowable（表名大小写因环境而异，全部尝试）
 DROP TABLE IF EXISTS act_ru_timer_job;

@@ -51,6 +51,10 @@ dingtalk:
       cron: "0 30 16 * * ?"
       recent-days: 2
 
+# 地磅「上报程序」入库（替换简道云开放接口目标）
+weighing:
+  inbound-api-key: ${WEIGHING_INBOUND_API_KEY:zt-weighing-inbound-change-me}
+
 # 简道云镜像：收车 + 议价双应用（大屏合并统计）
 jiandaoyun:
   api-key: ${JDY_API_KEY:jDa1Wmt130o66E4KmQaBv9zydAOdA0vm4E02546786f94FbC50bF74a7aB652C20}

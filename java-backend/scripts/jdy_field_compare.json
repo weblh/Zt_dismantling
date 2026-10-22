@@ -990,7 +990,34 @@
       {
         "label": "付款明细",
         "name": "_widget_1727589151914",
-        "type": "subform"
+        "type": "subform",
+        "children": [
+          { "label": "关联数据", "name": "_widget_1727589151919", "type": "linkdata", "field": "linkDataId" },
+          { "label": "编号", "name": "_widget_1731985678992", "type": "text", "field": "vehicleVin" },
+          { "label": "过磅日期", "name": "_widget_1731985678994", "type": "datetime", "field": "overweightDate" },
+          { "label": "车牌号", "name": "_widget_1731985678995", "type": "text", "field": "plateNo" },
+          { "label": "车辆类型", "name": "_widget_1731985678996", "type": "text", "field": "vehicleType" },
+          { "label": "车辆型号", "name": "_widget_1731985678997", "type": "text", "field": "vehicleModel" },
+          { "label": "供应商", "name": "_widget_1731985678999", "type": "text", "field": "supplier" },
+          { "label": "业务员", "name": "_widget_1731985679000", "type": "text", "field": "salesman" },
+          { "label": "回车地", "name": "_widget_1731985679001", "type": "text", "field": "returnLocation" },
+          { "label": "吨位", "name": "_widget_1731985679002", "type": "number", "field": "tonnage" },
+          { "label": "铁", "name": "_widget_1731985679003", "type": "text", "field": "iron" },
+          { "label": "铝", "name": "_widget_1731985679004", "type": "text", "field": "aluminum" },
+          { "label": "三元", "name": "_widget_1731985679005", "type": "text", "field": "ternary" },
+          { "label": "电瓶", "name": "_widget_1731985679006", "type": "text", "field": "battery" },
+          { "label": "公斤差", "name": "_widget_1731985679007", "type": "number", "field": "kgDiff" },
+          { "label": "扣净重", "name": "_widget_1731985679008", "type": "number", "field": "deductNetWeight" },
+          { "label": "扣电瓶", "name": "_widget_1731985679009", "type": "number", "field": "deductBattery" },
+          { "label": "车况较好", "name": "_widget_1731985679010", "type": "number", "field": "goodCondition" },
+          { "label": "扣两厢", "name": "_widget_1731985679011", "type": "number", "field": "deductTwoBox" },
+          { "label": "扣面包斗斗", "name": "_widget_1731985679012", "type": "number", "field": "deductBreadBox" },
+          { "label": "扣铁圈", "name": "_widget_1731985679013", "type": "number", "field": "deductIronRing" },
+          { "label": "扣柴油", "name": "_widget_1731985679014", "type": "number", "field": "deductDiesel" },
+          { "label": "单价", "name": "_widget_1731985679015", "type": "number", "field": "unitPrice" },
+          { "label": "总价", "name": "_widget_1731985679016", "type": "number", "field": "totalPrice" },
+          { "label": "备注", "name": "_widget_1731985679017", "type": "text", "field": "remark" }
+        ]
       },
       {
         "label": "合计金额(小写)",

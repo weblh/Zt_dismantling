@@ -173,7 +173,8 @@ public class DatabaseMigrationRunner implements CommandLineRunner {
                         "INDEX idx_sys_role_menu_role (role_id)" +
                         ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
 
-        // OA / 简道云镜像表已废弃，启动时统一删除（见 dropRetiredOaJdyArtifacts）
+        // 简道云镜像表仍被业务收货/过磅/议价等使用，启动时确保存在（勿再 DROP）
+        ensureJdyMirrorTables();
 
         createTableIfMissing("biz_app",
                 "CREATE TABLE biz_app (" +
@@ -234,6 +235,61 @@ public class DatabaseMigrationRunner implements CommandLineRunner {
                         "rows_json LONGTEXT, " +
                         "updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP" +
                         ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+
+        createTableIfMissing("biz_process_node",
+                "CREATE TABLE biz_process_node (" +
+                        "id BIGINT AUTO_INCREMENT PRIMARY KEY, " +
+                        "biz_key VARCHAR(128) NOT NULL, " +
+                        "node_key VARCHAR(64) NOT NULL, " +
+                        "node_name VARCHAR(128) NOT NULL, " +
+                        "node_type VARCHAR(32) DEFAULT 'approve', " +
+                        "sort_order INT DEFAULT 0, " +
+                        "branch VARCHAR(32) DEFAULT 'main', " +
+                        "description VARCHAR(512), " +
+                        "UNIQUE KEY uk_biz_process_node (biz_key, node_key, branch), " +
+                        "INDEX idx_biz_process_node_biz (biz_key)" +
+                        ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+
+        createTableIfMissing("biz_process_timeline",
+                "CREATE TABLE biz_process_timeline (" +
+                        "id BIGINT AUTO_INCREMENT PRIMARY KEY, " +
+                        "biz_key VARCHAR(128) NOT NULL, " +
+                        "record_key VARCHAR(128) NOT NULL, " +
+                        "node_key VARCHAR(64), " +
+                        "node_name VARCHAR(128), " +
+                        "action VARCHAR(64), " +
+                        "operator_name VARCHAR(128), " +
+                        "remark VARCHAR(512), " +
+                        "created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, " +
+                        "INDEX idx_biz_process_timeline (biz_key, record_key)" +
+                        ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+
+        createTableIfMissing("biz_record_comment",
+                "CREATE TABLE biz_record_comment (" +
+                        "id BIGINT AUTO_INCREMENT PRIMARY KEY, " +
+                        "biz_key VARCHAR(128) NOT NULL, " +
+                        "record_key VARCHAR(128) NOT NULL, " +
+                        "content TEXT NOT NULL, " +
+                        "author_name VARCHAR(128), " +
+                        "created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, " +
+                        "INDEX idx_biz_record_comment (biz_key, record_key)" +
+                        ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+
+        createTableIfMissing("biz_data_log",
+                "CREATE TABLE biz_data_log (" +
+                        "id BIGINT AUTO_INCREMENT PRIMARY KEY, " +
+                        "biz_key VARCHAR(128) NOT NULL, " +
+                        "record_key VARCHAR(128) NOT NULL, " +
+                        "action VARCHAR(64), " +
+                        "operator_name VARCHAR(128), " +
+                        "summary VARCHAR(1024), " +
+                        "created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, " +
+                        "INDEX idx_biz_data_log (biz_key, record_key)" +
+                        ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+
+        seedPaymentApplicationProcessNodes();
+        seedFinishedProductApprovalProcessNodes();
+        seedPartApprovalProcessNodes();
 
         createTableIfMissing("sys_dict_type",
                 "CREATE TABLE sys_dict_type (" +
@@ -375,14 +431,108 @@ public class DatabaseMigrationRunner implements CommandLineRunner {
 
         migrateKingdeeWriteMenusToBankStatement();
         migrateRetailTransferMenu();
+        reorderFinanceDingtalkBeforeSystem();
 
         removeDisplayDashboardMenus();
+        removeHeadquartersDashboardMenu();
         removeWarehouseMaster();
         removeRetiredOaMenus();
+        removeVehicleReceiptStatisticsMenu();
+        removeRepairWorkOrderMenu();
+        removeModifyShippingPrice();
+        removePriceChangeModule();
+        removeAgricultureMachineryModule();
+        removeRecognitionModule();
+        removeRetiredProcedureMenus();
+        removePricingInventoryModule();
         removeNumberedPrefixMenus();
         dropRetiredOaJdyArtifacts();
         dropRetiredPlatformSatellites();
         dropFlowableTables();
+        ensureWorkbenchMenu();
+    }
+
+    /** 顶层菜单「工作台」：审批待办 / 发起流程入口，紧挨华成攒碳大屏。 */
+    private void ensureWorkbenchMenu() {
+        try {
+            Integer menuTable = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM information_schema.TABLES " +
+                            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sys_menu'",
+                    Integer.class);
+            if (menuTable == null || menuTable == 0) {
+                return;
+            }
+            Integer exists = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM sys_menu WHERE path = '/workbench'",
+                    Integer.class);
+            if (exists != null && exists > 0) {
+                return;
+            }
+            Integer homeSort = null;
+            try {
+                homeSort = jdbcTemplate.queryForObject(
+                        "SELECT sort_order FROM sys_menu WHERE path = '/home' ORDER BY id LIMIT 1",
+                        Integer.class);
+            } catch (Exception ignored) {
+                // ignore
+            }
+            int sort = homeSort != null ? homeSort + 1 : 11;
+            jdbcTemplate.update(
+                    "INSERT INTO sys_menu (parent_id, name, path, icon, menu_type, sort_order, visible, status) " +
+                            "VALUES (0, '工作台', '/workbench', 'AppstoreOutlined', 'M', ?, 1, 1)",
+                    sort);
+            Long menuId = jdbcTemplate.queryForObject(
+                    "SELECT id FROM sys_menu WHERE path = '/workbench' ORDER BY id DESC LIMIT 1",
+                    Long.class);
+            if (menuId == null) {
+                return;
+            }
+            List<Long> roleIds = jdbcTemplate.query(
+                    "SELECT id FROM sys_role WHERE code IN ('USER','INSPECTOR')",
+                    (rs, rowNum) -> rs.getLong("id"));
+            for (Long roleId : roleIds) {
+                Integer bound = jdbcTemplate.queryForObject(
+                        "SELECT COUNT(*) FROM sys_role_menu WHERE role_id = ? AND menu_id = ?",
+                        Integer.class, roleId, menuId);
+                if (bound == null || bound == 0) {
+                    jdbcTemplate.update(
+                            "INSERT INTO sys_role_menu (role_id, menu_id) VALUES (?, ?)",
+                            roleId, menuId);
+                }
+            }
+            log.info("数据库迁移: 已补回菜单 工作台");
+        } catch (Exception e) {
+            log.warn("补回工作台菜单跳过/失败: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * 顶层菜单：财务、基础、钉钉排到最底部，紧挨系统管理上方（基础在钉钉正上方）。
+     */
+    private void reorderFinanceDingtalkBeforeSystem() {
+        try {
+            Integer menuTable = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM information_schema.TABLES " +
+                            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sys_menu'",
+                    Integer.class);
+            if (menuTable == null || menuTable == 0) {
+                return;
+            }
+            int finance = jdbcTemplate.update(
+                    "UPDATE sys_menu SET sort_order = 880 WHERE parent_id = 0 AND path = 'finance'");
+            int basic = jdbcTemplate.update(
+                    "UPDATE sys_menu SET sort_order = 885 WHERE parent_id = 0 AND path = 'basic'");
+            int dingtalk = jdbcTemplate.update(
+                    "UPDATE sys_menu SET sort_order = 890 WHERE parent_id = 0 AND path = 'dingtalk'");
+            int system = jdbcTemplate.update(
+                    "UPDATE sys_menu SET sort_order = 900 WHERE parent_id = 0 AND path = 'system'");
+            if (finance + basic + dingtalk + system > 0) {
+                log.info("数据库迁移: 已将财务/基础/钉钉调整到系统管理上方 (finance={}, basic={}, dingtalk={}, system={})",
+                        finance, basic, dingtalk, system);
+            }
+        } catch (Exception e) {
+            log.warn("调整财务/基础/钉钉菜单顺序失败: {}", e.getMessage());
+        }
     }
 
     /**
@@ -613,6 +763,771 @@ public class DatabaseMigrationRunner implements CommandLineRunner {
         log.info("数据库迁移: 已补回菜单 {}", name);
     }
 
+    /** 下线「业务收车统计表」菜单。 */
+    private void removeVehicleReceiptStatisticsMenu() {
+        try {
+            Integer menuTable = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM information_schema.TABLES " +
+                            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sys_menu'",
+                    Integer.class);
+            if (menuTable == null || menuTable == 0) {
+                return;
+            }
+            List<Long> ids = jdbcTemplate.query(
+                    "SELECT id FROM sys_menu WHERE path = '/business/vehicle-receipt-statistics' " +
+                            "OR name = '业务收车统计表'",
+                    (rs, rowNum) -> rs.getLong("id"));
+            if (ids.isEmpty()) {
+                return;
+            }
+            String idList = ids.stream().map(String::valueOf).collect(Collectors.joining(","));
+            Integer roleMenuTable = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM information_schema.TABLES " +
+                            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sys_role_menu'",
+                    Integer.class);
+            if (roleMenuTable != null && roleMenuTable > 0) {
+                jdbcTemplate.update("DELETE FROM sys_role_menu WHERE menu_id IN (" + idList + ")");
+            }
+            int deleted = jdbcTemplate.update("DELETE FROM sys_menu WHERE id IN (" + idList + ")");
+            log.info("数据库迁移: 已删除业务收车统计表菜单 {} 条", deleted);
+        } catch (Exception e) {
+            log.warn("清理业务收车统计表菜单跳过/失败: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * 下线「修改价格」：菜单、本地行、简道云镜像与 biz_form 相关数据。
+     * 简道云 entryId: 66a1feb91fcd7c001cc5682f
+     */
+    private void removePriceChangeModule() {
+        final String entryId = "66a1feb91fcd7c001cc5682f";
+        final String path = "/business/price-change";
+        final String bizKey = "price-change";
+        try {
+            Integer menuTable = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM information_schema.TABLES " +
+                            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sys_menu'",
+                    Integer.class);
+            if (menuTable != null && menuTable > 0) {
+                List<Long> ids = jdbcTemplate.query(
+                        "SELECT id FROM sys_menu WHERE path = ? OR name = '修改价格'",
+                        (rs, rowNum) -> rs.getLong("id"), path);
+                if (!ids.isEmpty()) {
+                    String idList = ids.stream().map(String::valueOf).collect(Collectors.joining(","));
+                    Integer roleMenuTable = jdbcTemplate.queryForObject(
+                            "SELECT COUNT(*) FROM information_schema.TABLES " +
+                                    "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sys_role_menu'",
+                            Integer.class);
+                    if (roleMenuTable != null && roleMenuTable > 0) {
+                        jdbcTemplate.update("DELETE FROM sys_role_menu WHERE menu_id IN (" + idList + ")");
+                    }
+                    int deleted = jdbcTemplate.update("DELETE FROM sys_menu WHERE id IN (" + idList + ")");
+                    log.info("数据库迁移: 已删除修改价格菜单 {} 条", deleted);
+                }
+            }
+
+            Integer local = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM information_schema.TABLES " +
+                            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'biz_local_store'",
+                    Integer.class);
+            if (local != null && local > 0) {
+                int rows = jdbcTemplate.update(
+                        "DELETE FROM biz_local_store WHERE biz_key IN ('price-change','修改价格')");
+                if (rows > 0) {
+                    log.info("数据库迁移: 已删除修改价格 biz_local_store {} 条", rows);
+                }
+            }
+
+            for (String table : new String[]{"biz_process_node", "biz_process_timeline", "biz_record_comment", "biz_data_log"}) {
+                Integer exists = jdbcTemplate.queryForObject(
+                        "SELECT COUNT(*) FROM information_schema.TABLES " +
+                                "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?",
+                        Integer.class, table);
+                if (exists != null && exists > 0) {
+                    int n = jdbcTemplate.update("DELETE FROM " + table + " WHERE biz_key = ?", bizKey);
+                    if (n > 0) {
+                        log.info("数据库迁移: 已删除修改价格 {} {} 条", table, n);
+                    }
+                }
+            }
+
+            Integer jdyData = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM information_schema.TABLES " +
+                            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'jdy_form_data'",
+                    Integer.class);
+            if (jdyData != null && jdyData > 0) {
+                int n = jdbcTemplate.update("DELETE FROM jdy_form_data WHERE entry_id = ?", entryId);
+                if (n > 0) {
+                    log.info("数据库迁移: 已删除修改价格 jdy_form_data {} 条", n);
+                }
+            }
+            Integer jdyForm = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM information_schema.TABLES " +
+                            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'jdy_form'",
+                    Integer.class);
+            if (jdyForm != null && jdyForm > 0) {
+                int n = jdbcTemplate.update(
+                        "DELETE FROM jdy_form WHERE entry_id = ? OR form_name = '修改价格'", entryId);
+                if (n > 0) {
+                    log.info("数据库迁移: 已删除修改价格 jdy_form {} 条", n);
+                }
+            }
+
+            Integer bizFormTable = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM information_schema.TABLES " +
+                            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'biz_form'",
+                    Integer.class);
+            if (bizFormTable != null && bizFormTable > 0) {
+                List<Long> formIds = jdbcTemplate.query(
+                        "SELECT id FROM biz_form WHERE source_entry_id = ? OR name = '修改价格' " +
+                                "OR code IN ('price-change','modify-price')",
+                        (rs, rowNum) -> rs.getLong("id"), entryId);
+                if (!formIds.isEmpty()) {
+                    String formIdList = formIds.stream().map(String::valueOf).collect(Collectors.joining(","));
+                    Integer bizFormData = jdbcTemplate.queryForObject(
+                            "SELECT COUNT(*) FROM information_schema.TABLES " +
+                                    "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'biz_form_data'",
+                            Integer.class);
+                    if (bizFormData != null && bizFormData > 0) {
+                        int dataRows = jdbcTemplate.update(
+                                "DELETE FROM biz_form_data WHERE form_id IN (" + formIdList + ")");
+                        log.info("数据库迁移: 已删除修改价格 biz_form_data {} 条", dataRows);
+                    }
+                    int forms = jdbcTemplate.update("DELETE FROM biz_form WHERE id IN (" + formIdList + ")");
+                    log.info("数据库迁移: 已删除修改价格 biz_form {} 条", forms);
+                }
+            }
+        } catch (Exception e) {
+            log.warn("清理修改价格跳过/失败: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * 下线「修改出货价格」：菜单、本地行、简道云镜像与 biz_form 相关数据。
+     * 简道云 entryId: 66a2141e6ec2c4211996fbbb
+     */
+    private void removeModifyShippingPrice() {
+        final String entryId = "66a2141e6ec2c4211996fbbb";
+        final String path = "/sales/modify-shipping-price";
+        try {
+            Integer menuTable = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM information_schema.TABLES " +
+                            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sys_menu'",
+                    Integer.class);
+            if (menuTable != null && menuTable > 0) {
+                List<Long> ids = jdbcTemplate.query(
+                        "SELECT id FROM sys_menu WHERE path = ? OR name = '修改出货价格'",
+                        (rs, rowNum) -> rs.getLong("id"), path);
+                if (!ids.isEmpty()) {
+                    String idList = ids.stream().map(String::valueOf).collect(Collectors.joining(","));
+                    Integer roleMenuTable = jdbcTemplate.queryForObject(
+                            "SELECT COUNT(*) FROM information_schema.TABLES " +
+                                    "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sys_role_menu'",
+                            Integer.class);
+                    if (roleMenuTable != null && roleMenuTable > 0) {
+                        jdbcTemplate.update("DELETE FROM sys_role_menu WHERE menu_id IN (" + idList + ")");
+                    }
+                    int deleted = jdbcTemplate.update("DELETE FROM sys_menu WHERE id IN (" + idList + ")");
+                    log.info("数据库迁移: 已删除修改出货价格菜单 {} 条", deleted);
+                }
+            }
+
+            Integer local = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM information_schema.TABLES " +
+                            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'biz_local_store'",
+                    Integer.class);
+            if (local != null && local > 0) {
+                int rows = jdbcTemplate.update(
+                        "DELETE FROM biz_local_store WHERE biz_key IN (" +
+                                "'modify-shipping-price','shipping-price','修改出货价格')");
+                if (rows > 0) {
+                    log.info("数据库迁移: 已删除修改出货价格 biz_local_store {} 条", rows);
+                }
+            }
+
+            Integer jdyData = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM information_schema.TABLES " +
+                            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'jdy_form_data'",
+                    Integer.class);
+            if (jdyData != null && jdyData > 0) {
+                int n = jdbcTemplate.update("DELETE FROM jdy_form_data WHERE entry_id = ?", entryId);
+                if (n > 0) {
+                    log.info("数据库迁移: 已删除修改出货价格 jdy_form_data {} 条", n);
+                }
+            }
+            Integer jdyForm = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM information_schema.TABLES " +
+                            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'jdy_form'",
+                    Integer.class);
+            if (jdyForm != null && jdyForm > 0) {
+                int n = jdbcTemplate.update(
+                        "DELETE FROM jdy_form WHERE entry_id = ? OR form_name = '修改出货价格'", entryId);
+                if (n > 0) {
+                    log.info("数据库迁移: 已删除修改出货价格 jdy_form {} 条", n);
+                }
+            }
+
+            Integer bizFormTable = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM information_schema.TABLES " +
+                            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'biz_form'",
+                    Integer.class);
+            if (bizFormTable != null && bizFormTable > 0) {
+                List<Long> formIds = jdbcTemplate.query(
+                        "SELECT id FROM biz_form WHERE source_entry_id = ? OR name = '修改出货价格' " +
+                                "OR code IN ('modify-shipping-price','shipping-price')",
+                        (rs, rowNum) -> rs.getLong("id"), entryId);
+                if (!formIds.isEmpty()) {
+                    String formIdList = formIds.stream().map(String::valueOf).collect(Collectors.joining(","));
+                    Integer bizFormData = jdbcTemplate.queryForObject(
+                            "SELECT COUNT(*) FROM information_schema.TABLES " +
+                                    "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'biz_form_data'",
+                            Integer.class);
+                    if (bizFormData != null && bizFormData > 0) {
+                        int dataRows = jdbcTemplate.update(
+                                "DELETE FROM biz_form_data WHERE form_id IN (" + formIdList + ")");
+                        log.info("数据库迁移: 已删除修改出货价格 biz_form_data {} 条", dataRows);
+                    }
+                    int forms = jdbcTemplate.update("DELETE FROM biz_form WHERE id IN (" + formIdList + ")");
+                    log.info("数据库迁移: 已删除修改出货价格 biz_form {} 条", forms);
+                }
+            }
+        } catch (Exception e) {
+            log.warn("清理修改出货价格跳过/失败: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * 下线「农机业务」整模块：侧栏菜单、本地行、简道云镜像与 biz_form 相关数据。
+     * entryId: 原材料入库/出库、成品入库/出库。
+     */
+    private void removeAgricultureMachineryModule() {
+        final String[] entryIds = {
+                "67b58e27968fd6ed2d5ad443",
+                "67b58ef198eb089fc1101e83",
+                "67b5955e38ab50d18779992e",
+                "67b595f2eeea9e44d87de288"
+        };
+        final String[] bizKeys = {
+                "machinery-inbound",
+                "machinery-outbound",
+                "machinery-stock",
+                "finished-product-inbound",
+                "finished-product-outbound",
+                "finished-remaining"
+        };
+        final String[] formNames = {
+                "原材料-农机入库",
+                "原材料-农机出库",
+                "原材料-农机剩余库存",
+                "农机成品入库",
+                "农机成品出库",
+                "成品剩余",
+                "农机业务"
+        };
+        try {
+            Integer menuTable = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM information_schema.TABLES " +
+                            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sys_menu'",
+                    Integer.class);
+            if (menuTable != null && menuTable > 0) {
+                List<Long> ids = new ArrayList<>(jdbcTemplate.query(
+                        "SELECT id FROM sys_menu WHERE path IN (" +
+                                "'agriculture'," +
+                                "'/agriculture/machinery-inbound'," +
+                                "'/agriculture/machinery-outbound'," +
+                                "'/agriculture/machinery-stock'," +
+                                "'/agriculture/finished-product-inbound'," +
+                                "'/agriculture/finished-product-outbound'," +
+                                "'/agriculture/finished-remaining'" +
+                                ") OR name IN (" +
+                                "'农机业务','原材料-农机入库','原材料-农机出库','原材料-农机剩余库存'," +
+                                "'农机成品入库','农机成品出库','成品剩余'" +
+                                ")",
+                        (rs, rowNum) -> rs.getLong("id")));
+                // 含子菜单：父级 path=agriculture
+                if (!ids.isEmpty()) {
+                    String parentList = ids.stream().map(String::valueOf).collect(Collectors.joining(","));
+                    List<Long> children = jdbcTemplate.query(
+                            "SELECT id FROM sys_menu WHERE parent_id IN (" + parentList + ")",
+                            (rs, rowNum) -> rs.getLong("id"));
+                    for (Long childId : children) {
+                        if (!ids.contains(childId)) {
+                            ids.add(childId);
+                        }
+                    }
+                }
+                if (!ids.isEmpty()) {
+                    String idList = ids.stream().map(String::valueOf).collect(Collectors.joining(","));
+                    Integer roleMenuTable = jdbcTemplate.queryForObject(
+                            "SELECT COUNT(*) FROM information_schema.TABLES " +
+                                    "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sys_role_menu'",
+                            Integer.class);
+                    if (roleMenuTable != null && roleMenuTable > 0) {
+                        int unbound = jdbcTemplate.update("DELETE FROM sys_role_menu WHERE menu_id IN (" + idList + ")");
+                        log.info("数据库迁移: 已清理农机业务角色菜单关联 {} 条", unbound);
+                    }
+                    int deleted = jdbcTemplate.update("DELETE FROM sys_menu WHERE id IN (" + idList + ")");
+                    log.info("数据库迁移: 已删除农机业务菜单 {} 条", deleted);
+                }
+            }
+
+            Integer local = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM information_schema.TABLES " +
+                            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'biz_local_store'",
+                    Integer.class);
+            if (local != null && local > 0) {
+                String keyList = java.util.Arrays.stream(bizKeys)
+                        .map(k -> "'" + k + "'")
+                        .collect(Collectors.joining(","));
+                int rows = jdbcTemplate.update("DELETE FROM biz_local_store WHERE biz_key IN (" + keyList + ")");
+                if (rows > 0) {
+                    log.info("数据库迁移: 已删除农机业务 biz_local_store {} 条", rows);
+                }
+            }
+
+            for (String table : new String[]{"biz_process_node", "biz_process_timeline", "biz_record_comment", "biz_data_log"}) {
+                Integer exists = jdbcTemplate.queryForObject(
+                        "SELECT COUNT(*) FROM information_schema.TABLES " +
+                                "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?",
+                        Integer.class, table);
+                if (exists != null && exists > 0) {
+                    String keyList = java.util.Arrays.stream(bizKeys)
+                            .map(k -> "'" + k + "'")
+                            .collect(Collectors.joining(","));
+                    int n = jdbcTemplate.update("DELETE FROM " + table + " WHERE biz_key IN (" + keyList + ")");
+                    if (n > 0) {
+                        log.info("数据库迁移: 已删除农机业务 {} {} 条", table, n);
+                    }
+                }
+            }
+
+            Integer jdyData = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM information_schema.TABLES " +
+                            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'jdy_form_data'",
+                    Integer.class);
+            if (jdyData != null && jdyData > 0) {
+                for (String entryId : entryIds) {
+                    int n = jdbcTemplate.update("DELETE FROM jdy_form_data WHERE entry_id = ?", entryId);
+                    if (n > 0) {
+                        log.info("数据库迁移: 已删除农机业务 jdy_form_data entry={} {} 条", entryId, n);
+                    }
+                }
+            }
+            Integer jdyForm = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM information_schema.TABLES " +
+                            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'jdy_form'",
+                    Integer.class);
+            if (jdyForm != null && jdyForm > 0) {
+                String entryIn = java.util.Arrays.stream(entryIds)
+                        .map(e -> "'" + e + "'")
+                        .collect(Collectors.joining(","));
+                String nameIn = java.util.Arrays.stream(formNames)
+                        .map(n -> "'" + n + "'")
+                        .collect(Collectors.joining(","));
+                int n = jdbcTemplate.update(
+                        "DELETE FROM jdy_form WHERE entry_id IN (" + entryIn + ") OR form_name IN (" + nameIn + ")");
+                if (n > 0) {
+                    log.info("数据库迁移: 已删除农机业务 jdy_form {} 条", n);
+                }
+            }
+
+            Integer bizFormTable = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM information_schema.TABLES " +
+                            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'biz_form'",
+                    Integer.class);
+            if (bizFormTable != null && bizFormTable > 0) {
+                String entryIn = java.util.Arrays.stream(entryIds)
+                        .map(e -> "'" + e + "'")
+                        .collect(Collectors.joining(","));
+                String keyIn = java.util.Arrays.stream(bizKeys)
+                        .map(k -> "'" + k + "'")
+                        .collect(Collectors.joining(","));
+                String nameIn = java.util.Arrays.stream(formNames)
+                        .map(n -> "'" + n + "'")
+                        .collect(Collectors.joining(","));
+                List<Long> formIds = jdbcTemplate.query(
+                        "SELECT id FROM biz_form WHERE source_entry_id IN (" + entryIn + ") " +
+                                "OR code IN (" + keyIn + ") OR name IN (" + nameIn + ") " +
+                                "OR menu_group = '农机业务'",
+                        (rs, rowNum) -> rs.getLong("id"));
+                if (!formIds.isEmpty()) {
+                    String formIdList = formIds.stream().map(String::valueOf).collect(Collectors.joining(","));
+                    Integer bizFormData = jdbcTemplate.queryForObject(
+                            "SELECT COUNT(*) FROM information_schema.TABLES " +
+                                    "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'biz_form_data'",
+                            Integer.class);
+                    if (bizFormData != null && bizFormData > 0) {
+                        int dataRows = jdbcTemplate.update(
+                                "DELETE FROM biz_form_data WHERE form_id IN (" + formIdList + ")");
+                        log.info("数据库迁移: 已删除农机业务 biz_form_data {} 条", dataRows);
+                    }
+                    int forms = jdbcTemplate.update("DELETE FROM biz_form WHERE id IN (" + formIdList + ")");
+                    log.info("数据库迁移: 已删除农机业务 biz_form {} 条", forms);
+                }
+            }
+        } catch (Exception e) {
+            log.warn("清理农机业务跳过/失败: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * 下线「识别」整模块：VIN识别、车辆档案识别。
+     * 菜单、简道云镜像与 biz_form 相关数据一并清理。
+     * entryId: VIN识别 / 车辆档案识别。
+     */
+    private void removeRecognitionModule() {
+        final String[] entryIds = {
+                "662862b4b50583466d931c7a",
+                "65fa3de0ece826d5a80f29f5"
+        };
+        final String[] bizKeys = {
+                "vin",
+                "vehicle-archive",
+                "vin-recognition",
+                "vehicle-archive-recognition"
+        };
+        final String[] formNames = {
+                "VIN识别",
+                "车辆档案识别",
+                "识别"
+        };
+        try {
+            Integer menuTable = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM information_schema.TABLES " +
+                            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sys_menu'",
+                    Integer.class);
+            if (menuTable != null && menuTable > 0) {
+                List<Long> ids = new ArrayList<>(jdbcTemplate.query(
+                        "SELECT id FROM sys_menu WHERE path IN (" +
+                                "'recognition'," +
+                                "'/recognition/vin'," +
+                                "'/recognition/vehicle-archive'" +
+                                ") OR name IN (" +
+                                "'识别','VIN识别','车辆档案识别'" +
+                                ")",
+                        (rs, rowNum) -> rs.getLong("id")));
+                if (!ids.isEmpty()) {
+                    String parentList = ids.stream().map(String::valueOf).collect(Collectors.joining(","));
+                    List<Long> children = jdbcTemplate.query(
+                            "SELECT id FROM sys_menu WHERE parent_id IN (" + parentList + ")",
+                            (rs, rowNum) -> rs.getLong("id"));
+                    for (Long childId : children) {
+                        if (!ids.contains(childId)) {
+                            ids.add(childId);
+                        }
+                    }
+                }
+                if (!ids.isEmpty()) {
+                    String idList = ids.stream().map(String::valueOf).collect(Collectors.joining(","));
+                    Integer roleMenuTable = jdbcTemplate.queryForObject(
+                            "SELECT COUNT(*) FROM information_schema.TABLES " +
+                                    "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sys_role_menu'",
+                            Integer.class);
+                    if (roleMenuTable != null && roleMenuTable > 0) {
+                        int unbound = jdbcTemplate.update("DELETE FROM sys_role_menu WHERE menu_id IN (" + idList + ")");
+                        log.info("数据库迁移: 已清理识别模块角色菜单关联 {} 条", unbound);
+                    }
+                    int deleted = jdbcTemplate.update("DELETE FROM sys_menu WHERE id IN (" + idList + ")");
+                    log.info("数据库迁移: 已删除识别模块菜单 {} 条", deleted);
+                }
+            }
+
+            Integer local = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM information_schema.TABLES " +
+                            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'biz_local_store'",
+                    Integer.class);
+            if (local != null && local > 0) {
+                String keyList = java.util.Arrays.stream(bizKeys)
+                        .map(k -> "'" + k + "'")
+                        .collect(Collectors.joining(","));
+                int rows = jdbcTemplate.update("DELETE FROM biz_local_store WHERE biz_key IN (" + keyList + ")");
+                if (rows > 0) {
+                    log.info("数据库迁移: 已删除识别模块 biz_local_store {} 条", rows);
+                }
+            }
+
+            for (String table : new String[]{"biz_process_node", "biz_process_timeline", "biz_record_comment", "biz_data_log"}) {
+                Integer exists = jdbcTemplate.queryForObject(
+                        "SELECT COUNT(*) FROM information_schema.TABLES " +
+                                "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?",
+                        Integer.class, table);
+                if (exists != null && exists > 0) {
+                    String keyList = java.util.Arrays.stream(bizKeys)
+                            .map(k -> "'" + k + "'")
+                            .collect(Collectors.joining(","));
+                    int n = jdbcTemplate.update("DELETE FROM " + table + " WHERE biz_key IN (" + keyList + ")");
+                    if (n > 0) {
+                        log.info("数据库迁移: 已删除识别模块 {} {} 条", table, n);
+                    }
+                }
+            }
+
+            Integer jdyData = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM information_schema.TABLES " +
+                            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'jdy_form_data'",
+                    Integer.class);
+            if (jdyData != null && jdyData > 0) {
+                for (String entryId : entryIds) {
+                    int n = jdbcTemplate.update("DELETE FROM jdy_form_data WHERE entry_id = ?", entryId);
+                    if (n > 0) {
+                        log.info("数据库迁移: 已删除识别模块 jdy_form_data entry={} {} 条", entryId, n);
+                    }
+                }
+            }
+            Integer jdyForm = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM information_schema.TABLES " +
+                            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'jdy_form'",
+                    Integer.class);
+            if (jdyForm != null && jdyForm > 0) {
+                String entryIn = java.util.Arrays.stream(entryIds)
+                        .map(e -> "'" + e + "'")
+                        .collect(Collectors.joining(","));
+                String nameIn = java.util.Arrays.stream(formNames)
+                        .map(n -> "'" + n + "'")
+                        .collect(Collectors.joining(","));
+                int n = jdbcTemplate.update(
+                        "DELETE FROM jdy_form WHERE entry_id IN (" + entryIn + ") OR form_name IN (" + nameIn + ")");
+                if (n > 0) {
+                    log.info("数据库迁移: 已删除识别模块 jdy_form {} 条", n);
+                }
+            }
+
+            Integer bizFormTable = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM information_schema.TABLES " +
+                            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'biz_form'",
+                    Integer.class);
+            if (bizFormTable != null && bizFormTable > 0) {
+                String entryIn = java.util.Arrays.stream(entryIds)
+                        .map(e -> "'" + e + "'")
+                        .collect(Collectors.joining(","));
+                String keyIn = java.util.Arrays.stream(bizKeys)
+                        .map(k -> "'" + k + "'")
+                        .collect(Collectors.joining(","));
+                String nameIn = java.util.Arrays.stream(formNames)
+                        .map(n -> "'" + n + "'")
+                        .collect(Collectors.joining(","));
+                List<Long> formIds = jdbcTemplate.query(
+                        "SELECT id FROM biz_form WHERE source_entry_id IN (" + entryIn + ") " +
+                                "OR code IN (" + keyIn + ") OR name IN (" + nameIn + ") " +
+                                "OR menu_group = '识别'",
+                        (rs, rowNum) -> rs.getLong("id"));
+                if (!formIds.isEmpty()) {
+                    String formIdList = formIds.stream().map(String::valueOf).collect(Collectors.joining(","));
+                    Integer bizFormData = jdbcTemplate.queryForObject(
+                            "SELECT COUNT(*) FROM information_schema.TABLES " +
+                                    "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'biz_form_data'",
+                            Integer.class);
+                    if (bizFormData != null && bizFormData > 0) {
+                        int dataRows = jdbcTemplate.update(
+                                "DELETE FROM biz_form_data WHERE form_id IN (" + formIdList + ")");
+                        log.info("数据库迁移: 已删除识别模块 biz_form_data {} 条", dataRows);
+                    }
+                    int forms = jdbcTemplate.update("DELETE FROM biz_form WHERE id IN (" + formIdList + ")");
+                    log.info("数据库迁移: 已删除识别模块 biz_form {} 条", forms);
+                }
+            }
+        } catch (Exception e) {
+            log.warn("清理识别模块跳过/失败: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * 下线手续模块三项：回收证明作废台账、欧海手续详情、回收证明统计看板。
+     * 均为前端 mock 页，无独立业务表；仅清理 sys_menu / sys_role_menu。
+     */
+    private void removeRetiredProcedureMenus() {
+        try {
+            Integer menuTable = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM information_schema.TABLES " +
+                            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sys_menu'",
+                    Integer.class);
+            if (menuTable == null || menuTable == 0) {
+                return;
+            }
+            List<Long> ids = new ArrayList<>(jdbcTemplate.query(
+                    "SELECT id FROM sys_menu WHERE path IN (" +
+                            "'/agriculture/recycle-certificate-void'," +
+                            "'/agriculture/ouhai-formalities'," +
+                            "'/agriculture/recycle-statistics'" +
+                            ") OR name IN (" +
+                            "'回收证明作废台账','欧海手续详情','回收证明统计看板'" +
+                            ")",
+                    (rs, rowNum) -> rs.getLong("id")));
+            if (ids.isEmpty()) {
+                return;
+            }
+            String idList = ids.stream().map(String::valueOf).collect(Collectors.joining(","));
+            Integer roleMenuTable = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM information_schema.TABLES " +
+                            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sys_role_menu'",
+                    Integer.class);
+            if (roleMenuTable != null && roleMenuTable > 0) {
+                int unbound = jdbcTemplate.update("DELETE FROM sys_role_menu WHERE menu_id IN (" + idList + ")");
+                log.info("数据库迁移: 已清理作废/欧海/统计看板角色菜单关联 {} 条", unbound);
+            }
+            int deleted = jdbcTemplate.update("DELETE FROM sys_menu WHERE id IN (" + idList + ")");
+            log.info("数据库迁移: 已删除作废/欧海/统计看板菜单 {} 条", deleted);
+        } catch (Exception e) {
+            log.warn("清理作废/欧海/统计看板菜单跳过/失败: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * 下线「议价-库存台账」整模块：侧栏目录及子菜单、出入库本地单据、biz_form 分组。
+     * 无独立库存业务表；简道云镜像 jdy_* 仍由其它模块共用，不在此删除。
+     */
+    private void removePricingInventoryModule() {
+        final String[] bizKeys = {
+                "product-inbound",
+                "product-outbound",
+                "other-inbound",
+                "other-outbound"
+        };
+        try {
+            Integer menuTable = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM information_schema.TABLES " +
+                            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sys_menu'",
+                    Integer.class);
+            if (menuTable != null && menuTable > 0) {
+                List<Long> ids = new ArrayList<>(jdbcTemplate.query(
+                        "SELECT id FROM sys_menu WHERE path IN (" +
+                                "'pricing-inventory'," +
+                                "'open-pricing-inventory'," +
+                                "'/part/part-stock'," +
+                                "'/part/part-info-customer'," +
+                                "'/finance/inventory-ledger'," +
+                                "'/inventory/ledger'," +
+                                "'/inventory/statistics'," +
+                                "'/inventory/product-info'," +
+                                "'/inventory/finished-product'," +
+                                "'/inventory/warehouse-info'," +
+                                "'/inventory/dashboard'," +
+                                "'/inventory/product-inbound'," +
+                                "'/inventory/product-outbound'," +
+                                "'/inventory/other-inbound'," +
+                                "'/inventory/other-outbound'," +
+                                "'/inventory/inout-statistics'," +
+                                "'/dashboard/inventory-statistics'" +
+                                ") OR name IN (" +
+                                "'议价-库存台账','打开议价端库存台账','配件库存','配件客户信息'," +
+                                "'出入库台账','库存台账','出入库统计','产成品产品信息','成品产品信息'," +
+                                "'仓库信息','产成品入库单','产成品出库单','其他入库单','其他出库单'" +
+                                ")",
+                        (rs, rowNum) -> rs.getLong("id")));
+                if (!ids.isEmpty()) {
+                    String parentList = ids.stream().map(String::valueOf).collect(Collectors.joining(","));
+                    List<Long> children = jdbcTemplate.query(
+                            "SELECT id FROM sys_menu WHERE parent_id IN (" + parentList + ")",
+                            (rs, rowNum) -> rs.getLong("id"));
+                    for (Long childId : children) {
+                        if (!ids.contains(childId)) {
+                            ids.add(childId);
+                        }
+                    }
+                }
+                if (!ids.isEmpty()) {
+                    String idList = ids.stream().map(String::valueOf).collect(Collectors.joining(","));
+                    Integer roleMenuTable = jdbcTemplate.queryForObject(
+                            "SELECT COUNT(*) FROM information_schema.TABLES " +
+                                    "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sys_role_menu'",
+                            Integer.class);
+                    if (roleMenuTable != null && roleMenuTable > 0) {
+                        int unbound = jdbcTemplate.update("DELETE FROM sys_role_menu WHERE menu_id IN (" + idList + ")");
+                        log.info("数据库迁移: 已清理议价-库存台账角色菜单关联 {} 条", unbound);
+                    }
+                    int deleted = jdbcTemplate.update("DELETE FROM sys_menu WHERE id IN (" + idList + ")");
+                    log.info("数据库迁移: 已删除议价-库存台账菜单 {} 条", deleted);
+                }
+            }
+
+            Integer local = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM information_schema.TABLES " +
+                            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'biz_local_store'",
+                    Integer.class);
+            if (local != null && local > 0) {
+                String keyList = java.util.Arrays.stream(bizKeys)
+                        .map(k -> "'" + k + "'")
+                        .collect(Collectors.joining(","));
+                int rows = jdbcTemplate.update("DELETE FROM biz_local_store WHERE biz_key IN (" + keyList + ")");
+                if (rows > 0) {
+                    log.info("数据库迁移: 已删除议价-库存台账 biz_local_store {} 条", rows);
+                }
+            }
+
+            for (String table : new String[]{"biz_process_node", "biz_process_timeline", "biz_record_comment", "biz_data_log"}) {
+                Integer exists = jdbcTemplate.queryForObject(
+                        "SELECT COUNT(*) FROM information_schema.TABLES " +
+                                "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?",
+                        Integer.class, table);
+                if (exists != null && exists > 0) {
+                    String keyList = java.util.Arrays.stream(bizKeys)
+                            .map(k -> "'" + k + "'")
+                            .collect(Collectors.joining(","));
+                    int n = jdbcTemplate.update("DELETE FROM " + table + " WHERE biz_key IN (" + keyList + ")");
+                    if (n > 0) {
+                        log.info("数据库迁移: 已删除议价-库存台账 {} {} 条", table, n);
+                    }
+                }
+            }
+
+            Integer bizForm = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM information_schema.TABLES " +
+                            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'biz_form'",
+                    Integer.class);
+            if (bizForm != null && bizForm > 0) {
+                int updated = jdbcTemplate.update(
+                        "UPDATE biz_form SET menu_group = '其他' WHERE menu_group = '议价-库存台账'");
+                if (updated > 0) {
+                    log.info("数据库迁移: 已重置议价-库存台账 biz_form.menu_group {} 条", updated);
+                }
+            }
+        } catch (Exception e) {
+            log.warn("清理议价-库存台账跳过/失败: {}", e.getMessage());
+        }
+    }
+
+    /** 下线「维修工单」：菜单 + biz_local_store 行数据（无独立业务表）。 */
+    private void removeRepairWorkOrderMenu() {
+        try {
+            Integer menuTable = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM information_schema.TABLES " +
+                            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sys_menu'",
+                    Integer.class);
+            if (menuTable != null && menuTable > 0) {
+                List<Long> ids = jdbcTemplate.query(
+                        "SELECT id FROM sys_menu WHERE path IN (" +
+                                "'/production/repair-work-order','/business/repair-work-order'" +
+                                ") OR name = '维修工单'",
+                        (rs, rowNum) -> rs.getLong("id"));
+                if (!ids.isEmpty()) {
+                    String idList = ids.stream().map(String::valueOf).collect(Collectors.joining(","));
+                    Integer roleMenuTable = jdbcTemplate.queryForObject(
+                            "SELECT COUNT(*) FROM information_schema.TABLES " +
+                                    "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sys_role_menu'",
+                            Integer.class);
+                    if (roleMenuTable != null && roleMenuTable > 0) {
+                        jdbcTemplate.update("DELETE FROM sys_role_menu WHERE menu_id IN (" + idList + ")");
+                    }
+                    int deleted = jdbcTemplate.update("DELETE FROM sys_menu WHERE id IN (" + idList + ")");
+                    log.info("数据库迁移: 已删除维修工单菜单 {} 条", deleted);
+                }
+            }
+            Integer local = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM information_schema.TABLES " +
+                            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'biz_local_store'",
+                    Integer.class);
+            if (local != null && local > 0) {
+                int rows = jdbcTemplate.update(
+                        "DELETE FROM biz_local_store WHERE biz_key = 'repair-work-order'");
+                if (rows > 0) {
+                    log.info("数据库迁移: 已删除维修工单 biz_local_store {} 条", rows);
+                }
+            }
+        } catch (Exception e) {
+            log.warn("清理维修工单跳过/失败: {}", e.getMessage());
+        }
+    }
+
     /**
      * 移除已废弃的 OA / 简道云同步侧栏菜单。
      */
@@ -653,21 +1568,216 @@ public class DatabaseMigrationRunner implements CommandLineRunner {
     }
 
     /**
-     * 删除 OA 流程抄送表与简道云镜像相关表及数据。
+     * 删除已下线的 OA 流程抄送表。
+     * 注意：jdy_* 镜像表仍在使用，禁止在此 DROP。
      */
     private void dropRetiredOaJdyArtifacts() {
-        String[] tables = {
-                "jdy_dashboard_snapshot",
-                "jdy_sync_log",
-                "jdy_pricing_form_data",
-                "jdy_pricing_form",
-                "jdy_form_data",
-                "jdy_form",
-                "biz_flow_cc"
-        };
-        for (String table : tables) {
-            dropTableIfExists(table);
+        dropTableIfExists("biz_flow_cc");
+    }
+
+    /** 业务收货/过磅/议价等依赖的简道云本地镜像表。 */
+    private void ensureJdyMirrorTables() {
+        createTableIfMissing("jdy_form",
+                "CREATE TABLE jdy_form (" +
+                        "id BIGINT AUTO_INCREMENT PRIMARY KEY, " +
+                        "app_id VARCHAR(64) NOT NULL, " +
+                        "entry_id VARCHAR(64) NOT NULL, " +
+                        "form_name VARCHAR(256), " +
+                        "status INT DEFAULT 1, " +
+                        "data_count INT DEFAULT 0, " +
+                        "last_sync_at TIMESTAMP NULL, " +
+                        "last_sync_message VARCHAR(512), " +
+                        "widget_schema LONGTEXT, " +
+                        "created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, " +
+                        "updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, " +
+                        "UNIQUE KEY uk_jdy_form_entry (app_id, entry_id)" +
+                        ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+
+        createTableIfMissing("jdy_form_data",
+                "CREATE TABLE jdy_form_data (" +
+                        "id BIGINT AUTO_INCREMENT PRIMARY KEY, " +
+                        "app_id VARCHAR(64) NOT NULL, " +
+                        "entry_id VARCHAR(64) NOT NULL, " +
+                        "data_id VARCHAR(64) NOT NULL, " +
+                        "form_name VARCHAR(256), " +
+                        "creator_name VARCHAR(128), " +
+                        "creator_username VARCHAR(128), " +
+                        "jdy_create_time VARCHAR(64), " +
+                        "jdy_update_time VARCHAR(64), " +
+                        "submit_date VARCHAR(16), " +
+                        "raw_data LONGTEXT, " +
+                        "synced_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, " +
+                        "updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, " +
+                        "UNIQUE KEY uk_jdy_form_data (app_id, entry_id, data_id), " +
+                        "INDEX idx_jdy_form_data_entry (entry_id), " +
+                        "INDEX idx_jdy_form_data_synced (synced_at)" +
+                        ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+
+        createTableIfMissing("jdy_pricing_form",
+                "CREATE TABLE jdy_pricing_form (" +
+                        "id BIGINT AUTO_INCREMENT PRIMARY KEY, " +
+                        "app_id VARCHAR(64) NOT NULL, " +
+                        "entry_id VARCHAR(64) NOT NULL, " +
+                        "form_name VARCHAR(256), " +
+                        "status INT DEFAULT 1, " +
+                        "data_count INT DEFAULT 0, " +
+                        "last_sync_at TIMESTAMP NULL, " +
+                        "last_sync_message VARCHAR(512), " +
+                        "widget_schema LONGTEXT, " +
+                        "created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, " +
+                        "updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, " +
+                        "UNIQUE KEY uk_jdy_pricing_form_entry (app_id, entry_id)" +
+                        ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+
+        createTableIfMissing("jdy_pricing_form_data",
+                "CREATE TABLE jdy_pricing_form_data (" +
+                        "id BIGINT AUTO_INCREMENT PRIMARY KEY, " +
+                        "app_id VARCHAR(64) NOT NULL, " +
+                        "entry_id VARCHAR(64) NOT NULL, " +
+                        "data_id VARCHAR(64) NOT NULL, " +
+                        "form_name VARCHAR(256), " +
+                        "creator_name VARCHAR(128), " +
+                        "creator_username VARCHAR(128), " +
+                        "jdy_create_time VARCHAR(64), " +
+                        "jdy_update_time VARCHAR(64), " +
+                        "submit_date VARCHAR(16), " +
+                        "raw_data LONGTEXT, " +
+                        "synced_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, " +
+                        "updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, " +
+                        "UNIQUE KEY uk_jdy_pricing_form_data (app_id, entry_id, data_id), " +
+                        "INDEX idx_jdy_pricing_form_data_entry (entry_id), " +
+                        "INDEX idx_jdy_pricing_form_data_synced (synced_at)" +
+                        ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+
+        createTableIfMissing("jdy_sync_log",
+                "CREATE TABLE jdy_sync_log (" +
+                        "id BIGINT AUTO_INCREMENT PRIMARY KEY, " +
+                        "sync_type VARCHAR(32), " +
+                        "entry_id VARCHAR(64), " +
+                        "form_name VARCHAR(256), " +
+                        "form_count INT, " +
+                        "success_forms INT, " +
+                        "failed_forms INT, " +
+                        "upserted_rows INT, " +
+                        "message VARCHAR(1024), " +
+                        "status VARCHAR(32), " +
+                        "started_at TIMESTAMP NULL, " +
+                        "finished_at TIMESTAMP NULL, " +
+                        "INDEX idx_jdy_sync_log_started (started_at)" +
+                        ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+
+        createTableIfMissing("jdy_dashboard_snapshot",
+                "CREATE TABLE jdy_dashboard_snapshot (" +
+                        "id BIGINT AUTO_INCREMENT PRIMARY KEY, " +
+                        "snapshot_key VARCHAR(128) NOT NULL, " +
+                        "year INT, " +
+                        "payload LONGTEXT, " +
+                        "source_form_count BIGINT, " +
+                        "source_data_count BIGINT, " +
+                        "created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, " +
+                        "updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, " +
+                        "UNIQUE KEY uk_jdy_dashboard_snapshot (snapshot_key, year)" +
+                        ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+
+        addColumnIfMissing("jdy_form", "widget_schema", "LONGTEXT");
+        addColumnIfMissing("jdy_pricing_form", "widget_schema", "LONGTEXT");
+        addColumnIfMissing("jdy_form_data", "submit_date", "VARCHAR(16)");
+        addColumnIfMissing("jdy_pricing_form_data", "submit_date", "VARCHAR(16)");
+        ensureSalesStatisticsViews();
+        ensureDashboardQueryIndexes();
+    }
+
+    /** 大屏按 entry + 提交日聚合的索引，避免全表扫描。 */
+    private void ensureDashboardQueryIndexes() {
+        createIndexIfMissing("jdy_form_data", "idx_jdy_form_data_entry_submit",
+                "CREATE INDEX idx_jdy_form_data_entry_submit ON jdy_form_data (entry_id, submit_date)");
+        createIndexIfMissing("jdy_pricing_form_data", "idx_jdy_pricing_form_data_entry_submit",
+                "CREATE INDEX idx_jdy_pricing_form_data_entry_submit ON jdy_pricing_form_data (entry_id, submit_date)");
+    }
+
+    /**
+     * 成品/配件销售统计视图：以台账为准汇总本日/本月/本年（与简道云口径一致，避免审批+台账双计）。
+     */
+    private void ensureSalesStatisticsViews() {
+        try {
+            try {
+                jdbcTemplate.execute("DROP VIEW IF EXISTS v_sales_raw");
+            } catch (Exception ignored) {
+                // optional cleanup
+            }
+            jdbcTemplate.execute(
+                    "CREATE OR REPLACE VIEW v_sales_line AS "
+                            + "SELECT src.entry_id, "
+                            + "CASE src.entry_id "
+                            + "WHEN '663b3b4ad1a1f61d38420867' THEN 'finished-product-ledger' "
+                            + "WHEN '67b585f3e7521f1d18cd0cf2' THEN 'part-ledger' "
+                            + "ELSE src.entry_id END AS biz_key, "
+                            + "CASE "
+                            + "WHEN src.entry_id = '663b3b4ad1a1f61d38420867' THEN 'finished' "
+                            + "WHEN src.entry_id = '67b585f3e7521f1d18cd0cf2' THEN 'part' "
+                            + "ELSE 'other' END AS sales_type, "
+                            + "src.data_id, src.app_id, "
+                            + "COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(src.raw_data,'$.category')),''),"
+                            + "NULLIF(JSON_UNQUOTE(JSON_EXTRACT(src.raw_data,'$.category')),'null'),'其他') AS product_name, "
+                            + "COALESCE("
+                            + "CASE WHEN JSON_TYPE(JSON_EXTRACT(src.raw_data,'$.net_weight')) IN ('INTEGER','DOUBLE','DECIMAL') "
+                            + "THEN CAST(JSON_EXTRACT(src.raw_data,'$.net_weight') AS DECIMAL(18,6)) ELSE NULL END,"
+                            + "CASE WHEN JSON_TYPE(JSON_EXTRACT(src.raw_data,'$._widget_1747795452009')) IN ('INTEGER','DOUBLE','DECIMAL') "
+                            + "THEN CAST(JSON_EXTRACT(src.raw_data,'$._widget_1747795452009') AS DECIMAL(18,6)) ELSE NULL END,"
+                            + "CASE WHEN JSON_TYPE(JSON_EXTRACT(src.raw_data,'$._widget_1747795479048')) IN ('INTEGER','DOUBLE','DECIMAL') "
+                            + "THEN CAST(JSON_EXTRACT(src.raw_data,'$._widget_1747795479048') AS DECIMAL(18,6)) ELSE NULL END,"
+                            + "0) AS net_weight, "
+                            + "COALESCE("
+                            + "CASE WHEN JSON_TYPE(JSON_EXTRACT(src.raw_data,'$.total_price')) IN ('INTEGER','DOUBLE','DECIMAL') "
+                            + "THEN CAST(JSON_EXTRACT(src.raw_data,'$.total_price') AS DECIMAL(18,2)) ELSE NULL END,"
+                            + "0) AS total_price, "
+                            + "COALESCE("
+                            + "DATE(CONVERT_TZ(STR_TO_DATE(LEFT(NULLIF(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(src.raw_data,'$.ales_date')),''),'null'),19),'%Y-%m-%dT%H:%i:%s'),'+00:00','+08:00')),"
+                            + "DATE(CONVERT_TZ(STR_TO_DATE(LEFT(NULLIF(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(src.raw_data,'$.sales_date')),''),'null'),19),'%Y-%m-%dT%H:%i:%s'),'+00:00','+08:00')),"
+                            + "STR_TO_DATE(LEFT(NULLIF(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(src.raw_data,'$.ales_date')),''),'null'),10),'%Y-%m-%d'),"
+                            + "STR_TO_DATE(LEFT(NULLIF(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(src.raw_data,'$.sales_date')),''),'null'),10),'%Y-%m-%d'),"
+                            + "STR_TO_DATE(src.submit_date,'%Y-%m-%d'),"
+                            + "STR_TO_DATE(LEFT(src.jdy_create_time,10),'%Y-%m-%d')"
+                            + ") AS biz_date "
+                            + "FROM ("
+                            + "SELECT app_id, entry_id, data_id, raw_data, submit_date, jdy_create_time FROM jdy_form_data "
+                            + "WHERE entry_id IN ('663b3b4ad1a1f61d38420867','67b585f3e7521f1d18cd0cf2') "
+                            + "UNION ALL "
+                            + "SELECT app_id, entry_id, data_id, raw_data, submit_date, jdy_create_time FROM jdy_pricing_form_data "
+                            + "WHERE entry_id IN ('663b3b4ad1a1f61d38420867','67b585f3e7521f1d18cd0cf2')"
+                            + ") src");
+
+            createPeriodStatView("v_finished_sales_stat_today", "finished", "day");
+            createPeriodStatView("v_finished_sales_stat_month", "finished", "month");
+            createPeriodStatView("v_finished_sales_stat_year", "finished", "year");
+            createPeriodStatView("v_part_sales_stat_today", "part", "day");
+            createPeriodStatView("v_part_sales_stat_month", "part", "month");
+            createPeriodStatView("v_part_sales_stat_year", "part", "year");
+            log.info("数据库迁移: 成品/配件销售统计视图已就绪");
+        } catch (Exception e) {
+            log.warn("创建销售统计视图跳过/失败: {}", e.getMessage());
         }
+    }
+
+    private void createPeriodStatView(String viewName, String salesType, String period) {
+        String dateFilter;
+        if ("day".equals(period)) {
+            dateFilter = "biz_date = CURDATE()";
+        } else if ("month".equals(period)) {
+            dateFilter = "biz_date >= DATE_FORMAT(CURDATE(), '%Y-%m-01') "
+                    + "AND biz_date < DATE_ADD(DATE_FORMAT(CURDATE(), '%Y-%m-01'), INTERVAL 1 MONTH)";
+        } else {
+            dateFilter = "biz_date >= DATE_FORMAT(CURDATE(), '%Y-01-01') "
+                    + "AND biz_date < DATE_ADD(DATE_FORMAT(CURDATE(), '%Y-01-01'), INTERVAL 1 YEAR)";
+        }
+        jdbcTemplate.execute(
+                "CREATE OR REPLACE VIEW `" + viewName + "` AS "
+                        + "SELECT product_name, "
+                        + "ROUND(SUM(net_weight), 6) AS net_weight, "
+                        + "ROUND(SUM(total_price), 2) AS total_price "
+                        + "FROM v_sales_line "
+                        + "WHERE sales_type = '" + salesType + "' AND " + dateFilter + " "
+                        + "GROUP BY product_name");
     }
 
     /** 删除未使用的低代码附属表（版本/ACL/打印/看板）。 */
@@ -720,7 +1830,41 @@ public class DatabaseMigrationRunner implements CommandLineRunner {
     }
 
     /**
-     * 移除「展示看板」目录及其子菜单（不影响华成攒碳大屏 / 总部大屏等共用能力）。
+     * 移除重复的「总部大屏」菜单，统一保留「华成攒碳大屏」(/home)。
+     */
+    private void removeHeadquartersDashboardMenu() {
+        try {
+            Integer menuTable = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM information_schema.TABLES " +
+                            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sys_menu'",
+                    Integer.class);
+            if (menuTable == null || menuTable == 0) {
+                return;
+            }
+            List<Long> ids = jdbcTemplate.query(
+                    "SELECT id FROM sys_menu WHERE path = '/headquarters-dashboard' OR name = '总部大屏'",
+                    (rs, rowNum) -> rs.getLong("id"));
+            if (ids.isEmpty()) {
+                return;
+            }
+            String idList = ids.stream().map(String::valueOf).collect(Collectors.joining(","));
+            Integer roleMenuTable = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM information_schema.TABLES " +
+                            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sys_role_menu'",
+                    Integer.class);
+            if (roleMenuTable != null && roleMenuTable > 0) {
+                int unbound = jdbcTemplate.update("DELETE FROM sys_role_menu WHERE menu_id IN (" + idList + ")");
+                log.info("数据库迁移: 已清理总部大屏角色菜单关联 {} 条", unbound);
+            }
+            int deleted = jdbcTemplate.update("DELETE FROM sys_menu WHERE id IN (" + idList + ")");
+            log.info("数据库迁移: 已删除总部大屏菜单 {} 条", deleted);
+        } catch (Exception e) {
+            log.warn("清理总部大屏菜单跳过/失败: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * 移除「展示看板」目录及其子菜单（不影响华成攒碳大屏等共用能力）。
      */
     private void removeDisplayDashboardMenus() {
         try {
@@ -835,6 +1979,22 @@ public class DatabaseMigrationRunner implements CommandLineRunner {
         log.info("数据库迁移: {}.{} 已添加", table, column);
     }
 
+    private void createIndexIfMissing(String table, String indexName, String ddl) {
+        try {
+            Integer count = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM information_schema.STATISTICS "
+                            + "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ?",
+                    Integer.class, table, indexName);
+            if (count != null && count > 0) {
+                return;
+            }
+            jdbcTemplate.execute(ddl);
+            log.info("数据库迁移: 索引 {}.{} 已创建", table, indexName);
+        } catch (Exception e) {
+            log.warn("创建索引 {}.{} 跳过/失败: {}", table, indexName, e.getMessage());
+        }
+    }
+
     private void createTableIfMissing(String table, String ddl) {
         Integer count = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM information_schema.TABLES " +
@@ -845,6 +2005,87 @@ public class DatabaseMigrationRunner implements CommandLineRunner {
         }
         jdbcTemplate.execute(ddl);
         log.info("数据库迁移: 表 {} 已创建", table);
+    }
+
+    /** 业务结账付款申请流程节点（对齐简道云 V3：主链审批 + 短链抄送）。 */
+    private void seedPaymentApplicationProcessNodes() {
+        try {
+            Integer exists = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM biz_process_node WHERE biz_key = 'payment-application'",
+                    Integer.class);
+            if (exists != null && exists > 0) {
+                return;
+            }
+            Object[][] nodes = {
+                    {"start", "流程发起节点", "start", 1, "main", "提交付款申请"},
+                    {"finance_audit", "财务审核", "approve", 2, "main", "财务审核"},
+                    {"cfo", "财务总监", "approve", 3, "main", "财务总监审批"},
+                    {"vice_gm", "副总经理", "approve", 4, "main", "副总经理审批"},
+                    {"gm", "总经理", "approve", 5, "main", "总经理审批"},
+                    {"gc_gm", "共成总经理", "approve", 6, "main", "共成总经理审批"},
+                    {"upload_receipt", "财务上传回执单", "upload", 7, "main", "财务上传付款回执单"},
+                    {"cc", "抄送节点", "cc", 8, "main", "抄送相关人员（钉钉通知）"},
+                    {"end", "流程结束", "end", 9, "main", "流程结束"},
+                    {"start", "流程发起节点", "start", 1, "short", "提交付款申请"},
+                    {"finance_audit_short", "财务审核", "approve", 2, "short", "短链财务审核"},
+                    {"cc_short", "抄送节点", "cc", 3, "short", "抄送（钉钉通知）"},
+                    {"end_short", "流程结束", "end", 4, "short", "流程结束"},
+            };
+            for (Object[] n : nodes) {
+                jdbcTemplate.update(
+                        "INSERT INTO biz_process_node (biz_key, node_key, node_name, node_type, sort_order, branch, description) " +
+                                "VALUES ('payment-application',?,?,?,?,?,?)",
+                        n[0], n[1], n[2], n[3], n[4], n[5]);
+            }
+            log.info("数据库迁移: 已种子化业务结账付款申请流程节点");
+        } catch (Exception e) {
+            log.warn("种子化付款申请流程节点跳过/失败: {}", e.getMessage());
+        }
+    }
+
+    /** 成品销售审批单流程节点（对齐简道云 V2：销售 → 库管 → 财务 → 副总经理 → 抄送）。 */
+    private void seedFinishedProductApprovalProcessNodes() {
+        seedSalesApprovalProcessNodes(
+                "finished-product-approval",
+                "提交成品销售审批单",
+                "成品销售审批单");
+    }
+
+    /** 配件销售审批单流程节点（与成品销售审批单相同 V2）。 */
+    private void seedPartApprovalProcessNodes() {
+        seedSalesApprovalProcessNodes(
+                "part-approval",
+                "提交配件销售审批单",
+                "配件销售审批单");
+    }
+
+    private void seedSalesApprovalProcessNodes(String bizKey, String startDesc, String label) {
+        try {
+            Integer exists = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM biz_process_node WHERE biz_key = ?",
+                    Integer.class, bizKey);
+            if (exists != null && exists > 0) {
+                return;
+            }
+            Object[][] nodes = {
+                    {"start", "流程发起节点", "start", 1, "main", startDesc},
+                    {"sales", "销售", "approve", 2, "main", "销售确认"},
+                    {"warehouse", "库管", "approve", 3, "main", "库管审批"},
+                    {"finance", "财务", "approve", 4, "main", "财务审批"},
+                    {"vice_gm", "副总经理", "approve", 5, "main", "副总经理审批"},
+                    {"cc", "抄送节点", "cc", 6, "main", "抄送相关人员"},
+                    {"end", "流程结束", "end", 7, "main", "流程结束"},
+            };
+            for (Object[] n : nodes) {
+                jdbcTemplate.update(
+                        "INSERT INTO biz_process_node (biz_key, node_key, node_name, node_type, sort_order, branch, description) " +
+                                "VALUES (?,?,?,?,?,?,?)",
+                        bizKey, n[0], n[1], n[2], n[3], n[4], n[5]);
+            }
+            log.info("数据库迁移: 已种子化{}流程节点", label);
+        } catch (Exception e) {
+            log.warn("种子化{}流程节点跳过/失败: {}", label, e.getMessage());
+        }
     }
 
 }

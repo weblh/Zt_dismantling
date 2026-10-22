@@ -48,18 +48,11 @@ replacements = [
       { key: '/jdy/app?form=payee-info', icon: <PayCircleOutlined />, label: '收款人信息' },""",
     ),
     (
-        """      { key: '/recognition/vin', icon: <InboxOutlined />, label: 'VIN识别' },
-      { key: '/recognition/vehicle-archive', icon: <FileTextOutlined />, label: '车辆档案识别' },""",
-        """      { key: '/jdy/app?form=vin', icon: <InboxOutlined />, label: 'VIN识别' },
-      { key: '/jdy/app?form=vehicle-archive', icon: <FileTextOutlined />, label: '车辆档案识别' },""",
-    ),
-    (
         """      { key: '/business/receipt', icon: <ShoppingFilled />, label: '1.业务收货' },
       { key: '/business/vehicle-photo', icon: <PictureOutlined />, label: '异地车固照片' },
       { key: '/business/settlement', icon: <FileTextOutlined />, label: '业务结账' },
       { key: '/business/payment-application', icon: <PayCircleOutlined />, label: '业务结账付款申请' },
       { key: '/business/price-change', icon: <TagOutlined />, label: '修改价格' },
-      { key: '/business/vehicle-receipt-statistics', icon: <BarChartOutlined />, label: '业务收车统计表' },
       { key: '/business/repair-work-order', icon: <ToolOutlined />, label: '维修工单' },""",
         """      { key: '/jdy/app?form=receipt', icon: <ShoppingFilled />, label: '1.业务收货' },
       { key: '/jdy/app?form=vehicle-photo', icon: <PictureOutlined />, label: '异地车回车照片' },

@@ -1,5 +1,6 @@
 package com.zuantan.dismantling.service;
 
+import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -22,7 +23,10 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -39,6 +43,7 @@ public class JdySyncService {
     private final JdyPricingFormMapper jdyPricingFormMapper;
     private final JdyPricingFormDataMapper jdyPricingFormDataMapper;
     private final JdyMirrorStoreService jdyMirrorStoreService;
+    private final BizRecordMetaService bizRecordMetaService;
 
     @Value("${jiandaoyun.corp-id:}")
     private String defaultCorpId;
@@ -63,13 +68,15 @@ public class JdySyncService {
                           JdyFormDataMapper jdyFormDataMapper,
                           JdyPricingFormMapper jdyPricingFormMapper,
                           JdyPricingFormDataMapper jdyPricingFormDataMapper,
-                          JdyMirrorStoreService jdyMirrorStoreService) {
+                          JdyMirrorStoreService jdyMirrorStoreService,
+                          BizRecordMetaService bizRecordMetaService) {
         this.jdyApiService = jdyApiService;
         this.jdyFormMapper = jdyFormMapper;
         this.jdyFormDataMapper = jdyFormDataMapper;
         this.jdyPricingFormMapper = jdyPricingFormMapper;
         this.jdyPricingFormDataMapper = jdyPricingFormDataMapper;
         this.jdyMirrorStoreService = jdyMirrorStoreService;
+        this.bizRecordMetaService = bizRecordMetaService;
     }
 
     public void updateConfig(JdyConfigRequest request) {
@@ -170,33 +177,171 @@ public class JdySyncService {
 
     /**
      * 仅同步「业务收货」一张表到 jdy_form_data，供收车页手动触发。
+     * @param mode auto（默认，有本地数据则增量）/ full（全量）/ incremental（强制增量，无水位则全量）
      */
+    public JdySyncResult syncReceiptBusinessForm(String mode) {
+        return syncOneBusinessForm("receipt", "业务收货", mode);
+    }
+
     public JdySyncResult syncReceiptBusinessForm() {
-        return syncOneBusinessForm("receipt", "业务收货");
+        return syncReceiptBusinessForm("auto");
+    }
+
+    /**
+     * 仅同步「过磅同步数据」一张表到 jdy_form_data（历史迁移 / 兜底拉取）。
+     * 日常新数据应由地磅上报直写入库，不必依赖本接口。
+     */
+    public JdySyncResult syncWeighingSyncBusinessForm(String mode) {
+        return syncOneBusinessForm("weighing-sync", "过磅同步数据", mode);
+    }
+
+    public JdySyncResult syncWeighingSyncBusinessForm() {
+        return syncWeighingSyncBusinessForm("auto");
     }
 
     /**
      * 仅同步「过磅查验」一张表到 jdy_form_data，供过磅查验页手动触发。
      */
+    public JdySyncResult syncWeighingInspectionForm(String mode) {
+        return syncOneBusinessForm("weighing-inspection", "过磅查验", mode);
+    }
+
     public JdySyncResult syncWeighingInspectionForm() {
-        return syncOneBusinessForm("weighing-inspection", "过磅查验");
+        return syncWeighingInspectionForm("auto");
     }
 
     /**
      * 仅同步「查验照片」一张表到 jdy_form_data，供查验照片页手动触发。
      */
+    public JdySyncResult syncInspectionPhotoBusinessForm(String mode) {
+        return syncOneBusinessForm("inspection-photo", "查验照片", mode);
+    }
+
     public JdySyncResult syncInspectionPhotoBusinessForm() {
-        return syncOneBusinessForm("inspection-photo", "查验照片");
+        return syncInspectionPhotoBusinessForm("auto");
     }
 
     /**
      * 仅同步「报废车入库」一张表到 jdy_form_data，供报废车入库页手动触发。
      */
-    public JdySyncResult syncScrappedVehicleBusinessForm() {
-        return syncOneBusinessForm("scrapped-vehicle", "报废车入库");
+    public JdySyncResult syncScrappedVehicleBusinessForm(String mode) {
+        return syncOneBusinessForm("scrapped-vehicle", "报废车入库", mode);
     }
 
-    private JdySyncResult syncOneBusinessForm(String bizKey, String label) {
+    public JdySyncResult syncScrappedVehicleBusinessForm() {
+        return syncScrappedVehicleBusinessForm("auto");
+    }
+
+    /**
+     * 仅同步「挑顶照片」一张表到 jdy_form_data，供挑顶照片页手动触发。
+     */
+    public JdySyncResult syncPickTopPhotoBusinessForm(String mode) {
+        return syncOneBusinessForm("pick-top-photo", "挑顶照片", mode);
+    }
+
+    public JdySyncResult syncPickTopPhotoBusinessForm() {
+        return syncPickTopPhotoBusinessForm("auto");
+    }
+
+    /**
+     * 仅同步「拆解」一张表到 jdy_form_data，供拆解页手动触发。
+     */
+    public JdySyncResult syncDisassemblyBusinessForm(String mode) {
+        return syncOneBusinessForm("disassembly", "拆解", mode);
+    }
+
+    public JdySyncResult syncDisassemblyBusinessForm() {
+        return syncDisassemblyBusinessForm("auto");
+    }
+
+    /**
+     * 仅同步「综合拆解」一张表到 jdy_form_data，供综合拆解页手动触发。
+     */
+    public JdySyncResult syncComprehensiveDisassemblyBusinessForm(String mode) {
+        return syncOneBusinessForm("comprehensive-disassembly", "综合拆解", mode);
+    }
+
+    public JdySyncResult syncComprehensiveDisassemblyBusinessForm() {
+        return syncComprehensiveDisassemblyBusinessForm("auto");
+    }
+
+    /**
+     * 仅同步「业务结账」一张表到 jdy_form_data，供业务结账页手动触发。
+     */
+    public JdySyncResult syncSettlementBusinessForm(String mode) {
+        return syncOneBusinessForm("settlement", "业务结账", mode);
+    }
+
+    public JdySyncResult syncSettlementBusinessForm() {
+        return syncSettlementBusinessForm("auto");
+    }
+
+    /**
+     * 仅同步「业务结账付款申请」一张表到 jdy_form_data，供付款申请页手动触发。
+     */
+    public JdySyncResult syncPaymentApplicationBusinessForm(String mode) {
+        return syncOneBusinessForm("payment-application", "业务结账付款申请", mode);
+    }
+
+    public JdySyncResult syncPaymentApplicationBusinessForm() {
+        return syncPaymentApplicationBusinessForm("auto");
+    }
+
+    /** 成品销售审批单 */
+    public JdySyncResult syncFinishedProductApprovalBusinessForm(String mode) {
+        return syncOneBusinessForm("finished-product-approval", "成品销售审批单", mode);
+    }
+
+    public JdySyncResult syncFinishedProductApprovalBusinessForm() {
+        return syncFinishedProductApprovalBusinessForm("auto");
+    }
+
+    /** 成品销售台账 */
+    public JdySyncResult syncFinishedProductLedgerBusinessForm(String mode) {
+        return syncOneBusinessForm("finished-product-ledger", "成品销售台账", mode);
+    }
+
+    public JdySyncResult syncFinishedProductLedgerBusinessForm() {
+        return syncFinishedProductLedgerBusinessForm("auto");
+    }
+
+    /** 配件销售审批单 */
+    public JdySyncResult syncPartApprovalBusinessForm(String mode) {
+        return syncOneBusinessForm("part-approval", "配件销售审批单", mode);
+    }
+
+    public JdySyncResult syncPartApprovalBusinessForm() {
+        return syncPartApprovalBusinessForm("auto");
+    }
+
+    /** 配件销售台账 */
+    public JdySyncResult syncPartLedgerBusinessForm(String mode) {
+        return syncOneBusinessForm("part-ledger", "配件销售台账", mode);
+    }
+
+    public JdySyncResult syncPartLedgerBusinessForm() {
+        return syncPartLedgerBusinessForm("auto");
+    }
+
+    /** 手续-回收证明 */
+    public JdySyncResult syncRecycleCertificateBusinessForm(String mode) {
+        return syncOneBusinessForm("recycle-certificate", "回收证明", mode);
+    }
+
+    public JdySyncResult syncRecycleCertificateBusinessForm() {
+        return syncRecycleCertificateBusinessForm("auto");
+    }
+
+    /** 手续-山西华成攒碳回收证明台账 */
+    public JdySyncResult syncRecycleCertificateDailyBusinessForm(String mode) {
+        return syncOneBusinessForm("recycle-certificate-daily", "山西华成攒碳回收证明台账", mode);
+    }
+
+    public JdySyncResult syncRecycleCertificateDailyBusinessForm() {
+        return syncRecycleCertificateDailyBusinessForm("auto");
+    }
+
+    private JdySyncResult syncOneBusinessForm(String bizKey, String label, String mode) {
         if (!syncInProgress.compareAndSet(false, true)) {
             throw new RuntimeException(label + "同步正在进行中，请稍后再试");
         }
@@ -209,17 +354,44 @@ public class JdySyncService {
             if (!StringUtils.hasText(entryId)) {
                 throw new RuntimeException(label + "表单 entryId 未配置");
             }
-            int upserted = doSyncOneForm(appId, entryId);
+            boolean full = resolveFullSync(appId, entryId, mode);
+            int upserted = doSyncOneForm(appId, entryId, full);
             JdySyncResult result = new JdySyncResult();
             result.setFormCount(1);
             result.setSuccessForms(1);
             result.setFailedForms(0);
             result.setUpsertedRows(upserted);
-            result.setMessage(label + "同步成功，写入/更新 " + upserted + " 条");
+            result.setMessage(label + (full ? "全量" : "增量") + "同步成功，写入/更新 " + upserted + " 条");
             return result;
         } finally {
             syncInProgress.set(false);
         }
+    }
+
+    /**
+     * full → 全量；incremental → 有水位则增量否则全量；auto/空 → 本地有数据则增量否则全量。
+     */
+    private boolean resolveFullSync(String appId, String entryId, String mode) {
+        String normalized = StringUtils.hasText(mode) ? mode.trim().toLowerCase() : "auto";
+        if ("full".equals(normalized) || "all".equals(normalized)) {
+            return true;
+        }
+        long localCount = countLocalFormData(appId, entryId);
+        if (localCount <= 0) {
+            return true;
+        }
+        if ("incremental".equals(normalized) || "incr".equals(normalized) || "auto".equals(normalized)) {
+            return false;
+        }
+        // 未知 mode 按 auto
+        return false;
+    }
+
+    private long countLocalFormData(String appId, String entryId) {
+        Long count = jdyFormDataMapper.selectCount(new LambdaQueryWrapper<JdyFormData>()
+                .eq(JdyFormData::getAppId, appId)
+                .eq(JdyFormData::getEntryId, entryId));
+        return count == null ? 0L : count;
     }
 
     private JdySyncResult offlineSyncResult() {
@@ -252,7 +424,7 @@ public class JdySyncService {
                 continue;
             }
             try {
-                upserted += doSyncOneForm(form.getAppId(), form.getEntryId());
+                upserted += doSyncOneForm(form.getAppId(), form.getEntryId(), true);
                 success++;
             } catch (Exception e) {
                 failed++;
@@ -280,7 +452,7 @@ public class JdySyncService {
         return 0;
     }
 
-    private int doSyncOneForm(String appId, String entryId) {
+    private int doSyncOneForm(String appId, String entryId, boolean full) {
         LocalDateTime startedAt = LocalDateTime.now();
         if (!StringUtils.hasText(appId)) {
             throw new RuntimeException("简道云 appId 未配置");
@@ -291,28 +463,89 @@ public class JdySyncService {
         FormMeta meta = findFormMeta(appId, entryId);
         String formName = meta != null && StringUtils.hasText(meta.formName) ? meta.formName : entryId;
         try {
-            List<JSONObject> rows = jdyApiService.listAllFormData(appId, entryId);
-            int upserted = 0;
-            LocalDateTime now = LocalDateTime.now();
-            for (JSONObject row : rows) {
-                if (upsertFormData(appId, entryId, formName, row, now)) {
-                    upserted++;
+            JSONObject filter = null;
+            String since = null;
+            if (!full) {
+                since = resolveIncrementalSince(appId, entryId);
+                if (!StringUtils.hasText(since)) {
+                    full = true;
+                } else {
+                    filter = buildUpdateTimeSinceFilter(since);
                 }
             }
-            upsertFormMeta(appId, entryId, formName, now,
-                    "同步成功，共 " + rows.size() + " 条，写入/更新 " + upserted + " 条");
-            updateFormDataCount(appId, entryId, rows.size(), now);
-            log.info("简道云表单同步完成: appId={}, entryId={}, name={}, remote={}, upserted={}, table={}",
-                    appId, entryId, formName, rows.size(), upserted,
+            // 按页流式写入，避免 3 万+ 条（如查验照片）整表 JSONObject 常驻堆导致 OOM
+            final int[] counts = {0, 0}; // remote, upserted
+            LocalDateTime now = LocalDateTime.now();
+            final boolean incremental = !full;
+            jdyApiService.consumeFormData(appId, entryId, Integer.MAX_VALUE, filter, row -> {
+                counts[0]++;
+                if (upsertFormData(appId, entryId, formName, row, now)) {
+                    counts[1]++;
+                }
+            });
+            int remote = counts[0];
+            int upserted = counts[1];
+            String modeLabel = incremental ? "增量" : "全量";
+            String msg = modeLabel + "同步成功，拉取 " + remote + " 条，写入/更新 " + upserted + " 条"
+                    + (incremental && StringUtils.hasText(since) ? "（自 " + since + "）" : "");
+            upsertFormMeta(appId, entryId, formName, now, msg);
+            if (incremental) {
+                // 增量只拉变更行，dataCount 用本地总数，避免被覆盖成「本次变更条数」
+                updateFormDataCount(appId, entryId, (int) Math.min(countLocalFormData(appId, entryId), Integer.MAX_VALUE), now);
+            } else {
+                updateFormDataCount(appId, entryId, remote, now);
+            }
+            log.info("简道云表单{}同步完成: appId={}, entryId={}, name={}, remote={}, upserted={}, since={}, table={}",
+                    modeLabel, appId, entryId, formName, remote, upserted, since,
                     isPricingApp(appId) ? "jdy_pricing_form_data" : "jdy_form_data");
-            jdyMirrorStoreService.logSingleSync(entryId, formName, upserted, startedAt, "success",
-                    "同步成功，共 " + rows.size() + " 条");
+            jdyMirrorStoreService.logSingleSync(entryId, formName, upserted, startedAt, "success", msg);
             return upserted;
         } catch (Exception e) {
             jdyMirrorStoreService.logSingleSync(entryId, formName, 0, startedAt, "failed", e.getMessage());
             markFormSyncFailed(appId, entryId, formName, e.getMessage());
             throw new RuntimeException(e.getMessage(), e);
         }
+    }
+
+    /** 本地最大 jdy_update_time，其次 last_sync_at。 */
+    private String resolveIncrementalSince(String appId, String entryId) {
+        JdyFormData latest = jdyFormDataMapper.selectOne(new LambdaQueryWrapper<JdyFormData>()
+                .eq(JdyFormData::getAppId, appId)
+                .eq(JdyFormData::getEntryId, entryId)
+                .isNotNull(JdyFormData::getJdyUpdateTime)
+                .ne(JdyFormData::getJdyUpdateTime, "")
+                .orderByDesc(JdyFormData::getJdyUpdateTime)
+                .last("LIMIT 1"));
+        if (latest != null && StringUtils.hasText(latest.getJdyUpdateTime())) {
+            return latest.getJdyUpdateTime().trim();
+        }
+        JdyForm form = findReceiptForm(appId, entryId);
+        if (form != null && form.getLastSyncAt() != null) {
+            return form.getLastSyncAt().atOffset(ZoneOffset.UTC)
+                    .format(DateTimeFormatter.ISO_INSTANT);
+        }
+        return null;
+    }
+
+    /**
+     * 简道云 updateTime range：自上次水位到未来（含边界，会再 upsert 水位时刻那批）。
+     */
+    private JSONObject buildUpdateTimeSinceFilter(String since) {
+        String end = Instant.now().plusSeconds(86400L).toString();
+        JSONObject filter = new JSONObject();
+        filter.put("rel", "and");
+        JSONArray cond = new JSONArray();
+        JSONObject timeCond = new JSONObject();
+        timeCond.put("field", "updateTime");
+        timeCond.put("type", "datetime");
+        timeCond.put("method", "range");
+        JSONArray value = new JSONArray();
+        value.add(since);
+        value.add(end);
+        timeCond.put("value", value);
+        cond.add(timeCond);
+        filter.put("cond", cond);
+        return filter;
     }
 
     private List<String> syncAppIds() {
@@ -476,6 +709,7 @@ public class JdySyncService {
             entity.setSyncedAt(now);
             entity.setUpdatedAt(now);
             jdyFormDataMapper.insert(entity);
+            rebuildSalesApprovalTimelineIfNeeded(entryId, dataId, row);
             return true;
         }
         existing.setFormName(formName);
@@ -488,7 +722,27 @@ public class JdySyncService {
         existing.setSyncedAt(now);
         existing.setUpdatedAt(now);
         jdyFormDataMapper.updateById(existing);
+        rebuildSalesApprovalTimelineIfNeeded(entryId, dataId, row);
         return true;
+    }
+
+    private void rebuildSalesApprovalTimelineIfNeeded(String entryId, String dataId, JSONObject row) {
+        String bizKey = null;
+        if (entryId != null) {
+            if (entryId.equals(JdyBusinessForms.entryIdOf("finished-product-approval"))) {
+                bizKey = "finished-product-approval";
+            } else if (entryId.equals(JdyBusinessForms.entryIdOf("part-approval"))) {
+                bizKey = "part-approval";
+            }
+        }
+        if (bizKey == null) {
+            return;
+        }
+        try {
+            bizRecordMetaService.rebuildSalesApprovalTimelineFromJdyRow(bizKey, dataId, row);
+        } catch (Exception e) {
+            log.warn("重建销售审批流程动态失败: bizKey={}, dataId={}, err={}", bizKey, dataId, e.getMessage());
+        }
     }
 
     private void upsertFormMeta(String appId, String entryId, String formName,

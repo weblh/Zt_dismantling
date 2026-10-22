@@ -78,4 +78,4 @@ pause
 
 cd /d "%~dp0package\backend"
 if exist env.bat call env.bat
-java -Xms256m -Xmx512m -jar dismantling-backend-1.0.0.jar --spring.config.additional-location=./application-prod.yml
+java -Xms512m -Xmx1536m -jar dismantling-backend-1.0.0.jar --spring.config.additional-location=./application-prod.yml

@@ -13,9 +13,21 @@ import com.zuantan.dismantling.mapper.JdyFormDataMapper;
 import com.zuantan.dismantling.mapper.JdyFormMapper;
 import com.zuantan.dismantling.mapper.JdyPricingFormDataMapper;
 import com.zuantan.dismantling.util.JdyBusinessForms;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
+import java.security.MessageDigest;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -31,6 +43,7 @@ import java.util.concurrent.ConcurrentHashMap;
 @Service
 public class JdyBusinessDataService {
 
+    private static final Logger log = LoggerFactory.getLogger(JdyBusinessDataService.class);
     private static final DateTimeFormatter DISPLAY_TIME =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     private static final DateTimeFormatter DISPLAY_DATE =
@@ -47,6 +60,9 @@ public class JdyBusinessDataService {
     private final Map<String, LiveListCache> receiptCache = new ConcurrentHashMap<>();
     /** 报废车入库全量缓存。简道云该表约三万条，拉全量较慢，缓存 15 分钟。 */
     private final Map<String, LiveListCache> scrappedVehicleCache = new ConcurrentHashMap<>();
+
+    @Value("${jiandaoyun.image-dir:../admin-app/public/images}")
+    private String imageDir;
 
     private static final class LiveListCache {
         final long expiresAt;
@@ -163,6 +179,11 @@ public class JdyBusinessDataService {
                                                                   int pageSize,
                                                                   String keyword) {
         if ("weighing-sync".equals(bizKey)) {
+            // 优先读本地（地磅直写 / 历史同步）；本地无数据时再实时拉简道云兜底
+            PageResult<List<Map<String, Object>>> local = listWeighingSyncFromDb(pageNo, pageSize, keyword);
+            if (local.getTotal() != null && local.getTotal() > 0) {
+                return local;
+            }
             return listWeighingSyncLive(pageNo, pageSize, keyword);
         }
         if ("receipt".equals(bizKey)) {
@@ -177,13 +198,587 @@ public class JdyBusinessDataService {
         if ("scrapped-vehicle".equals(bizKey)) {
             return listScrappedVehicleFromDb(pageNo, pageSize, keyword);
         }
+        if ("pick-top-photo".equals(bizKey)) {
+            return listPickTopPhotoFromDb(pageNo, pageSize, keyword);
+        }
+        if ("disassembly".equals(bizKey)) {
+            return listDisassemblyFromDb(pageNo, pageSize, keyword);
+        }
+        if ("comprehensive-disassembly".equals(bizKey)) {
+            return listComprehensiveDisassemblyFromDb(pageNo, pageSize, keyword);
+        }
+        if ("settlement".equals(bizKey)) {
+            return listSettlementFromDb(pageNo, pageSize, keyword);
+        }
+        if ("payment-application".equals(bizKey)) {
+            return listPaymentApplicationFromDb(pageNo, pageSize, keyword);
+        }
+        if ("finished-product-approval".equals(bizKey)
+                || "finished-product-ledger".equals(bizKey)
+                || "part-approval".equals(bizKey)
+                || "part-ledger".equals(bizKey)
+                || "recycle-certificate".equals(bizKey)
+                || "recycle-certificate-daily".equals(bizKey)) {
+            return listSalesFromDb(bizKey, pageNo, pageSize, keyword);
+        }
         // 简道云镜像表已下线
         return new PageResult<>(0L, new ArrayList<>());
     }
 
     /**
+     * 销售类表单（成品/配件审批单、台账）：只读本地 jdy_form_data。
+     * 打开页面不请求简道云；点「同步」增量更新，「重新同步所有」全量写入。
+     */
+    private PageResult<List<Map<String, Object>>> listSalesFromDb(String bizKey,
+                                                                  int pageNo,
+                                                                  int pageSize,
+                                                                  String keyword) {
+        int safePage = Math.max(pageNo, 1);
+        int safeSize = Math.min(Math.max(pageSize, 1), 100);
+        String entryId = requireEntryId(bizKey);
+        Map<String, String> fieldMap = JdyBusinessForms.fieldMapOf(bizKey);
+        Map<String, String> labelToWidget = buildLabelToWidget(entryId);
+
+        LambdaQueryWrapper<JdyFormData> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(JdyFormData::getEntryId, entryId);
+        if (StringUtils.hasText(keyword)) {
+            wrapper.like(JdyFormData::getRawData, keyword.trim());
+        }
+        wrapper.orderByDesc(JdyFormData::getJdyCreateTime).orderByDesc(JdyFormData::getId);
+        Page<JdyFormData> page = jdyFormDataMapper.selectPage(new Page<>(safePage, safeSize), wrapper);
+
+        List<Map<String, Object>> records = new ArrayList<>();
+        for (JdyFormData row : page.getRecords()) {
+            Map<String, Object> item = mapRow(row.getId(), row.getDataId(), row.getRawData(), row.getCreatorName(),
+                    row.getJdyCreateTime(), row.getJdyUpdateTime(), fieldMap, labelToWidget);
+            // 前端列使用 description，字段映射为 remark
+            if (item.get("description") == null && item.get("remark") != null) {
+                item.put("description", item.get("remark"));
+            }
+            // 审批单列表：流程状态用中文；图片/附件输出可访问 URL
+            if ("finished-product-approval".equals(bizKey) || "part-approval".equals(bizKey)) {
+                item.put("processStatus", toSalesProcessLabel(item.get("processStatus")));
+                JSONObject raw = parseRaw(row.getRawData());
+                List<String> images = imageUrls(raw.get("_widget_1739950030613"));
+                if (images.isEmpty()) {
+                    images = mediaUrlList(item.get("image"));
+                }
+                List<String> attachments = imageUrls(raw.get("_widget_1739950030614"));
+                if (attachments.isEmpty()) {
+                    attachments = mediaUrlList(item.get("attachment"));
+                }
+                item.put("image", images);
+                item.put("attachment", attachments);
+                item.put("hasImage", !images.isEmpty());
+                item.put("hasAttachment", !attachments.isEmpty());
+            }
+            records.add(item);
+        }
+        return new PageResult<>(page.getTotal(), records);
+    }
+
+    private static String toSalesProcessLabel(Object status) {
+        if (status == null) {
+            return "";
+        }
+        String text = String.valueOf(status).trim();
+        if (!StringUtils.hasText(text)) {
+            return "";
+        }
+        if ("completed".equalsIgnoreCase(text) || "已通过".equals(text) || "已完成".equals(text)) {
+            return "已通过";
+        }
+        if ("rejected".equalsIgnoreCase(text) || "已驳回".equals(text)) {
+            return "已驳回";
+        }
+        if ("processing".equalsIgnoreCase(text) || "审批中".equals(text) || "进行中".equals(text)) {
+            return "审批中";
+        }
+        return text;
+    }
+
+    private static boolean hasMedia(Object value) {
+        return !mediaUrlList(value).isEmpty();
+    }
+
+    /** 从已映射字段中筛出可访问的 http(s) 链接（过滤掉仅文件名的情况） */
+    private static List<String> mediaUrlList(Object value) {
+        List<String> urls = new ArrayList<>();
+        if (value == null) {
+            return urls;
+        }
+        if (value instanceof List) {
+            for (Object o : (List<?>) value) {
+                if (o == null) {
+                    continue;
+                }
+                String text = String.valueOf(o).trim();
+                if (isHttpUrl(text)) {
+                    urls.add(text);
+                }
+            }
+            return urls;
+        }
+        String text = String.valueOf(value).trim();
+        if (isHttpUrl(text)) {
+            urls.add(text);
+        }
+        return urls;
+    }
+
+    private static boolean isHttpUrl(String text) {
+        if (!StringUtils.hasText(text)) {
+            return false;
+        }
+        String lower = text.toLowerCase(Locale.ROOT);
+        return lower.startsWith("http://") || lower.startsWith("https://") || lower.startsWith("/images/");
+    }
+
+    /**
+     * 业务结账付款申请：只读本地 jdy_form_data。打开页面不请求简道云；点「同步」增量更新，「重新同步所有」全量写入。
+     */
+    private PageResult<List<Map<String, Object>>> listPaymentApplicationFromDb(int pageNo, int pageSize, String keyword) {
+        int safePage = Math.max(pageNo, 1);
+        int safeSize = Math.min(Math.max(pageSize, 1), 100);
+        String entryId = requireEntryId("payment-application");
+        Map<String, String> fieldMap = JdyBusinessForms.fieldMapOf("payment-application");
+        Map<String, String> labelToWidget = paymentApplicationWidgetMap();
+        Map<String, String> detailWidgets = paymentDetailWidgetMap();
+
+        LambdaQueryWrapper<JdyFormData> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(JdyFormData::getEntryId, entryId);
+        if (StringUtils.hasText(keyword)) {
+            wrapper.like(JdyFormData::getRawData, keyword.trim());
+        }
+        wrapper.orderByDesc(JdyFormData::getJdyCreateTime).orderByDesc(JdyFormData::getId);
+        Page<JdyFormData> page = jdyFormDataMapper.selectPage(new Page<>(safePage, safeSize), wrapper);
+
+        List<Map<String, Object>> records = new ArrayList<>();
+        for (JdyFormData row : page.getRecords()) {
+            Map<String, Object> item = mapRow(row.getId(), row.getDataId(), row.getRawData(), row.getCreatorName(),
+                    row.getJdyCreateTime(), row.getJdyUpdateTime(), fieldMap, labelToWidget);
+            item.put("details", mapPaymentDetails(item.get("details"), detailWidgets));
+            // 合并回执单上传控件（_widget_1731378617521）到 paymentReceipt
+            mergePaymentReceiptUpload(item, row.getRawData());
+            localizeImageFields(item, row.getDataId());
+            enrichPaymentProcessFields(item);
+            records.add(item);
+        }
+        return new PageResult<>(page.getTotal(), records);
+    }
+
+    private Map<String, String> paymentApplicationWidgetMap() {
+        Map<String, String> map = new LinkedHashMap<>();
+        map.put("日期", "_widget_1727588392520");
+        map.put("申请人", "_widget_1727588392521");
+        map.put("部门单选", "_widget_1727588392522");
+        map.put("付款明细", "_widget_1727589151914");
+        map.put("合计金额(小写)", "_widget_1727589151956");
+        map.put("合计金额(大写)", "_widget_1727589151960");
+        map.put("车辆数量", "_widget_1731138285087");
+        map.put("总吨位", "_widget_1731138285088");
+        map.put("付款账户", "_widget_1731138285077");
+        map.put("付款方式", "_widget_1731141601437");
+        map.put("收款单位1", "_widget_1731141601434");
+        map.put("收款账号1", "_widget_1731141601435");
+        map.put("开户行1", "_widget_1731141601436");
+        map.put("银行账号1", "_widget_1731141601439");
+        map.put("图片", "_widget_1732011124281");
+        map.put("收款单位2", "_widget_1776481117764");
+        map.put("收款账号2", "_widget_1776481117766");
+        map.put("开户行2", "_widget_1776481117767");
+        map.put("银行账号2", "_widget_1776481117768");
+        map.put("附件", "_widget_1732011124282");
+        map.put("付款事由", "_widget_1727588392527");
+        // 付款回执单：图片 + 附件双控件（样例 dataId=6ad6da134c0851689c1cc5ec）
+        map.put("付款回执单", "_widget_1731378617520");
+        return map;
+    }
+
+    /**
+     * 付款明细子表控件（entryId=66f8e827c75fa95816c2bef3，对照真实数据行）。
+     * 关联控件 _widget_1727589151919 存 linkDataId；无「自送/扣小件」子列。
+     */
+    private Map<String, String> paymentDetailWidgetMap() {
+        Map<String, String> map = new LinkedHashMap<>();
+        map.put("_widget_1727589151919", "linkDataId");
+        map.put("_widget_1731985678992", "vehicleVin");
+        map.put("_widget_1731985678994", "overweightDate");
+        map.put("_widget_1731985678995", "plateNo");
+        map.put("_widget_1731985678996", "vehicleType");
+        map.put("_widget_1731985678997", "vehicleModel");
+        map.put("_widget_1731985678999", "supplier");
+        map.put("_widget_1731985679000", "salesman");
+        map.put("_widget_1731985679001", "returnLocation");
+        map.put("_widget_1731985679002", "tonnage");
+        map.put("_widget_1731985679003", "iron");
+        map.put("_widget_1731985679004", "aluminum");
+        map.put("_widget_1731985679005", "ternary");
+        map.put("_widget_1731985679006", "battery");
+        map.put("_widget_1731985679007", "kgDiff");
+        map.put("_widget_1731985679008", "deductNetWeight");
+        map.put("_widget_1731985679009", "deductBattery");
+        map.put("_widget_1731985679010", "goodCondition");
+        map.put("_widget_1731985679011", "deductTwoBox");
+        map.put("_widget_1731985679012", "deductBreadBox");
+        map.put("_widget_1731985679013", "deductIronRing");
+        map.put("_widget_1731985679014", "deductDiesel");
+        map.put("_widget_1731985679015", "unitPrice");
+        map.put("_widget_1731985679016", "totalPrice");
+        map.put("_widget_1731985679017", "remark");
+        // 中文标签兜底（本地手填行）
+        map.put("编号", "vehicleVin");
+        map.put("过磅日期", "overweightDate");
+        map.put("车牌号", "plateNo");
+        map.put("车辆类型", "vehicleType");
+        map.put("车辆型号", "vehicleModel");
+        map.put("供应商", "supplier");
+        map.put("业务员", "salesman");
+        map.put("回车地", "returnLocation");
+        map.put("吨位", "tonnage");
+        map.put("铁", "iron");
+        map.put("铝", "aluminum");
+        map.put("三元", "ternary");
+        map.put("电瓶", "battery");
+        map.put("公斤差", "kgDiff");
+        map.put("扣净重", "deductNetWeight");
+        map.put("扣电瓶", "deductBattery");
+        map.put("车况较好", "goodCondition");
+        map.put("扣两厢", "deductTwoBox");
+        map.put("扣面包斗斗", "deductBreadBox");
+        map.put("扣铁圈", "deductIronRing");
+        map.put("扣柴油", "deductDiesel");
+        map.put("单价", "unitPrice");
+        map.put("总价", "totalPrice");
+        map.put("备注", "remark");
+        return map;
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<Map<String, Object>> mapPaymentDetails(Object rawDetails, Map<String, String> detailWidgets) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        if (!(rawDetails instanceof JSONArray) && !(rawDetails instanceof List)) {
+            return out;
+        }
+        List<?> rows = rawDetails instanceof JSONArray
+                ? (JSONArray) rawDetails
+                : (List<?>) rawDetails;
+        int idx = 0;
+        for (Object rowObj : rows) {
+            idx++;
+            JSONObject row;
+            if (rowObj instanceof JSONObject) {
+                row = (JSONObject) rowObj;
+            } else if (rowObj instanceof Map) {
+                row = new JSONObject((Map<String, Object>) rowObj);
+            } else {
+                continue;
+            }
+            Map<String, Object> mapped = new LinkedHashMap<>();
+            mapped.put("key", idx);
+            mapped.put("serialNo", idx);
+            mapped.put("linkDataId", "");
+            for (String field : new String[]{
+                    "vehicleVin", "overweightDate", "plateNo", "vehicleType", "vehicleModel",
+                    "supplier", "salesman", "returnLocation", "tonnage", "iron", "aluminum",
+                    "ternary", "battery", "kgDiff", "deductNetWeight", "deductBattery",
+                    "goodCondition", "deductTwoBox", "deductBreadBox", "deductIronRing",
+                    "deductDiesel", "selfDelivery", "deductSmallParts", "unitPrice", "totalPrice", "remark"
+            }) {
+                mapped.put(field, "");
+            }
+            for (Map.Entry<String, Object> e : row.entrySet()) {
+                String key = e.getKey();
+                if (key == null || (key.startsWith("_") && !key.startsWith("_widget_"))) {
+                    continue;
+                }
+                String field = detailWidgets.get(key);
+                if (field == null) {
+                    field = detailWidgets.get(normalizeLabel(key));
+                }
+                if (field == null && detailWidgets.containsValue(key)) {
+                    field = key;
+                }
+                if (field == null) {
+                    continue;
+                }
+                Object val = e.getValue();
+                if (val instanceof JSONObject) {
+                    JSONObject obj = (JSONObject) val;
+                    if (obj.containsKey("value")) {
+                        val = obj.get("value");
+                    }
+                    if (val instanceof JSONObject) {
+                        JSONObject inner = (JSONObject) val;
+                        if (inner.containsKey("name")) {
+                            val = inner.getString("name");
+                        } else if (inner.containsKey("id")) {
+                            val = inner.getString("id");
+                        }
+                    } else if (obj.containsKey("name")) {
+                        val = obj.getString("name");
+                    } else if (obj.containsKey("id")) {
+                        val = obj.getString("id");
+                    }
+                }
+                if (val == null || "null".equals(String.valueOf(val))) {
+                    mapped.put(field, "");
+                } else if (field.toLowerCase(Locale.ROOT).contains("date")) {
+                    mapped.put(field, formatDate(String.valueOf(val)));
+                } else {
+                    mapped.put(field, String.valueOf(val));
+                }
+            }
+            // 兼容已是前端字段名的本地行
+            for (String field : mapped.keySet()) {
+                if ("".equals(mapped.get(field)) && row.containsKey(field)) {
+                    Object v = row.get(field);
+                    mapped.put(field, v == null || "null".equals(String.valueOf(v)) ? "" : String.valueOf(v));
+                }
+            }
+            out.add(mapped);
+        }
+        return out;
+    }
+
+    private void enrichPaymentProcessFields(Map<String, Object> item) {
+        Object status = item.get("processStatus");
+        String mapped = mapFlowState(status);
+        item.put("processStatus", mapped);
+        if (!StringUtils.hasText(stringify(item.get("currentNode")))) {
+            item.put("currentNode", "completed".equals(mapped) ? "流程结束" : "财务审核");
+        }
+        if ("completed".equals(mapped) && !StringUtils.hasText(stringify(item.get("currentHandler")))) {
+            item.put("currentHandler", "");
+        }
+    }
+
+    private String mapFlowState(Object raw) {
+        if (raw == null) {
+            return "processing";
+        }
+        String text = String.valueOf(raw).trim();
+        if (!StringUtils.hasText(text)) {
+            return "processing";
+        }
+        if ("1".equals(text) || "2".equals(text)
+                || "完成".equals(text) || "流转完成".equals(text)
+                || "ended".equalsIgnoreCase(text) || "completed".equalsIgnoreCase(text)
+                || "finish".equalsIgnoreCase(text) || "finished".equalsIgnoreCase(text)) {
+            return "completed";
+        }
+        if ("0".equals(text) || "进行中".equals(text) || "处理中".equals(text)
+                || "processing".equalsIgnoreCase(text) || "in_progress".equalsIgnoreCase(text)) {
+            return "processing";
+        }
+        return text;
+    }
+
+    @SuppressWarnings("unchecked")
+    private void mergePaymentReceiptUpload(Map<String, Object> item, String rawData) {
+        JSONObject raw = parseRaw(rawData);
+        List<String> fromUpload = imageUrls(raw.get("_widget_1731378617521"));
+        if (fromUpload.isEmpty()) {
+            return;
+        }
+        List<String> merged = new ArrayList<>();
+        Object existing = item.get("paymentReceipt");
+        if (existing instanceof List) {
+            for (Object o : (List<?>) existing) {
+                if (o != null && StringUtils.hasText(String.valueOf(o))) {
+                    merged.add(String.valueOf(o));
+                }
+            }
+        }
+        for (String u : fromUpload) {
+            if (!merged.contains(u)) {
+                merged.add(u);
+            }
+        }
+        item.put("paymentReceipt", merged);
+    }
+
+    private void localizeImageFields(Map<String, Object> item, String dataId) {
+        item.put("images", toLocalImageUrls(item.get("images"), dataId, "images"));
+        item.put("paymentReceipt", toLocalImageUrls(item.get("paymentReceipt"), dataId, "receipt"));
+        // 兼容旧前端单字段 image
+        Object images = item.get("images");
+        if (images instanceof List && !((List<?>) images).isEmpty()) {
+            item.put("image", ((List<?>) images).get(0));
+        } else {
+            item.put("image", "");
+        }
+        Object receipt = item.get("paymentReceipt");
+        if (receipt instanceof List && !((List<?>) receipt).isEmpty()) {
+            item.put("paymentReceipt", receipt);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<String> toLocalImageUrls(Object raw, String dataId, String folder) {
+        List<String> urls = new ArrayList<>();
+        if (raw instanceof List) {
+            for (Object o : (List<?>) raw) {
+                if (o != null && StringUtils.hasText(String.valueOf(o))) {
+                    urls.add(String.valueOf(o));
+                }
+            }
+        } else if (raw instanceof String && StringUtils.hasText((String) raw)) {
+            String s = ((String) raw).trim();
+            if (s.startsWith("[")) {
+                try {
+                    JSONArray arr = JSON.parseArray(s);
+                    for (int i = 0; i < arr.size(); i++) {
+                        urls.add(String.valueOf(arr.get(i)));
+                    }
+                } catch (Exception ignored) {
+                    urls.add(s);
+                }
+            } else {
+                urls.add(s);
+            }
+        }
+        List<String> local = new ArrayList<>();
+        for (String url : urls) {
+            if (url.startsWith("/images/")) {
+                local.add(url);
+                continue;
+            }
+            String mapped = resolveLocalImageUrl(dataId, folder, url);
+            local.add(StringUtils.hasText(mapped) ? mapped : url);
+        }
+        return local;
+    }
+
+    /** 同步后把付款申请图片/回执下载到 admin-app/public/images。 */
+    public int downloadPaymentApplicationImages() {
+        String entryId = requireEntryId("payment-application");
+        Map<String, String> widgets = paymentApplicationWidgetMap();
+        String imageWidget = widgets.get("图片");
+        String receiptWidget = widgets.get("付款回执单");
+        LambdaQueryWrapper<JdyFormData> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(JdyFormData::getEntryId, entryId);
+        List<JdyFormData> rows = jdyFormDataMapper.selectList(wrapper);
+        int saved = 0;
+        for (JdyFormData row : rows) {
+            JSONObject raw = parseRaw(row.getRawData());
+            saved += downloadImageArray(raw.get(imageWidget), row.getDataId(), "images");
+            saved += downloadImageArray(raw.get(receiptWidget), row.getDataId(), "receipt");
+            saved += downloadImageArray(raw.get("_widget_1731378617521"), row.getDataId(), "receipt");
+        }
+        log.info("付款申请图片落盘完成: {} 个文件", saved);
+        return saved;
+    }
+
+    private int downloadImageArray(Object rawValue, String dataId, String folder) {
+        if (!(rawValue instanceof JSONArray)) {
+            return 0;
+        }
+        int count = 0;
+        JSONArray arr = (JSONArray) rawValue;
+        for (int i = 0; i < arr.size(); i++) {
+            Object item = arr.get(i);
+            String url = null;
+            if (item instanceof JSONObject) {
+                url = firstNonBlank(((JSONObject) item).getString("url"),
+                        ((JSONObject) item).getString("previewUrl"));
+            } else if (item != null) {
+                url = String.valueOf(item);
+            }
+            if (!StringUtils.hasText(url) || url.startsWith("/images/")) {
+                continue;
+            }
+            String local = downloadOneImage(dataId, folder, url);
+            if (StringUtils.hasText(local)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private String resolveLocalImageUrl(String dataId, String folder, String remoteUrl) {
+        if (!StringUtils.hasText(remoteUrl) || !StringUtils.hasText(dataId)) {
+            return null;
+        }
+        try {
+            Path file = localImagePath(dataId, folder, remoteUrl);
+            if (Files.exists(file)) {
+                return "/images/payment-application/" + safeSeg(dataId) + "/" + folder + "/" + file.getFileName();
+            }
+        } catch (Exception ignored) {
+            // fall through
+        }
+        return null;
+    }
+
+    private String downloadOneImage(String dataId, String folder, String remoteUrl) {
+        try {
+            Path target = localImagePath(dataId, folder, remoteUrl);
+            if (Files.exists(target) && Files.size(target) > 0) {
+                return "/images/payment-application/" + safeSeg(dataId) + "/" + folder + "/" + target.getFileName();
+            }
+            Files.createDirectories(target.getParent());
+            HttpURLConnection conn = (HttpURLConnection) new URL(remoteUrl).openConnection();
+            conn.setConnectTimeout(15000);
+            conn.setReadTimeout(60000);
+            conn.setRequestProperty("User-Agent", "ZtDismantling/1.0");
+            try (InputStream in = conn.getInputStream()) {
+                Files.copy(in, target, StandardCopyOption.REPLACE_EXISTING);
+            }
+            return "/images/payment-application/" + safeSeg(dataId) + "/" + folder + "/" + target.getFileName();
+        } catch (Exception e) {
+            log.debug("下载付款申请图片失败: {} -> {}", remoteUrl, e.getMessage());
+            return null;
+        }
+    }
+
+    private Path localImagePath(String dataId, String folder, String remoteUrl) throws IOException {
+        String ext = guessExt(remoteUrl);
+        String hash = md5Short(remoteUrl);
+        Path root = Paths.get(imageDir).toAbsolutePath().normalize();
+        return root.resolve("payment-application").resolve(safeSeg(dataId)).resolve(folder).resolve(hash + ext);
+    }
+
+    private String safeSeg(String raw) {
+        if (!StringUtils.hasText(raw)) {
+            return "unknown";
+        }
+        return raw.replaceAll("[^a-zA-Z0-9_-]", "_");
+    }
+
+    private String guessExt(String url) {
+        String path = url;
+        int q = path.indexOf('?');
+        if (q > 0) {
+            path = path.substring(0, q);
+        }
+        int dot = path.lastIndexOf('.');
+        if (dot > 0 && path.length() - dot <= 5) {
+            String ext = path.substring(dot).toLowerCase(Locale.ROOT);
+            if (ext.matches("\\.(png|jpe?g|gif|webp|bmp)")) {
+                return ext.equals(".jpeg") ? ".jpg" : ext;
+            }
+        }
+        return ".png";
+    }
+
+    private String md5Short(String text) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("MD5");
+            byte[] dig = md.digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < 8; i++) {
+                sb.append(String.format("%02x", dig[i]));
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            return String.valueOf(Math.abs(text.hashCode()));
+        }
+    }
+
+    /**
      * 业务收货：只读本地 jdy_form_data，按简道云创建时间最新在前。
-     * 打开页面不再请求简道云；点「同步」才会全量拉取写入。
+     * 打开页面不再请求简道云；点「同步」增量更新，「重新同步所有」全量拉取。
      * 大板车为空时补「大板车」，日期按 yyyy-MM-dd 展示。
      */
     private PageResult<List<Map<String, Object>>> listReceiptFromDb(int pageNo, int pageSize, String keyword) {
@@ -228,7 +823,7 @@ public class JdyBusinessDataService {
     }
 
     /**
-     * 过磅查验：只读本地 jdy_form_data。打开页面不请求简道云；点「同步」才会全量写入。
+     * 过磅查验：只读本地 jdy_form_data。打开页面不请求简道云；点「同步」增量更新，「重新同步所有」全量写入。
      */
     private PageResult<List<Map<String, Object>>> listWeighingInspectionFromDb(int pageNo, int pageSize, String keyword) {
         int safePage = Math.max(pageNo, 1);
@@ -251,6 +846,66 @@ public class JdyBusinessDataService {
                     row.getJdyCreateTime(), row.getJdyUpdateTime(), fieldMap, labelToWidget));
         }
         return new PageResult<>(page.getTotal(), records);
+    }
+
+    /**
+     * 业务结账：只读本地 jdy_form_data。打开页面不请求简道云；点「同步」增量更新，「重新同步所有」全量写入。
+     * 映射简道云列表全部字段（结账情况～备注）。
+     */
+    private PageResult<List<Map<String, Object>>> listSettlementFromDb(int pageNo, int pageSize, String keyword) {
+        int safePage = Math.max(pageNo, 1);
+        int safeSize = Math.min(Math.max(pageSize, 1), 100);
+        String entryId = requireEntryId("settlement");
+        Map<String, String> fieldMap = JdyBusinessForms.fieldMapOf("settlement");
+        Map<String, String> labelToWidget = settlementWidgetMap();
+
+        LambdaQueryWrapper<JdyFormData> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(JdyFormData::getEntryId, entryId);
+        if (StringUtils.hasText(keyword)) {
+            wrapper.like(JdyFormData::getRawData, keyword.trim());
+        }
+        wrapper.orderByDesc(JdyFormData::getJdyCreateTime).orderByDesc(JdyFormData::getId);
+        Page<JdyFormData> page = jdyFormDataMapper.selectPage(new Page<>(safePage, safeSize), wrapper);
+
+        List<Map<String, Object>> records = new ArrayList<>();
+        for (JdyFormData row : page.getRecords()) {
+            records.add(mapRow(row.getId(), row.getDataId(), row.getRawData(), row.getCreatorName(),
+                    row.getJdyCreateTime(), row.getJdyUpdateTime(), fieldMap, labelToWidget));
+        }
+        return new PageResult<>(page.getTotal(), records);
+    }
+
+    private Map<String, String> settlementWidgetMap() {
+        Map<String, String> map = new LinkedHashMap<>();
+        map.put("结账情况", "_widget_1731137515357");
+        map.put("编号", "_widget_1714275410766");
+        map.put("回车日期", "_widget_1714275410768");
+        map.put("过磅日期", "_widget_1716802698320");
+        map.put("车牌号", "_widget_1714275410769");
+        map.put("车辆类型", "_widget_1714275410771");
+        map.put("车辆型号", "_widget_1714294318349");
+        map.put("供应商", "_widget_1714275410772");
+        map.put("业务员", "_widget_1714276096885");
+        map.put("回车地", "_widget_1714276096889");
+        map.put("吨位", "_widget_1714276096892");
+        map.put("铁", "_widget_1715158908534");
+        map.put("铝", "_widget_1715158908535");
+        map.put("三元", "_widget_1715158908537");
+        map.put("电瓶", "_widget_1715158908536");
+        map.put("公斤差", "_widget_1716803961758");
+        map.put("扣净重", "_widget_1716803961757");
+        map.put("扣电瓶", "_widget_1716798305905");
+        map.put("车况较好", "_widget_1716798305908");
+        map.put("扣两厢", "_widget_1716798305909");
+        map.put("扣面包斗斗", "_widget_1716798305910");
+        map.put("扣铁圈", "_widget_1716798305911");
+        map.put("扣柴油", "_widget_1716798305914");
+        map.put("自送", "_widget_1777278914268");
+        map.put("扣小件", "_widget_1777278914269");
+        map.put("单价", "_widget_1715158908542");
+        map.put("总价", "_widget_1715158908543");
+        map.put("备注", "_widget_1715150400651");
+        return map;
     }
 
     private Map<String, String> weighingInspectionWidgetMap() {
@@ -328,7 +983,7 @@ public class JdyBusinessDataService {
     }
 
     /**
-     * 查验照片：只读本地 jdy_form_data。打开页面不再请求简道云；点「同步」才会全量拉取写入。
+     * 查验照片：只读本地 jdy_form_data。打开页面不再请求简道云；点「同步」增量更新，「重新同步所有」全量拉取。
      */
     private PageResult<List<Map<String, Object>>> listInspectionPhotoFromDb(int pageNo, int pageSize, String keyword) {
         int safePage = Math.max(pageNo, 1);
@@ -406,7 +1061,157 @@ public class JdyBusinessDataService {
     }
 
     /**
-     * 报废车入库：只读本地 jdy_form_data。打开页面不再请求简道云；点「同步」才会全量拉取写入。
+     * 挑顶照片：只读本地 jdy_form_data。打开页面不再请求简道云；点「同步」增量更新，「重新同步所有」全量拉取。
+     */
+    private PageResult<List<Map<String, Object>>> listPickTopPhotoFromDb(int pageNo, int pageSize, String keyword) {
+        int safePage = Math.max(pageNo, 1);
+        int safeSize = Math.min(Math.max(pageSize, 1), 100);
+        String entryId = requireEntryId("pick-top-photo");
+        String entryWidget = "_widget_1714276637630";
+        String pickTopWidget = "_widget_1714455413994";
+        String inspectionWidget = "_widget_1715160005953";
+
+        LambdaQueryWrapper<JdyFormData> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(JdyFormData::getEntryId, entryId);
+        if (StringUtils.hasText(keyword)) {
+            wrapper.like(JdyFormData::getRawData, keyword.trim());
+        }
+        wrapper.orderByDesc(JdyFormData::getJdyCreateTime).orderByDesc(JdyFormData::getId);
+        Page<JdyFormData> page = jdyFormDataMapper.selectPage(new Page<>(safePage, safeSize), wrapper);
+
+        List<Map<String, Object>> records = new ArrayList<>();
+        for (JdyFormData row : page.getRecords()) {
+            JSONObject raw = parseRaw(row.getRawData());
+            Map<String, Object> item = slimPickTopPhoto(row.getId() == null ? 0L : row.getId(),
+                    raw, entryWidget, pickTopWidget, inspectionWidget);
+            if (StringUtils.hasText(row.getCreatorName())) {
+                item.put("submitter", row.getCreatorName());
+            }
+            if (!StringUtils.hasText((String) item.get("submitTime"))) {
+                item.put("submitTime", formatDateTime(row.getJdyCreateTime()));
+            }
+            if (!StringUtils.hasText((String) item.get("updateTime"))) {
+                item.put("updateTime", formatDateTime(row.getJdyUpdateTime()));
+            }
+            records.add(item);
+        }
+        return new PageResult<>(page.getTotal(), records);
+    }
+
+    private Map<String, Object> slimPickTopPhoto(long id, JSONObject raw,
+                                                 String entryWidget, String pickTopWidget, String inspectionWidget) {
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("id", id);
+        item.put("dataId", firstNonBlank(raw.getString("_id"), raw.getString("data_id")));
+        item.put("entryCode", textOrEmpty(raw.get(entryWidget)));
+        item.put("pickTopPhotos", imageUrls(raw.get(pickTopWidget)));
+        item.put("inspectionPhotos", imageUrls(raw.get(inspectionWidget)));
+        item.put("submitter", resolvePersonName(raw));
+        item.put("submitTime", formatDateTime(raw.getString("createTime")));
+        item.put("updateTime", formatDateTime(raw.getString("updateTime")));
+        return item;
+    }
+
+    /**
+     * 拆解：只读本地 jdy_form_data。打开页面不再请求简道云；点「同步」增量更新，「重新同步所有」全量拉取。
+     */
+    private PageResult<List<Map<String, Object>>> listDisassemblyFromDb(int pageNo, int pageSize, String keyword) {
+        int safePage = Math.max(pageNo, 1);
+        int safeSize = Math.min(Math.max(pageSize, 1), 100);
+        String entryId = requireEntryId("disassembly");
+        Map<String, String> fieldMap = JdyBusinessForms.fieldMapOf("disassembly");
+        Map<String, String> labelToWidget = disassemblyWidgetMap();
+
+        LambdaQueryWrapper<JdyFormData> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(JdyFormData::getEntryId, entryId);
+        if (StringUtils.hasText(keyword)) {
+            wrapper.like(JdyFormData::getRawData, keyword.trim());
+        }
+        wrapper.orderByDesc(JdyFormData::getJdyCreateTime).orderByDesc(JdyFormData::getId);
+        Page<JdyFormData> page = jdyFormDataMapper.selectPage(new Page<>(safePage, safeSize), wrapper);
+
+        List<Map<String, Object>> records = new ArrayList<>();
+        for (JdyFormData row : page.getRecords()) {
+            records.add(mapRow(row.getId(), row.getDataId(), row.getRawData(), row.getCreatorName(),
+                    row.getJdyCreateTime(), row.getJdyUpdateTime(), fieldMap, labelToWidget));
+        }
+        return new PageResult<>(page.getTotal(), records);
+    }
+
+    private Map<String, String> disassemblyWidgetMap() {
+        Map<String, String> map = new LinkedHashMap<>();
+        map.put("入场编号", "_widget_1714276637630");
+        map.put("过磅日期", "_widget_1714276637629");
+        map.put("净重", "_widget_1714281773373");
+        map.put("司磅员", "_widget_1714281773371");
+        map.put("营运", "_widget_1715153290944");
+        map.put("B 级", "_widget_1715153290945");
+        map.put("B级", "_widget_1715153290945");
+        map.put("压扁", "_widget_1715153290946");
+        map.put("铁", "_widget_1715153290947");
+        map.put("铝", "_widget_1715153290948");
+        map.put("三元", "_widget_1715153290949");
+        map.put("电瓶", "_widget_1715153290950");
+        map.put("轮胎", "_widget_1753845567453");
+        map.put("拆解日期", "_widget_1714288940790");
+        map.put("车辆类型", "_widget_1715759541286");
+        map.put("车辆型号", "_widget_1714294637883");
+        map.put("照片", "_widget_1715826542866");
+        map.put("拆解人员", "_widget_1714289134310");
+        return map;
+    }
+
+    /**
+     * 综合拆解：只读本地 jdy_form_data。打开页面不再请求简道云；点「同步」增量更新，「重新同步所有」全量拉取。
+     */
+    private PageResult<List<Map<String, Object>>> listComprehensiveDisassemblyFromDb(int pageNo, int pageSize, String keyword) {
+        int safePage = Math.max(pageNo, 1);
+        int safeSize = Math.min(Math.max(pageSize, 1), 100);
+        String entryId = requireEntryId("comprehensive-disassembly");
+        Map<String, String> fieldMap = JdyBusinessForms.fieldMapOf("comprehensive-disassembly");
+        Map<String, String> labelToWidget = comprehensiveDisassemblyWidgetMap();
+
+        LambdaQueryWrapper<JdyFormData> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(JdyFormData::getEntryId, entryId);
+        if (StringUtils.hasText(keyword)) {
+            wrapper.like(JdyFormData::getRawData, keyword.trim());
+        }
+        wrapper.orderByDesc(JdyFormData::getJdyCreateTime).orderByDesc(JdyFormData::getId);
+        Page<JdyFormData> page = jdyFormDataMapper.selectPage(new Page<>(safePage, safeSize), wrapper);
+
+        List<Map<String, Object>> records = new ArrayList<>();
+        for (JdyFormData row : page.getRecords()) {
+            records.add(mapRow(row.getId(), row.getDataId(), row.getRawData(), row.getCreatorName(),
+                    row.getJdyCreateTime(), row.getJdyUpdateTime(), fieldMap, labelToWidget));
+        }
+        return new PageResult<>(page.getTotal(), records);
+    }
+
+    private Map<String, String> comprehensiveDisassemblyWidgetMap() {
+        Map<String, String> map = new LinkedHashMap<>();
+        map.put("入场编号", "_widget_1714276637630");
+        map.put("过磅日期", "_widget_1714276637629");
+        map.put("净重", "_widget_1714281773373");
+        map.put("司磅员", "_widget_1714281773371");
+        map.put("综合拆解日期", "_widget_1714289157285");
+        map.put("综合拆解人员", "_widget_1714289157287");
+        map.put("车辆型号", "_widget_1714294670653");
+        map.put("车辆照片", "_widget_1714440706743");
+        map.put("撕碎料", "_widget_1718855405330");
+        map.put("废钢", "_widget_1718855405332");
+        map.put("底盘料", "_widget_1718855405333");
+        map.put("铜线", "_widget_1718855405334");
+        map.put("铝件", "_widget_1718855405335");
+        map.put("塑料", "_widget_1718855405336");
+        map.put("小件", "_widget_1718855405337");
+        map.put("橡胶", "_widget_1718855405338");
+        map.put("其他", "_widget_1718855405340");
+        map.put("价格", "_widget_1777279293056");
+        return map;
+    }
+
+    /**
+     * 报废车入库：只读本地 jdy_form_data。打开页面不再请求简道云；点「同步」增量更新，「重新同步所有」全量拉取。
      */
     private PageResult<List<Map<String, Object>>> listScrappedVehicleFromDb(int pageNo, int pageSize, String keyword) {
         int safePage = Math.max(pageNo, 1);
@@ -507,7 +1312,8 @@ public class JdyBusinessDataService {
     private static final int WEIGHING_SYNC_MAX_ROWS = 5000;
 
     /**
-     * 更新过磅同步状态（仅允许 0=已同步 / 1=待同步），写回简道云并清列表缓存。
+     * 更新过磅同步状态（仅允许 0=已同步 / 1=待同步）。
+     * 只写本地库，不向简道云回写。
      */
     public void updateWeighingSyncStatus(String dataId, String status) {
         if (!StringUtils.hasText(dataId)) {
@@ -517,23 +1323,71 @@ public class JdyBusinessDataService {
         if (normalized == null) {
             throw new RuntimeException("状态仅支持：已同步、待同步");
         }
-        if (!jdyApiService.isConfigured()) {
-            throw new RuntimeException("简道云 API 未配置，无法更新状态");
-        }
         String entryId = requireEntryId("weighing-sync");
         String appId = JdyBusinessForms.APP_ID;
-        try {
-            JSONObject field = new JSONObject();
-            field.put("value", normalized);
-            JSONObject data = new JSONObject();
-            data.put(WEIGHING_SYNC_STATUS_WIDGET, field);
-            jdyApiService.updateFormData(appId, entryId, dataId.trim(), data);
-            weighingSyncCache.clear();
-        } catch (RuntimeException e) {
-            throw e;
-        } catch (Exception e) {
-            throw new RuntimeException("更新过磅同步状态失败: " + e.getMessage());
+        boolean localUpdated = updateWeighingSyncStatusLocal(appId, entryId, dataId.trim(), normalized);
+        weighingSyncCache.clear();
+        if (!localUpdated) {
+            throw new RuntimeException("未找到过磅同步记录: " + dataId);
         }
+    }
+
+    private boolean updateWeighingSyncStatusLocal(String appId, String entryId, String dataId, String status) {
+        LambdaQueryWrapper<JdyFormData> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(JdyFormData::getAppId, appId)
+                .eq(JdyFormData::getEntryId, entryId)
+                .eq(JdyFormData::getDataId, dataId);
+        JdyFormData existing = jdyFormDataMapper.selectOne(wrapper);
+        if (existing == null) {
+            return false;
+        }
+        JSONObject raw = parseRaw(existing.getRawData());
+        if (raw == null) {
+            raw = new JSONObject();
+        }
+        raw.put(WEIGHING_SYNC_STATUS_WIDGET, status);
+        raw.put("updateTime", Instant.now().toString());
+        existing.setRawData(raw.toJSONString());
+        existing.setJdyUpdateTime(Instant.now().toString());
+        existing.setUpdatedAt(LocalDateTime.now(ZONE));
+        jdyFormDataMapper.updateById(existing);
+        return true;
+    }
+
+    /**
+     * 过磅同步：只读本地 jdy_form_data（地磅直写或历史从简道云同步）。
+     */
+    private PageResult<List<Map<String, Object>>> listWeighingSyncFromDb(int pageNo, int pageSize, String keyword) {
+        int safePage = Math.max(pageNo, 1);
+        int safeSize = Math.min(Math.max(pageSize, 1), 100);
+        String entryId = requireEntryId("weighing-sync");
+        Map<String, String> fieldMap = JdyBusinessForms.fieldMapOf("weighing-sync");
+        Map<String, String> labelToWidget = loadWeighingSyncWidgets(JdyBusinessForms.APP_ID, entryId);
+
+        LambdaQueryWrapper<JdyFormData> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(JdyFormData::getEntryId, entryId);
+        if (StringUtils.hasText(keyword)) {
+            wrapper.like(JdyFormData::getRawData, keyword.trim());
+        }
+        wrapper.orderByDesc(JdyFormData::getJdyCreateTime).orderByDesc(JdyFormData::getId);
+        Page<JdyFormData> page = jdyFormDataMapper.selectPage(new Page<>(safePage, safeSize), wrapper);
+
+        List<Map<String, Object>> records = new ArrayList<>();
+        for (JdyFormData row : page.getRecords()) {
+            Map<String, Object> item = mapRow(row.getId(), row.getDataId(), row.getRawData(),
+                    row.getCreatorName(), row.getJdyCreateTime(), row.getJdyUpdateTime(),
+                    fieldMap, labelToWidget);
+            if (!StringUtils.hasText((String) item.get("submitter"))) {
+                String fallback = resolvePersonName(parseRaw(row.getRawData()));
+                if (StringUtils.hasText(fallback)) {
+                    item.put("submitter", fallback);
+                } else if (StringUtils.hasText(row.getCreatorName())) {
+                    item.put("submitter", row.getCreatorName());
+                }
+            }
+            records.add(item);
+        }
+        return new PageResult<>(page.getTotal(), records);
     }
 
     /** 0/已同步 → "0"；1/待同步 → "1"；其它返回 null。 */
@@ -822,7 +1676,7 @@ public class JdyBusinessDataService {
             } else if ("updateTime".equals(field)) {
                 value = formatDateTime(firstNonBlank(raw.getString("updateTime"), jdyUpdateTime));
             } else if ("processStatus".equals(field)) {
-                value = firstNonBlank(raw.getString("flowState"), stringify(raw.get("flowState")));
+                value = mapFlowState(firstNonBlank(raw.getString("flowState"), stringify(raw.get("flowState"))));
             } else {
                 String widget = resolveWidget(labelToWidget, label);
                 value = widget == null ? null : normalizeValue(raw.get(widget), field, label);
@@ -865,23 +1719,35 @@ public class JdyBusinessDataService {
         if (rawValue == null) {
             return null;
         }
+        // 简道云控件常见包装：{ "value": ... }
         if (rawValue instanceof JSONObject) {
             JSONObject obj = (JSONObject) rawValue;
+            if (obj.containsKey("value") && obj.size() <= 3) {
+                return normalizeValue(obj.get("value"), field, label);
+            }
             if (obj.containsKey("name")) {
                 return obj.getString("name");
+            }
+            if (obj.containsKey("username")) {
+                return firstNonBlank(obj.getString("nickname"), obj.getString("username"));
             }
             return obj.toJSONString();
         }
         if (rawValue instanceof JSONArray) {
             JSONArray arr = (JSONArray) rawValue;
             if ("photos".equals(field) || "pickTopPhotos".equals(field)
-                    || "inspectionPhotos".equals(field) || "images".equals(field)) {
+                    || "inspectionPhotos".equals(field) || "images".equals(field)
+                    || "paymentReceipt".equals(field) || "attachments".equals(field)
+                    || "image".equals(field) || "attachment".equals(field)) {
                 java.util.List<String> urls = new java.util.ArrayList<>();
                 for (int i = 0; i < arr.size(); i++) {
                     Object item = arr.get(i);
                     if (item instanceof JSONObject) {
                         JSONObject obj = (JSONObject) item;
                         String url = firstNonBlank(obj.getString("url"), obj.getString("previewUrl"));
+                        if (!StringUtils.hasText(url)) {
+                            url = obj.getString("name");
+                        }
                         urls.add(StringUtils.hasText(url) ? url : ("img-" + i));
                     } else if (item != null) {
                         urls.add(String.valueOf(item));
@@ -891,6 +1757,26 @@ public class JdyBusinessDataService {
             }
             if ("details".equals(field)) {
                 return arr;
+            }
+            // 成员/部门等多选：取 name 拼接
+            if ("applicant".equals(field) || "department".equals(field)
+                    || "salesperson".equals(field) || "salesman".equals(field)
+                    || "submitter".equals(field) || "currentHandler".equals(field)) {
+                java.util.List<String> names = new java.util.ArrayList<>();
+                for (int i = 0; i < arr.size(); i++) {
+                    Object item = arr.get(i);
+                    if (item instanceof JSONObject) {
+                        JSONObject obj = (JSONObject) item;
+                        String name = firstNonBlank(obj.getString("name"),
+                                firstNonBlank(obj.getString("nickname"), obj.getString("username")));
+                        if (StringUtils.hasText(name)) {
+                            names.add(name);
+                        }
+                    } else if (item != null && StringUtils.hasText(String.valueOf(item))) {
+                        names.add(String.valueOf(item));
+                    }
+                }
+                return names.isEmpty() ? null : String.join("、", names);
             }
             return arr.toJSONString();
         }
@@ -965,7 +1851,8 @@ public class JdyBusinessDataService {
                 || "grossWeight".equals(field)
                 || "tareWeight".equals(field)
                 || "outWeight".equals(field)
-                || "actualAmount".equals(field);
+                || "actualAmount".equals(field)
+                || "timeAmount".equals(field);
     }
 
     private Boolean toBoolean(String text) {

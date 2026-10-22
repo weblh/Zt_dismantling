@@ -77,21 +77,7 @@ public class RbacSeedRunner implements ApplicationRunner {
 
         int order = 10;
         allMenuIds.add(menu(0L, "华成攒碳大屏", "/home", "DashboardOutlined", "M", order++));
-        allMenuIds.add(menu(0L, "总部大屏", "/headquarters-dashboard", "DashboardOutlined", "M", order++));
-
-        Long basic = menu(0L, "基础", "basic", "DatabaseOutlined", "D", order++);
-        allMenuIds.add(basic);
-        allMenuIds.add(menu(basic, "业务员", "/basic/salesman", "UserOutlined", "M", 1));
-        allMenuIds.add(menu(basic, "供应商基础资料", "/basic/supplier", "TeamOutlined", "M", 2));
-        allMenuIds.add(menu(basic, "车辆型号", "/basic/vehicle-model", "CarOutlined", "M", 3));
-        allMenuIds.add(menu(basic, "产品名称", "/basic/product-name", "TagOutlined", "M", 5));
-        allMenuIds.add(menu(basic, "收款人信息", "/basic/payee-info", "PayCircleOutlined", "M", 6));
-        allMenuIds.add(menu(basic, "生产人员", "/basic/staff", "UserOutlined", "M", 7));
-
-        Long recognition = menu(0L, "识别", "recognition", "ScanOutlined", "D", order++);
-        allMenuIds.add(recognition);
-        allMenuIds.add(menu(recognition, "VIN识别", "/recognition/vin", "InboxOutlined", "M", 1));
-        allMenuIds.add(menu(recognition, "车辆档案识别", "/recognition/vehicle-archive", "FileTextOutlined", "M", 2));
+        allMenuIds.add(menu(0L, "工作台", "/workbench", "AppstoreOutlined", "M", order++));
 
         Long business = menu(0L, "业务", "business", "FolderOpenOutlined", "D", order++);
         allMenuIds.add(business);
@@ -99,8 +85,6 @@ public class RbacSeedRunner implements ApplicationRunner {
         allMenuIds.add(menu(business, "异地车固照片", "/business/vehicle-photo", "PictureOutlined", "M", 2));
         allMenuIds.add(menu(business, "业务结账", "/business/settlement", "FileTextOutlined", "M", 3));
         allMenuIds.add(menu(business, "业务结账付款申请", "/business/payment-application", "PayCircleOutlined", "M", 4));
-        allMenuIds.add(menu(business, "修改价格", "/business/price-change", "TagOutlined", "M", 5));
-        allMenuIds.add(menu(business, "业务收车统计表", "/business/vehicle-receipt-statistics", "BarChartOutlined", "M", 6));
 
         Long production = menu(0L, "生产", "production", "DatabaseOutlined", "D", order++);
         allMenuIds.add(production);
@@ -111,14 +95,22 @@ public class RbacSeedRunner implements ApplicationRunner {
         allMenuIds.add(menu(production, "挑顶照片", "/production/pick-top-photo", "PictureOutlined", "M", 5));
         allMenuIds.add(menu(production, "拆解", "/production/disassembly", "SettingOutlined", "M", 6));
         allMenuIds.add(menu(production, "综合拆解", "/production/comprehensive-disassembly", "AppstoreOutlined", "M", 7));
-        allMenuIds.add(menu(production, "维修工单", "/production/repair-work-order", "ToolOutlined", "M", 8));
 
-        Long dingtalk = menu(0L, "钉钉", "dingtalk", "SendOutlined", "D", order++);
-        allMenuIds.add(dingtalk);
-        allMenuIds.add(menu(dingtalk, "Stream通道", "/dingtalk", "DatabaseOutlined", "M", 1));
-        allMenuIds.add(menu(dingtalk, "表单配置", "/dingtalk/form-config", "FormOutlined", "M", 2));
-        allMenuIds.add(menu(dingtalk, "OA表单数据", "/dingtalk/oa-form-data", "FileTextOutlined", "M", 3));
+        Long sales = menu(0L, "销售", "sales", "ShoppingOutlined", "D", order++);
+        allMenuIds.add(sales);
+        allMenuIds.add(menu(sales, "成品销售审批单", "/sales/finished-product-approval", "InboxOutlined", "M", 1));
+        allMenuIds.add(menu(sales, "成品销售台账", "/sales/finished-product-ledger", "InboxOutlined", "M", 2));
+        allMenuIds.add(menu(sales, "配件销售审批单", "/sales/part-approval", "InboxOutlined", "M", 3));
+        allMenuIds.add(menu(sales, "配件销售台账", "/sales/part-ledger", "InboxOutlined", "M", 4));
+        allMenuIds.add(menu(sales, "成品销售统计", "/sales/finished-product-statistics", "BarChartOutlined", "M", 5));
+        allMenuIds.add(menu(sales, "配件销售统计", "/sales/part-statistics", "BarChartOutlined", "M", 6));
 
+        Long procedures = menu(0L, "手续", "procedures", "FileTextOutlined", "D", order++);
+        allMenuIds.add(procedures);
+        allMenuIds.add(menu(procedures, "回收证明", "recycle-certificate", "FileTextOutlined", "M", 1));
+        allMenuIds.add(menu(procedures, "山西华成攒碳回收证明台账", "/agriculture/recycle-certificate-daily", "InboxOutlined", "M", 2));
+
+        // 财务、基础、钉钉置于最底部，紧挨系统管理上方（基础在钉钉正上方）
         Long finance = menu(0L, "财务", "finance", "AccountBookOutlined", "D", order++);
         allMenuIds.add(finance);
         Long kingdee = menu(finance, "金蝶", "kingdee", "AccountBookOutlined", "D", 1);
@@ -130,38 +122,20 @@ public class RbacSeedRunner implements ApplicationRunner {
         allMenuIds.add(menu(kingdeeWrite, "银行流水", "/kingdee/bank-statement", "BankOutlined", "M", 1));
         allMenuIds.add(menu(kingdeeWrite, "散户转字号", "/kingdee/retail-transfer", "UserOutlined", "M", 2));
 
-        Long sales = menu(0L, "销售", "sales", "ShoppingOutlined", "D", order++);
-        allMenuIds.add(sales);
-        allMenuIds.add(menu(sales, "成品销售审批单", "/sales/finished-product-approval", "InboxOutlined", "M", 1));
-        allMenuIds.add(menu(sales, "成品销售台账", "/sales/finished-product-ledger", "InboxOutlined", "M", 2));
-        allMenuIds.add(menu(sales, "配件销售审批单", "/sales/part-approval", "InboxOutlined", "M", 3));
-        allMenuIds.add(menu(sales, "配件销售台账", "/sales/part-ledger", "InboxOutlined", "M", 4));
-        allMenuIds.add(menu(sales, "修改出货价格", "/sales/modify-shipping-price", "TagOutlined", "M", 5));
-        allMenuIds.add(menu(sales, "成品销售统计", "/sales/finished-product-statistics", "BarChartOutlined", "M", 6));
-        allMenuIds.add(menu(sales, "配件销售统计", "/sales/part-statistics", "BarChartOutlined", "M", 7));
+        Long basic = menu(0L, "基础", "basic", "DatabaseOutlined", "D", order++);
+        allMenuIds.add(basic);
+        allMenuIds.add(menu(basic, "业务员", "/basic/salesman", "UserOutlined", "M", 1));
+        allMenuIds.add(menu(basic, "供应商基础资料", "/basic/supplier", "TeamOutlined", "M", 2));
+        allMenuIds.add(menu(basic, "车辆型号", "/basic/vehicle-model", "CarOutlined", "M", 3));
+        allMenuIds.add(menu(basic, "产品名称", "/basic/product-name", "TagOutlined", "M", 5));
+        allMenuIds.add(menu(basic, "收款人信息", "/basic/payee-info", "PayCircleOutlined", "M", 6));
+        allMenuIds.add(menu(basic, "生产人员", "/basic/staff", "UserOutlined", "M", 7));
 
-        Long agriculture = menu(0L, "农机业务", "agriculture", "TruckOutlined", "D", order++);
-        allMenuIds.add(agriculture);
-        allMenuIds.add(menu(agriculture, "原材料-农机入库", "/agriculture/machinery-inbound", "InboxOutlined", "M", 1));
-        allMenuIds.add(menu(agriculture, "原材料-农机出库", "/agriculture/machinery-outbound", "InboxOutlined", "M", 2));
-        allMenuIds.add(menu(agriculture, "原材料-农机剩余库存", "/agriculture/machinery-stock", "InboxOutlined", "M", 3));
-        allMenuIds.add(menu(agriculture, "农机成品入库", "/agriculture/finished-product-inbound", "InboxOutlined", "M", 4));
-        allMenuIds.add(menu(agriculture, "农机成品出库", "/agriculture/finished-product-outbound", "InboxOutlined", "M", 5));
-        allMenuIds.add(menu(agriculture, "成品剩余", "/agriculture/finished-remaining", "InboxOutlined", "M", 6));
-
-        Long procedures = menu(0L, "手续", "procedures", "FileTextOutlined", "D", order++);
-        allMenuIds.add(procedures);
-        allMenuIds.add(menu(procedures, "回收证明", "recycle-certificate", "FileTextOutlined", "M", 1));
-        allMenuIds.add(menu(procedures, "山西华成攒碳回收证明台账", "/agriculture/recycle-certificate-daily", "InboxOutlined", "M", 2));
-        allMenuIds.add(menu(procedures, "回收证明作废台账", "/agriculture/recycle-certificate-void", "InboxOutlined", "M", 3));
-        allMenuIds.add(menu(procedures, "欧海手续详情", "/agriculture/ouhai-formalities", "InboxOutlined", "M", 4));
-        allMenuIds.add(menu(procedures, "回收证明统计看板", "/agriculture/recycle-statistics", "BarChartOutlined", "M", 5));
-
-        Long pricingInv = menu(0L, "议价-库存台账", "pricing-inventory", "InboxOutlined", "D", order++);
-        allMenuIds.add(pricingInv);
-        allMenuIds.add(menu(pricingInv, "打开议价端库存台账", "open-pricing-inventory", "InboxOutlined", "M", 1));
-        allMenuIds.add(menu(pricingInv, "配件库存", "/part/part-stock", "InboxOutlined", "M", 2));
-        allMenuIds.add(menu(pricingInv, "配件客户信息", "/part/part-info-customer", "UserOutlined", "M", 3));
+        Long dingtalk = menu(0L, "钉钉", "dingtalk", "SendOutlined", "D", order++);
+        allMenuIds.add(dingtalk);
+        allMenuIds.add(menu(dingtalk, "Stream通道", "/dingtalk", "DatabaseOutlined", "M", 1));
+        allMenuIds.add(menu(dingtalk, "表单配置", "/dingtalk/form-config", "FormOutlined", "M", 2));
+        allMenuIds.add(menu(dingtalk, "OA表单数据", "/dingtalk/oa-form-data", "FileTextOutlined", "M", 3));
 
         Long system = menu(0L, "系统管理", "system", "SafetyCertificateOutlined", "D", order++);
         systemMenuIds.add(system);

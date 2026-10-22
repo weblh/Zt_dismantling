@@ -156,12 +156,20 @@ public class JdyApiService {
 
     /** 分页拉取并逐条交给调用方，不在内存里再攒一份原始列表。 */
     public int consumeFormData(String appId, String entryId, int maxRows, Consumer<JSONObject> consumer) throws IOException {
+        return consumeFormData(appId, entryId, maxRows, null, consumer);
+    }
+
+    /**
+     * 分页拉取并逐条消费；filter 非空时按简道云筛选（可用于 updateTime 增量）。
+     */
+    public int consumeFormData(String appId, String entryId, int maxRows, JSONObject filter,
+                               Consumer<JSONObject> consumer) throws IOException {
         String dataId = null;
         int limit = 100;
         int seen = 0;
         while (seen < maxRows) {
             int batch = Math.min(limit, maxRows - seen);
-            List<JSONObject> page = listFormDataPage(appId, entryId, dataId, batch);
+            List<JSONObject> page = listFormDataPage(appId, entryId, dataId, batch, filter);
             if (page.isEmpty()) {
                 break;
             }
@@ -184,18 +192,20 @@ public class JdyApiService {
         return post("/app/entry/widget/list", body);
     }
 
-    /** 修改单条表单数据（POST /app/entry/data/update）。data 内字段形如 widgetId -> { value }。 */
+    /**
+     * 本系统禁止向简道云写入/回写数据（只允许拉取同步）。
+     */
     public JSONObject updateFormData(String appId, String entryId, String dataId, JSONObject data)
             throws IOException {
-        if (!StringUtils.hasText(dataId)) {
-            throw new IOException("data_id 不能为空");
-        }
-        JSONObject body = new JSONObject();
-        body.put("app_id", appId);
-        body.put("entry_id", entryId);
-        body.put("data_id", dataId);
-        body.put("data", data == null ? new JSONObject() : data);
-        return post("/app/entry/data/update", body);
+        throw new IOException("已禁止向简道云写入数据：本系统不向 ERP/简道云提交或回写表单");
+    }
+
+    /**
+     * 本系统禁止向简道云新建数据（只允许拉取同步）。
+     */
+    public JSONObject createFormData(String appId, String entryId, JSONObject data, boolean isStartWorkflow)
+            throws IOException {
+        throw new IOException("已禁止向简道云写入数据：本系统不向 ERP/简道云提交或回写表单");
     }
 
     private JSONObject post(String path, JSONObject body) throws IOException {

@@ -1,6 +1,11 @@
 spring:
   application:
     name: dismantling-platform-backend
+  servlet:
+    multipart:
+      # 默认 1MB 会导致拍照/流水等上传失败
+      max-file-size: 10MB
+      max-request-size: 10MB
   config:
     # 本地密钥文件（已 gitignore），生产请用环境变量 COS_SECRET_ID / COS_SECRET_KEY
     import: optional:classpath:application-local.yml
@@ -48,6 +53,13 @@ dingtalk:
       cron: "0 30 16 * * ?"
       recent-days: 2
 
+# 地磅「上报程序」入库（替换简道云开放接口目标）
+# Authorization: Bearer {inbound-api-key}
+# 兼容路径: POST /api/open/v5/app/entry/data/create
+# 简化路径: POST /api/open/weighing-sync
+weighing:
+  inbound-api-key: ${WEIGHING_INBOUND_API_KEY:zt-weighing-inbound-change-me}
+
 # 简道云镜像：收车 + 议价双应用（大屏合并统计）
 jiandaoyun:
   api-key: ${JDY_API_KEY:jDa1Wmt130o66E4KmQaBv9zydAOdA0vm4E02546786f94FbC50bF74a7aB652C20}
@@ -58,6 +70,8 @@ jiandaoyun:
   corp-id: ${JDY_CORP_ID:dingcb1f88f31ec617c6f5bf40eda33b7ba0}
   agent-id: ${JDY_AGENT_ID:4699470741}
   base-url: ${JDY_BASE_URL:https://api.jiandaoyun.com/api/v5}
+  # 付款申请等图片落盘目录（前端 public/images，开发默认相对仓库路径）
+  image-dir: ${JDY_IMAGE_DIR:../admin-app/public/images}
   scheduled:
     enabled: ${JDY_SYNC_ENABLED:false}
     cron: ${JDY_SYNC_CRON:0 15 */6 * * ?}

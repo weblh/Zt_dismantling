@@ -1,0 +1,1 @@
+    private void localizeImageFields(Map<String, Object> item, String dataId) {

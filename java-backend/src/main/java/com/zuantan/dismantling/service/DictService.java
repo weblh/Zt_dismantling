@@ -58,9 +58,9 @@ public class DictService {
 
     private static final String[] BUSINESS_NAME_KEYWORDS = {
             "业务收货", "过磅查验", "查验照片", "报废车", "挑顶", "综合拆解", "业务结账",
-            "付款申请", "修改价格", "过磅同步", "异地车", "VIN", "档案识别", "成品入库",
+            "付款申请", "过磅同步", "异地车", "成品入库",
             "成品台账", "配件台账", "审批", "待办", "我发起", "我处理", "抄送",
-            "入库", "出库", "维修工单", "收货议价"
+            "入库", "出库", "收货议价"
     };
 
     private static final Set<String> SIMPLE_WIDGET_TYPES = new HashSet<>(Arrays.asList(
@@ -88,8 +88,6 @@ public class DictService {
         // embed 中额外业务表单
         business.add("663b1e88ba845cf48827ee01"); // 查验照片
         business.add("663b2edc056afeba75ade772"); // 异地车回车照片
-        business.add("662862b4b50583466d931c7a"); // VIN
-        business.add("65fa3de0ece826d5a80f29f5"); // 车辆档案
         BUSINESS_PROCESS_ENTRY_IDS = Collections.unmodifiableSet(business);
     }
 

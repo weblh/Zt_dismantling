@@ -108,7 +108,7 @@ const CrossIcon = () => (
 
 const columns: ColumnsType<ReceiptItem> = [
   { title: '供应商名称', dataIndex: 'supplierName', width: 220, fixed: 'left', ellipsis: true },
-  { title: '回车地', dataIndex: 'returnLocation', width: 80 },
+  { title: '回车地', dataIndex: 'returnLocation', width: 110 },
   { title: '联系电话', dataIndex: 'contactPhone', width: 130 },
   { title: '日期时间', dataIndex: 'datetime', width: 170 },
   { title: '大板车', dataIndex: 'bigTruck', width: 120 },
