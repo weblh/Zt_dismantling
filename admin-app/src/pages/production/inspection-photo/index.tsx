@@ -1,4 +1,4 @@
-﻿import { useEffect, useMemo, useState } from 'react';
+﻿import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Card,
   Table,
@@ -9,6 +9,7 @@ import {
   Form,
   Select,
   Image,
+  Tooltip,
 } from 'antd';
 import {
   PlusOutlined,
@@ -16,13 +17,18 @@ import {
   ExportOutlined,
   DeleteOutlined,
   SyncOutlined,
+  ColumnWidthOutlined,
 } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import type { UploadFile } from 'antd';
 import QrPhotoUpload from '@/components/QrPhotoUpload';
 import BusinessJdySyncButtons from '@/components/BusinessJdySyncButtons';
-import BasicFuzzyFilter, { filterBasicRows } from '@/components/BasicFuzzyFilter';
+import BasicFuzzyFilter, {
+  filterBasicRows,
+  filterBasicRowsByFieldValues,
+} from '@/components/BasicFuzzyFilter';
 import BizRecordSidePanel from '@/components/BizRecordSidePanel';
+import BizExcelImportModal from '@/components/BizExcelImportModal';
 import BizFormMetaFooter, { bizRecordKey } from '@/components/BizFormMetaFooter';
 import { makeEditColumn } from '@/components/TableEditColumn';
 import { useIsMobile } from '@/hooks/useIsMobile';
@@ -34,11 +40,35 @@ import {
   formatBizDateTime,
   getLocalBizRows,
   mergeLocalRemoteRows,
+  setLocalBizRows,
   upsertLocalBizRow,
 } from '@/utils/localBizStore';
+import {
+  type ExcelColumn,
+  type ImportMode,
+  exportListRows,
+  mergeImportedRows,
+} from '@/utils/excelIo';
 import { getStoredUser } from '@/config/apps';
+import { useListTableConfig } from '@/hooks/useListTableConfig';
+import { getPageListConfig, setPageSearchFieldKeys } from '@/utils/listUiConfig';
 
 const BIZ_KEY = 'inspection-photo';
+const PAGE_LIST_KEY = 'production.inspection-photo';
+
+const PHOTO_EXCEL_COLUMNS: ExcelColumn[] = [
+  { key: 'entryCode', title: '入场编号' },
+  { key: 'plateNumber', title: '车牌号' },
+  {
+    key: 'images',
+    title: '图片数量',
+    exportValue: (r) => (Array.isArray(r.images) ? r.images.length : 0),
+    importParse: () => [],
+  },
+  { key: 'submitter', title: '提交人' },
+  { key: 'submitTime', title: '提交时间' },
+  { key: 'updateTime', title: '更新时间' },
+];
 
 interface InspectionPhotoItem {
   id: number;
@@ -115,10 +145,17 @@ export default function InspectionPhoto() {
   const [pageSize, setPageSize] = useState(20);
   const [loading, setLoading] = useState(false);
   const [searchValue, setSearchValue] = useState('');
-  const [selectedFields, setSelectedFields] = useState<string[]>([]);
+  const [selectedFields, setSelectedFields] = useState<string[]>(
+    () => getPageListConfig(PAGE_LIST_KEY).searchFieldKeys || [],
+  );
+  const [fieldValues, setFieldValues] = useState<Record<string, string>>(() => {
+    const keys = getPageListConfig(PAGE_LIST_KEY).searchFieldKeys || [];
+    return Object.fromEntries(keys.map((key) => [key, '']));
+  });
   const [keyword, setKeyword] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
+  const [importModalOpen, setImportModalOpen] = useState(false);
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [editing, setEditing] = useState<InspectionPhotoItem | null>(null);
   const [form] = Form.useForm();
@@ -188,10 +225,12 @@ export default function InspectionPhoto() {
     return () => clearTimeout(timer);
   }, [searchValue, keyword]);
 
-  const displayData = useMemo(
-    () => filterBasicRows(dataSource, searchValue, selectedFields),
-    [dataSource, searchValue, selectedFields],
-  );
+  const displayData = useMemo(() => {
+    if (selectedFields.length > 0) {
+      return filterBasicRowsByFieldValues(dataSource, fieldValues, selectedFields);
+    }
+    return filterBasicRows(dataSource, searchValue, selectedFields);
+  }, [dataSource, searchValue, selectedFields, fieldValues]);
 
   const loadEntryOptions = async () => {
     setOptionsLoading(true);
@@ -225,7 +264,7 @@ export default function InspectionPhoto() {
     void loadEntryOptions();
   };
 
-  const handleEdit = (record: InspectionPhotoItem) => {
+  const handleEdit = useCallback((record: InspectionPhotoItem) => {
     setEditing(record);
     form.setFieldsValue({
       entryCode: record.entryCode,
@@ -241,9 +280,9 @@ export default function InspectionPhoto() {
     );
     setAddModalOpen(true);
     void loadEntryOptions();
-  };
+  }, [form]);
 
-  const columns: ColumnsType<InspectionPhotoItem> = [
+  const defaultColumns: ColumnsType<InspectionPhotoItem> = useMemo(() => [
     {
       title: <span style={{ whiteSpace: 'nowrap' }}>入场编号</span>,
       dataIndex: 'entryCode',
@@ -269,7 +308,18 @@ export default function InspectionPhoto() {
     { title: <span style={{ whiteSpace: 'nowrap' }}>提交时间</span>, dataIndex: 'submitTime', width: 170 },
     { title: <span style={{ whiteSpace: 'nowrap' }}>更新时间</span>, dataIndex: 'updateTime', width: 170 },
     makeEditColumn<InspectionPhotoItem>(handleEdit),
-  ];
+  ], [handleEdit]);
+
+  const {
+    columns,
+    components: tableComponents,
+    scrollX,
+    resetColumnSettings,
+  } = useListTableConfig<InspectionPhotoItem>({
+    pageKey: PAGE_LIST_KEY,
+    defaultColumns,
+    minScrollX: 720,
+  });
 
   const saveRow = async (
     values: { entryCode?: string; plateNumber?: string },
@@ -350,8 +400,53 @@ export default function InspectionPhoto() {
     }
   };
 
-  const handleImport = () => message.info('导入功能开发中');
-  const handleExport = () => message.success('导出成功');
+  const handleImport = () => setImportModalOpen(true);
+  const handleExport = () => {
+    exportListRows({
+      allRows: displayData,
+      selectedRowKeys,
+      columns: PHOTO_EXCEL_COLUMNS,
+      fileName: '查验照片',
+    });
+  };
+  const handleImportRows = async (rows: Record<string, unknown>[], mode: ImportMode) => {
+    const user = getStoredUser();
+    const now = formatBizDateTime();
+    const operator = user.nickname || user.username || '系统';
+    const existing = getLocalBizRows<InspectionPhotoItem>(BIZ_KEY);
+    const normalized = rows.map((r) => ({
+      entryCode: String(r.entryCode ?? ''),
+      plateNumber: String(r.plateNumber ?? ''),
+      images: [] as string[],
+      submitter: String(r.submitter ?? '') || operator,
+      submitTime: String(r.submitTime ?? '') || now,
+      updateTime: now,
+    }));
+    if (mode === 'overwrite') {
+      const next = normalized.map((r, i) => ({ ...r, id: Date.now() + i }));
+      setLocalBizRows(BIZ_KEY, next);
+      message.success(`已覆盖导入 ${next.length} 条（图片需另行上传）`);
+    } else {
+      const { next, added, updated } = mergeImportedRows(
+        existing as unknown as Record<string, unknown>[],
+        normalized,
+        mode,
+        ['entryCode'],
+      );
+      const withIds = next.map((r, i) => {
+        if (r.id != null) return r as unknown as InspectionPhotoItem;
+        return { ...r, id: Date.now() + i } as unknown as InspectionPhotoItem;
+      });
+      setLocalBizRows(BIZ_KEY, withIds);
+      message.success(
+        mode === 'update'
+          ? `导入完成：新增 ${added}，更新 ${updated}（图片需另行上传）`
+          : `导入完成：新增 ${added} 条（图片需另行上传）`,
+      );
+    }
+    setPageNo(1);
+    setReloadKey((k) => k + 1);
+  };
   const handleDelete = () => {
     if (selectedRowKeys.length === 0) {
       message.warning('请先选择要删除的数据');
@@ -405,8 +500,23 @@ export default function InspectionPhoto() {
               }}
             />
             <Button icon={<ImportOutlined />} onClick={handleImport}>导入</Button>
-            <Button icon={<ExportOutlined />} onClick={handleExport}>导出</Button>
+            <Tooltip title={selectedRowKeys.length ? `导出勾选的 ${selectedRowKeys.length} 条` : '未勾选时导出当前筛选数据'}>
+              <Button icon={<ExportOutlined />} onClick={handleExport}>
+                {selectedRowKeys.length ? `导出(${selectedRowKeys.length})` : '导出'}
+              </Button>
+            </Tooltip>
             <Button icon={<DeleteOutlined />} onClick={handleDelete}>删除</Button>
+            <Tooltip title="恢复默认列宽与列顺序">
+              <Button
+                icon={<ColumnWidthOutlined />}
+                onClick={() => {
+                  resetColumnSettings();
+                  message.success('已重置列设置');
+                }}
+              >
+                重置列设置
+              </Button>
+            </Tooltip>
           </Space>
           <BasicFuzzyFilter
             fields={FILTER_FIELDS}
@@ -415,9 +525,18 @@ export default function InspectionPhoto() {
             selectedFields={selectedFields}
             onSelectedFieldsChange={(next) => {
               setSelectedFields(next);
+              setPageSearchFieldKeys(PAGE_LIST_KEY, next);
               setPageNo(1);
             }}
+            fieldValues={fieldValues}
+            onFieldValuesChange={(next) => {
+              setFieldValues(next);
+              setPageNo(1);
+            }}
+            optionSource={dataSource}
             inputWidth={isMobile ? '100%' : 200}
+            onRefresh={() => setReloadKey((k) => k + 1)}
+            refreshLoading={loading}
           />
         </div>
 
@@ -425,9 +544,10 @@ export default function InspectionPhoto() {
           <Table
             rowKey="id"
             columns={columns}
+            components={tableComponents}
             dataSource={displayData}
             loading={loading}
-            scroll={{ x: 720 }}
+            scroll={{ x: scrollX }}
             rowSelection={{
               selectedRowKeys,
               onChange: setSelectedRowKeys,
@@ -579,6 +699,15 @@ export default function InspectionPhoto() {
           )}
         </div>
       </Modal>
+
+      <BizExcelImportModal
+        open={importModalOpen}
+        onCancel={() => setImportModalOpen(false)}
+        columns={PHOTO_EXCEL_COLUMNS}
+        fileName="查验照片"
+        matchKeys={['entryCode']}
+        onImport={handleImportRows}
+      />
     </div>
   );
 }

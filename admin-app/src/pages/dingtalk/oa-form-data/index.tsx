@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Card,
   Table,
@@ -6,20 +6,26 @@ import {
   Tag,
   Modal,
   message,
+  Tooltip,
+  Space,
 } from 'antd';
 import {
   ReloadOutlined,
   EyeOutlined,
+  ColumnWidthOutlined,
 } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { withMobilePagination } from '@/utils/mobileUi';
+import { useListTableConfig } from '@/hooks/useListTableConfig';
 import {
   getDingtalkEvents,
   getDingtalkEventDetail,
   type DingtalkEvent,
 } from '@/api/dingtalk';
+
+const PAGE_LIST_KEY = 'dingtalk.oa-form-data';
 
 export default function DingtalkOaFormDataPage() {
   const isMobile = useIsMobile();
@@ -61,7 +67,7 @@ export default function DingtalkOaFormDataPage() {
     }
   };
 
-  const columns: ColumnsType<DingtalkEvent> = [
+  const defaultColumns: ColumnsType<DingtalkEvent> = useMemo(() => [
     { title: 'ID', dataIndex: 'id', width: 80 },
     { title: '事件ID', dataIndex: 'eventId', ellipsis: true, width: 200 },
     { title: '事件类型', dataIndex: 'eventType', width: 180 },
@@ -87,6 +93,7 @@ export default function DingtalkOaFormDataPage() {
     },
     {
       title: '操作',
+      key: 'action',
       width: 80,
       render: (_, record) => (
         <Button type="link" icon={<EyeOutlined />} onClick={() => showDetail(record.id)}>
@@ -94,24 +101,49 @@ export default function DingtalkOaFormDataPage() {
         </Button>
       ),
     },
-  ];
+  ], []);
+
+  const {
+    columns,
+    components: tableComponents,
+    scrollX,
+    resetColumnSettings,
+  } = useListTableConfig<DingtalkEvent>({
+    pageKey: PAGE_LIST_KEY,
+    defaultColumns,
+    minScrollX: 900,
+  });
 
   return (
     <div className="page-container">
       <Card
         title="OA表单数据"
         extra={
-          <Button icon={<ReloadOutlined />} onClick={fetchEvents}>
-            刷新
-          </Button>
+          <Space>
+            <Tooltip title="恢复默认列宽与列顺序">
+              <Button
+                icon={<ColumnWidthOutlined />}
+                onClick={() => {
+                  resetColumnSettings();
+                  message.success('已重置列设置');
+                }}
+              >
+                重置列设置
+              </Button>
+            </Tooltip>
+            <Button icon={<ReloadOutlined />} onClick={fetchEvents}>
+              刷新
+            </Button>
+          </Space>
         }
       >
         <Table
           rowKey="id"
           columns={columns}
+          components={tableComponents}
           dataSource={events}
           loading={loading}
-          scroll={{ x: 900 }}
+          scroll={{ x: scrollX }}
           pagination={withMobilePagination(isMobile, {
             current: pageNo,
             pageSize,

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Card,
   Table,
@@ -15,7 +15,7 @@ import {
   Tooltip,
   Space,
 } from 'antd';
-import { ReloadOutlined, SearchOutlined, EyeOutlined, CloudUploadOutlined } from '@ant-design/icons';
+import { ReloadOutlined, SearchOutlined, EyeOutlined, CloudUploadOutlined, ColumnWidthOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
 import {
@@ -29,7 +29,10 @@ import {
 } from '@/api/expense-reimbursement';
 import AttachmentPreviewList from '@/components/AttachmentPreviewList';
 import { useIsMobile } from '@/hooks/useIsMobile';
+import { useListTableConfig } from '@/hooks/useListTableConfig';
 import { withMobilePagination } from '@/utils/mobileUi';
+
+const PAGE_LIST_KEY = 'business.expense-reimbursement';
 
 interface SearchForm {
   businessId?: string;
@@ -342,74 +345,91 @@ export default function ExpenseReimbursementPage() {
   const batchSelectedCount =
     viewMode === 'item' ? selectedRowKeys.length : selectedApprovalKeys.length;
 
-  const columns: ColumnsType<ExpenseReimbursementItem> = [
-    { title: '业务ID', dataIndex: 'businessId', width: 180, ellipsis: true },
-    {
-      title: '审批类型',
-      width: 100,
-      render: (_, record) => renderApprovalTypeTag(record.reimbursementItemCount),
-    },
-    {
-      title: '明细行',
-      dataIndex: 'rowIndex',
-      width: 80,
-      render: (val: number, record) =>
-        isMultiItemApproval(record.reimbursementItemCount)
-          ? `${val ?? '-'} / ${record.reimbursementItemCount}`
-          : val ?? '1',
-    },
-    { title: '提交人', dataIndex: 'submitterName', width: 100 },
-    { title: '部门', dataIndex: 'department', width: 140, ellipsis: true },
-    { title: '费用类型', dataIndex: 'expenseType', width: 120 },
-    {
-      title: '发生日期',
-      dataIndex: 'expenseDate',
-      width: 120,
-      render: (val: string) => (val ? dayjs(val).format('YYYY-MM-DD') : '-'),
-    },
-    {
-      title: '金额',
-      dataIndex: 'amount',
-      width: 120,
-      render: (val: number) => (val != null ? `¥${Number(val).toFixed(2)}` : '-'),
-    },
-    { title: '费用说明', dataIndex: 'description', width: 200, ellipsis: true },
-    {
-      title: '审批结果',
-      dataIndex: 'approvalResult',
-      width: 100,
-      render: (val: string) => {
-        if (!val) return '-';
-        const color = val === 'agree' ? 'green' : val === 'refuse' ? 'red' : 'default';
-        const label = val === 'agree' ? '同意' : val === 'refuse' ? '拒绝' : val;
-        return <Tag color={color}>{label}</Tag>;
+  const defaultColumns: ColumnsType<ExpenseReimbursementItem> = useMemo(
+    () => [
+      { title: '业务ID', dataIndex: 'businessId', width: 180, ellipsis: true },
+      {
+        title: '审批类型',
+        key: 'approvalType',
+        width: 100,
+        render: (_, record) => renderApprovalTypeTag(record.reimbursementItemCount),
       },
-    },
-    {
-      title: '金蝶状态',
-      width: 130,
-      render: (_, record) => renderKingdeeStatus(record),
-    },
-    {
-      title: '入库时间',
-      dataIndex: 'createdAt',
-      width: 170,
-      render: (val: string) => (val ? dayjs(val).format('YYYY-MM-DD HH:mm:ss') : '-'),
-    },
-    {
-      title: '操作',
-      width: 260,
-      fixed: 'right',
-      render: (_, record) => (
-        <>
-          <Button type="link" icon={<EyeOutlined />} onClick={() => showDetail(record.id)}>
-            详情
-          </Button>
-          {renderPushActions(record, true)}
-        </>
-      ),
-    },
-  ];
+      {
+        title: '明细行',
+        dataIndex: 'rowIndex',
+        width: 80,
+        render: (val: number, record) =>
+          isMultiItemApproval(record.reimbursementItemCount)
+            ? `${val ?? '-'} / ${record.reimbursementItemCount}`
+            : val ?? '1',
+      },
+      { title: '提交人', dataIndex: 'submitterName', width: 100 },
+      { title: '部门', dataIndex: 'department', width: 140, ellipsis: true },
+      { title: '费用类型', dataIndex: 'expenseType', width: 120 },
+      {
+        title: '发生日期',
+        dataIndex: 'expenseDate',
+        width: 120,
+        render: (val: string) => (val ? dayjs(val).format('YYYY-MM-DD') : '-'),
+      },
+      {
+        title: '金额',
+        dataIndex: 'amount',
+        width: 120,
+        render: (val: number) => (val != null ? `¥${Number(val).toFixed(2)}` : '-'),
+      },
+      { title: '费用说明', dataIndex: 'description', width: 200, ellipsis: true },
+      {
+        title: '审批结果',
+        dataIndex: 'approvalResult',
+        width: 100,
+        render: (val: string) => {
+          if (!val) return '-';
+          const color = val === 'agree' ? 'green' : val === 'refuse' ? 'red' : 'default';
+          const label = val === 'agree' ? '同意' : val === 'refuse' ? '拒绝' : val;
+          return <Tag color={color}>{label}</Tag>;
+        },
+      },
+      {
+        title: '金蝶状态',
+        key: 'kingdeeStatus',
+        width: 130,
+        render: (_, record) => renderKingdeeStatus(record),
+      },
+      {
+        title: '入库时间',
+        dataIndex: 'createdAt',
+        width: 170,
+        render: (val: string) => (val ? dayjs(val).format('YYYY-MM-DD HH:mm:ss') : '-'),
+      },
+      {
+        title: '操作',
+        key: 'action',
+        width: 260,
+        fixed: 'right',
+        render: (_, record) => (
+          <>
+            <Button type="link" icon={<EyeOutlined />} onClick={() => showDetail(record.id)}>
+              详情
+            </Button>
+            {renderPushActions(record, true)}
+          </>
+        ),
+      },
+    ],
+    [pushLoadingId, reimbursementPushLoadingId],
+  );
+
+  const {
+    columns,
+    components: tableComponents,
+    scrollX,
+    resetColumnSettings,
+  } = useListTableConfig<ExpenseReimbursementItem>({
+    pageKey: PAGE_LIST_KEY,
+    defaultColumns,
+    minScrollX: 1750,
+  });
 
   const nestedItemColumns: ColumnsType<ExpenseReimbursementItem> = [
     {
@@ -612,6 +632,19 @@ export default function ExpenseReimbursementPage() {
             <Button icon={<ReloadOutlined />} onClick={fetchItems} loading={loading}>
               刷新
             </Button>
+            {viewMode === 'item' && (
+              <Tooltip title="恢复默认列宽与列顺序">
+                <Button
+                  icon={<ColumnWidthOutlined />}
+                  onClick={() => {
+                    resetColumnSettings();
+                    message.success('已重置列设置');
+                  }}
+                >
+                  重置列设置
+                </Button>
+              </Tooltip>
+            )}
           </Space>
         }
       >
@@ -620,9 +653,10 @@ export default function ExpenseReimbursementPage() {
             rowKey="id"
             rowSelection={rowSelection}
             columns={columns}
+            components={tableComponents}
             dataSource={items}
             loading={loading}
-            scroll={{ x: 1750 }}
+            scroll={{ x: scrollX }}
             pagination={withMobilePagination(isMobile, {
               current: pageNo,
               pageSize,

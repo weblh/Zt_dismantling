@@ -285,7 +285,7 @@ export default function WorkbenchFlow() {
               </div>
             </div>
 
-            <Spin spinning={loading} wrapperClassName="wb-flow-spin">
+            <Spin spinning={loading} classNames={{ root: 'wb-flow-spin' }}>
               <div className="wb-flow-list">
                 {displayList.length === 0 ? (
                   <Empty description="暂无流程数据" style={{ marginTop: 60 }} />

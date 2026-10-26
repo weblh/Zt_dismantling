@@ -21,15 +21,19 @@ import { useIsMobile } from '@/hooks/useIsMobile';
 import { getStoredUser } from '@/config/apps';
 import {
   addPaymentComment,
+  approvePaymentApplication,
   getPaymentComments,
   getPaymentDataLogs,
   getPaymentTimeline,
+  rejectPaymentApplication,
   type DataLogItem,
   type ProcessTimelineItem,
   type RecordComment,
 } from '@/api/paymentApplication';
 import PaymentProcessAnalysisModal from '@/components/PaymentProcessAnalysisModal';
 import { printPaymentApplication } from '@/utils/printPaymentApplication';
+import { matchesUserName } from '@/pages/workbench/mapFlowItem';
+import { isProcessingStatus } from '@/pages/workbench/types';
 
 function resolveLocalImage(url?: string): string {
   if (!url) return '';
@@ -163,6 +167,14 @@ interface Props {
   record: PaymentDetailRecord | null;
   onClose: () => void;
   autoShowProcess?: boolean;
+  /** H5 二级详情页：不套 Drawer，直接页面内嵌 */
+  asPage?: boolean;
+  onProcessUpdated?: (patch: {
+    dataId?: string;
+    processStatus?: string;
+    currentNode?: string;
+    currentHandler?: string;
+  }) => void;
 }
 
 const detailColumns: ColumnsType<PaymentDetailLine> = [
@@ -181,7 +193,14 @@ const detailColumns: ColumnsType<PaymentDetailLine> = [
   { title: '备注', dataIndex: 'remark', width: 100, ellipsis: true },
 ];
 
-export default function PaymentDetailDrawer({ open, record, onClose, autoShowProcess }: Props) {
+export default function PaymentDetailDrawer({
+  open,
+  record,
+  onClose,
+  autoShowProcess,
+  asPage,
+  onProcessUpdated,
+}: Props) {
   const isMobile = useIsMobile();
   const [tab, setTab] = useState('flow');
   const [loading, setLoading] = useState(false);
@@ -190,49 +209,69 @@ export default function PaymentDetailDrawer({ open, record, onClose, autoShowPro
   const [comments, setComments] = useState<RecordComment[]>([]);
   const [commentText, setCommentText] = useState('');
   const [posting, setPosting] = useState(false);
+  const [acting, setActing] = useState(false);
   const [processOpen, setProcessOpen] = useState(false);
+  const [view, setView] = useState<PaymentDetailRecord | null>(record);
 
-  const recordKey = record?.dataId || (record?.id != null ? String(record.id) : '');
+  useEffect(() => {
+    setView(record);
+  }, [record]);
+
+  const recordKey = view?.dataId || (view?.id != null ? String(view.id) : '');
+  const storedUser = getStoredUser();
+  const userNames = [storedUser.nickname, storedUser.username]
+    .map((s) => (s || '').trim())
+    .filter(Boolean);
+  const canAct =
+    !!recordKey &&
+    !!view &&
+    isProcessingStatus(String(view.processStatus || '')) &&
+    matchesUserName(String(view.currentHandler || ''), userNames);
 
   const detailRows = useMemo(() => {
-    const list = Array.isArray(record?.details) ? record!.details! : [];
+    const list = Array.isArray(view?.details) ? view!.details! : [];
     return list.map((d, i) => ({
       ...d,
       key: d.key || i + 1,
       serialNo: d.serialNo || i + 1,
     }));
-  }, [record]);
+  }, [view]);
 
   const displayTimeline = useMemo(() => {
     if (timeline.length > 0) return timeline;
-    if (!record) return [];
+    if (!view) return [];
     const items: ProcessTimelineItem[] = [];
-    if (record.submitter || record.submitTime) {
+    if (view.submitter || view.submitTime) {
       items.push({
         id: 0,
         recordKey: recordKey || '',
         nodeKey: 'start',
         nodeName: '流程发起节点',
         action: '提交申请',
-        operatorName: record.submitter || record.applicant || '-',
+        operatorName: view.submitter || view.applicant || '-',
         remark: '简道云同步 / 本地记录',
-        createdAt: record.submitTime || '',
+        createdAt: view.submitTime || '',
       });
     }
-    if (record.currentNode) {
+    if (view.currentNode) {
       items.push({
         id: 1,
         recordKey: recordKey || '',
         nodeKey: 'current',
-        nodeName: record.currentNode,
-        action: record.processStatus === 'completed' ? '流转完成' : '处理中',
-        operatorName: record.currentHandler || '-',
+        nodeName: view.currentNode,
+        action:
+          view.processStatus === 'completed'
+            ? '流转完成'
+            : view.processStatus === 'rejected'
+              ? '已驳回'
+              : '处理中',
+        operatorName: view.currentHandler || '-',
         remark: '',
-        createdAt: record.updateTime || '',
+        createdAt: view.updateTime || '',
       });
     }
     return items;
-  }, [timeline, record, recordKey]);
+  }, [timeline, view, recordKey]);
 
   const loadSide = async () => {
     if (!recordKey) return;
@@ -289,16 +328,60 @@ export default function PaymentDetailDrawer({ open, record, onClose, autoShowPro
   };
 
   const statusTag =
-    record?.processStatus === 'completed' ? (
+    view?.processStatus === 'completed' ? (
       <Tag color="green">流转完成</Tag>
+    ) : view?.processStatus === 'rejected' ? (
+      <Tag color="red">已驳回</Tag>
     ) : (
       <Tag color="orange">处理中</Tag>
     );
 
-  const handlePrint = () => {
-    if (!record) return;
+  const applyProcessPatch = (data: Record<string, unknown> | undefined) => {
+    if (!data || !view) return;
+    const patch = {
+      dataId: data.dataId ? String(data.dataId) : view.dataId,
+      processStatus: data.processStatus != null ? String(data.processStatus) : view.processStatus,
+      currentNode: data.currentNode != null ? String(data.currentNode) : view.currentNode,
+      currentHandler: data.currentHandler != null ? String(data.currentHandler) : view.currentHandler,
+    };
+    setView({ ...view, ...patch });
+    onProcessUpdated?.(patch);
+  };
+
+  const handleApprove = async () => {
+    if (!recordKey || !canAct) return;
+    setActing(true);
     try {
-      printPaymentApplication(record as Parameters<typeof printPaymentApplication>[0]);
+      const res = await approvePaymentApplication(recordKey);
+      message.success(String(res.data?.message || '已通过'));
+      applyProcessPatch(res.data);
+      await loadSide();
+    } catch {
+      // interceptor
+    } finally {
+      setActing(false);
+    }
+  };
+
+  const handleReject = async () => {
+    if (!recordKey || !canAct) return;
+    setActing(true);
+    try {
+      const res = await rejectPaymentApplication(recordKey);
+      message.success(String(res.data?.message || '已驳回'));
+      applyProcessPatch(res.data);
+      await loadSide();
+    } catch {
+      // interceptor
+    } finally {
+      setActing(false);
+    }
+  };
+
+  const handlePrint = () => {
+    if (!view) return;
+    try {
+      printPaymentApplication(view as Parameters<typeof printPaymentApplication>[0]);
     } catch (e) {
       message.error(e instanceof Error ? e.message : '打印失败');
     }
@@ -432,18 +515,28 @@ export default function PaymentDetailDrawer({ open, record, onClose, autoShowPro
       }}
     >
       <div style={{ marginBottom: 10, fontSize: 12, color: '#8c8c8c', lineHeight: 1.8 }}>
-        <div>提交人：{record?.submitter || '-'}</div>
-        <div>提交时间：{record?.submitTime || '-'}</div>
-        <div>更新时间：{record?.updateTime || '-'}</div>
+        <div>提交人：{view?.submitter || '-'}</div>
+        <div>提交时间：{view?.submitTime || '-'}</div>
+        <div>更新时间：{view?.updateTime || '-'}</div>
         <div>流程状态：{statusTag}</div>
-        <div>当前节点：{record?.currentNode || '-'}</div>
-        <div>当前负责人：{record?.currentHandler || '-'}</div>
+        <div>当前节点：{view?.currentNode || '-'}</div>
+        <div>当前负责人：{view?.currentHandler || '-'}</div>
       </div>
 
-      <div style={{ marginBottom: 8 }}>
+      <div style={{ marginBottom: 8, display: 'flex', flexWrap: 'wrap', gap: 8 }}>
         <Button size="small" icon={<PartitionOutlined />} onClick={() => setProcessOpen(true)}>
           流程图
         </Button>
+        {canAct ? (
+          <>
+            <Button size="small" type="primary" loading={acting} onClick={handleApprove}>
+              通过
+            </Button>
+            <Button size="small" danger loading={acting} onClick={handleReject}>
+              驳回
+            </Button>
+          </>
+        ) : null}
       </div>
 
       <Tabs
@@ -464,9 +557,11 @@ export default function PaymentDetailDrawer({ open, record, onClose, autoShowPro
                 <Timeline
                   items={[...displayTimeline].reverse().map((item) => ({
                     color:
-                      item.action?.includes('同意') || item.action?.includes('完成')
-                        ? 'green'
-                        : 'blue',
+                      item.action?.includes('驳回') || item.action?.includes('否决')
+                        ? 'red'
+                        : item.action?.includes('同意') || item.action?.includes('完成')
+                          ? 'green'
+                          : 'blue',
                     children: (
                       <div>
                         <div style={{ fontWeight: 500, fontSize: 13 }}>
@@ -555,9 +650,73 @@ export default function PaymentDetailDrawer({ open, record, onClose, autoShowPro
     </div>
   );
 
+  const actionBar = (
+    <Space wrap>
+      {canAct ? (
+        <>
+          <Button type="primary" loading={acting} onClick={handleApprove}>
+            通过
+          </Button>
+          <Button danger loading={acting} onClick={handleReject}>
+            驳回
+          </Button>
+        </>
+      ) : null}
+      <Button icon={<PartitionOutlined />} onClick={() => setProcessOpen(true)}>
+        查看流程
+      </Button>
+      <Button type="primary" icon={<PrinterOutlined />} onClick={handlePrint}>
+        打印
+      </Button>
+    </Space>
+  );
+
+  const body = (
+    <div
+      style={{
+        display: 'flex',
+        flexDirection: isMobile || asPage ? 'column' : 'row',
+        alignItems: 'stretch',
+        height: asPage || isMobile ? 'auto' : 'calc(100vh - 120px)',
+        overflow: asPage ? 'visible' : 'hidden',
+      }}
+    >
+      <div
+        style={{
+          flex: 1,
+          minWidth: 0,
+          overflow: asPage ? 'visible' : 'auto',
+          paddingRight: isMobile || asPage ? 0 : 8,
+        }}
+      >
+        {formPane}
+      </div>
+      {sidePane}
+    </div>
+  );
+
+  const processModal = (
+    <PaymentProcessAnalysisModal
+      open={processOpen}
+      onClose={() => setProcessOpen(false)}
+      currentNode={view?.currentNode}
+      processStatus={view?.processStatus}
+    />
+  );
+
+  if (asPage) {
+    return (
+      <div className="h5-detail-page">
+        <div className="h5-detail-page__toolbar">{actionBar}</div>
+        {body}
+        {processModal}
+      </div>
+    );
+  }
+
   return (
     <Drawer
-      title={record?.date || '付款申请详情'}
+      title={view?.date || '付款申请详情'}
       width={isMobile ? '100%' : '92vw'}
       styles={{
         body: { padding: isMobile ? 12 : '12px 16px 16px', overflow: 'hidden' },
@@ -566,45 +725,10 @@ export default function PaymentDetailDrawer({ open, record, onClose, autoShowPro
       open={open}
       onClose={onClose}
       destroyOnClose
-      extra={
-        <Space>
-          <Button icon={<PartitionOutlined />} onClick={() => setProcessOpen(true)}>
-            查看流程
-          </Button>
-          <Button type="primary" icon={<PrinterOutlined />} onClick={handlePrint}>
-            打印
-          </Button>
-        </Space>
-      }
+      extra={actionBar}
     >
-      <div
-        style={{
-          display: 'flex',
-          flexDirection: isMobile ? 'column' : 'row',
-          alignItems: 'stretch',
-          height: isMobile ? 'auto' : 'calc(100vh - 120px)',
-          overflow: 'hidden',
-        }}
-      >
-        <div
-          style={{
-            flex: 1,
-            minWidth: 0,
-            overflow: 'auto',
-            paddingRight: isMobile ? 0 : 8,
-          }}
-        >
-          {formPane}
-        </div>
-        {sidePane}
-      </div>
-
-      <PaymentProcessAnalysisModal
-        open={processOpen}
-        onClose={() => setProcessOpen(false)}
-        currentNode={record?.currentNode}
-        processStatus={record?.processStatus}
-      />
+      {body}
+      {processModal}
     </Drawer>
   );
 }

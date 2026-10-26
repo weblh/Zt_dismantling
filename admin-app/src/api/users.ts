@@ -1,8 +1,30 @@
 import request from '@/utils/request';
 import type { UserInfo } from './auth';
+import type { OrgSyncResult } from './depts';
+
+export interface PermissionSyncResult {
+  orgSync?: OrgSyncResult;
+  jdyFormsSeen: number;
+  menusMatched: number;
+  menusSkippedNoLocal: number;
+  jdyRolesSeen: number;
+  usersAssigned: number;
+  usersSkipped: number;
+  message?: string;
+}
 
 export function listUsers() {
   return request<UserInfo[]>({ url: '/users', method: 'get' });
+}
+
+/** 钉钉组织 + 简道云权限 → 本系统用户菜单 */
+export function syncUserPermissions(syncUsers = true) {
+  return request<PermissionSyncResult>({
+    url: '/users/sync-permissions',
+    method: 'post',
+    params: { syncUsers },
+    timeout: 180000,
+  });
 }
 
 export function createUser(data: {

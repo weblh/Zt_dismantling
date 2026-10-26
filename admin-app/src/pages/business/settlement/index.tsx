@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { withMobilePagination } from '@/utils/mobileUi';
 import { getStoredUser } from '@/config/apps';
@@ -8,12 +8,16 @@ import {
   formatBizDateTime,
   getLocalBizRows,
   mergeLocalRemoteRows,
+  setLocalBizRows,
   upsertLocalBizRow,
 } from '@/utils/localBizStore';
 import DictSelect from '@/components/DictSelect';
 import { makeEditColumn } from '@/components/TableEditColumn';
 import BizLinkDataModal, { mapLinkedRowToFormValues } from '@/components/BizLinkDataModal';
-import BasicFuzzyFilter, { filterBasicRows } from '@/components/BasicFuzzyFilter';
+import BasicFuzzyFilter, {
+  filterBasicRows,
+  filterBasicRowsByFieldValues,
+} from '@/components/BasicFuzzyFilter';
 import BizRecordSidePanel from '@/components/BizRecordSidePanel';
 import { getJdyBusinessData, syncJdySettlement } from '@/api/jdy';
 import { appendBizDataLog } from '@/api/bizRecordMeta';
@@ -33,8 +37,6 @@ import {
   DatePicker,
   InputNumber,
   Divider,
-  Upload,
-  Steps,
   Row,
   Col,
   Tooltip,
@@ -45,12 +47,99 @@ import {
   ExportOutlined,
   DeleteOutlined,
   ExpandOutlined,
-  CloudUploadOutlined,
+  ColumnWidthOutlined,
 } from '@ant-design/icons';
+import BizExcelImportModal from '@/components/BizExcelImportModal';
+import {
+  type ExcelColumn,
+  type ImportMode,
+  exportRowsToExcel,
+  mergeImportedRows,
+} from '@/utils/excelIo';
 import type { ColumnsType } from 'antd/es/table';
 import BusinessJdySyncButtons from '@/components/BusinessJdySyncButtons';
+import EditableCell from '@/components/EditableCell';
+import { useListTableConfig, getColumnKey } from '@/hooks/useListTableConfig';
+import { getPageListConfig, setPageSearchFieldKeys } from '@/utils/listUiConfig';
 
 const BIZ_KEY = 'settlement';
+const PAGE_LIST_KEY = 'business.settlement';
+
+const SETTLEMENT_EXCEL_COLUMNS: ExcelColumn[] = [
+  {
+    key: 'settlementStatus',
+    title: '结账情况',
+    exportValue: (r) => (r.settlementStatus === 'settled' ? '已结账' : '未结账'),
+    importParse: (raw) => {
+      const s = String(raw ?? '').trim();
+      if (['已结账', 'settled'].includes(s)) return 'settled';
+      if (['未结账', 'unsettled'].includes(s)) return 'unsettled';
+      return 'unsettled';
+    },
+  },
+  { key: 'code', title: '编号' },
+  { key: 'returnDate', title: '回车日期' },
+  { key: 'weighDate', title: '过磅日期' },
+  { key: 'plateNumber', title: '车牌号' },
+  { key: 'vehicleType', title: '车辆类型' },
+  { key: 'vehicleModel', title: '车辆型号' },
+  { key: 'supplier', title: '供应商' },
+  { key: 'salesperson', title: '业务员' },
+  { key: 'returnLocation', title: '回车地' },
+  { key: 'tonnage', title: '吨位' },
+  { key: 'iron', title: '铁' },
+  { key: 'aluminum', title: '铝' },
+  { key: 'ternary', title: '三元' },
+  { key: 'battery', title: '电瓶' },
+  { key: 'kgDiff', title: '公斤差' },
+  { key: 'deductNetWeight', title: '扣净重' },
+  { key: 'deductBattery', title: '扣电瓶' },
+  { key: 'goodCondition', title: '车况较好' },
+  { key: 'deductTwoBox', title: '扣两厢' },
+  { key: 'deductBreadBox', title: '扣面包斗斗' },
+  { key: 'deductIronRing', title: '扣铁圈' },
+  { key: 'deductDiesel', title: '扣柴油' },
+  { key: 'selfDelivery', title: '自送' },
+  { key: 'deductSmallParts', title: '扣小件' },
+  { key: 'unitPrice', title: '单价' },
+  { key: 'totalPrice', title: '总价' },
+  { key: 'remark', title: '备注' },
+  { key: 'submitter', title: '提交人' },
+  { key: 'submitTime', title: '提交时间' },
+  { key: 'updateTime', title: '更新时间' },
+];
+
+/** 列表内联可编辑：数值列 */
+const INLINE_NUMBER_KEYS = new Set([
+  'tonnage',
+  'iron',
+  'aluminum',
+  'ternary',
+  'battery',
+  'kgDiff',
+  'deductNetWeight',
+  'deductBattery',
+  'goodCondition',
+  'deductTwoBox',
+  'deductBreadBox',
+  'deductIronRing',
+  'deductDiesel',
+  'selfDelivery',
+  'deductSmallParts',
+  'unitPrice',
+  'totalPrice',
+]);
+
+/** 列表内联可编辑：文本列 */
+const INLINE_TEXT_KEYS = new Set([
+  'plateNumber',
+  'vehicleType',
+  'vehicleModel',
+  'supplier',
+  'salesperson',
+  'returnLocation',
+  'remark',
+]);
 
 interface SettlementItem {
   id: number;
@@ -102,7 +191,14 @@ function formatLocale(val: unknown): string {
 }
 
 const FILTER_FIELDS = [
-  { key: 'settlementStatus', label: '结账情况' },
+  {
+    key: 'settlementStatus',
+    label: '结账情况',
+    options: [
+      { label: '已结账', value: 'settled' },
+      { label: '未结账', value: 'unsettled' },
+    ],
+  },
   { key: 'code', label: '编号' },
   { key: 'returnDate', label: '回车日期' },
   { key: 'weighDate', label: '过磅日期' },
@@ -118,9 +214,27 @@ const FILTER_FIELDS = [
   { key: 'remark', label: '备注' },
 ];
 
-const FIELD_LABELS: Record<string, string> = Object.fromEntries(
-  FILTER_FIELDS.map(({ key, label }) => [key, label]),
-);
+const FILTER_VALUE_LABELS: Record<string, Record<string, string>> = {
+  settlementStatus: { settled: '已结账', unsettled: '未结账' },
+};
+
+const FIELD_LABELS: Record<string, string> = {
+  ...Object.fromEntries(FILTER_FIELDS.map(({ key, label }) => [key, label])),
+  iron: '铁',
+  aluminum: '铝',
+  ternary: '三元',
+  battery: '电瓶',
+  kgDiff: '公斤差',
+  deductNetWeight: '扣净重',
+  deductBattery: '扣电瓶',
+  goodCondition: '车况较好',
+  deductTwoBox: '扣两厢',
+  deductBreadBox: '扣面包斗斗',
+  deductIronRing: '扣铁圈',
+  deductDiesel: '扣柴油',
+  selfDelivery: '自送',
+  deductSmallParts: '扣小件',
+};
 
 function settlementStatusLabel(val: unknown) {
   if (val === 'settled') return '已结账';
@@ -211,7 +325,13 @@ export default function SettlementPage() {
   const [loading, setLoading] = useState(false);
   const [searchValue, setSearchValue] = useState('');
   const [keyword, setKeyword] = useState('');
-  const [selectedFields, setSelectedFields] = useState<string[]>([]);
+  const [selectedFields, setSelectedFields] = useState<string[]>(
+    () => getPageListConfig(PAGE_LIST_KEY).searchFieldKeys || [],
+  );
+  const [fieldValues, setFieldValues] = useState<Record<string, string>>(() => {
+    const keys = getPageListConfig(PAGE_LIST_KEY).searchFieldKeys || [];
+    return Object.fromEntries(keys.map((key) => [key, '']));
+  });
   const [reloadKey, setReloadKey] = useState(0);
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const [addModalOpen, setAddModalOpen] = useState(false);
@@ -219,9 +339,7 @@ export default function SettlementPage() {
   const [metaTick, setMetaTick] = useState(0);
   const [addForm] = Form.useForm();
   const [importModalOpen, setImportModalOpen] = useState(false);
-  const [importStep, setImportStep] = useState(0);
-  const [importMode, setImportMode] = useState('only_add');
-  const [importFile, setImportFile] = useState<File | null>(null);
+  const [exporting, setExporting] = useState(false);
   const [linkModalOpen, setLinkModalOpen] = useState(false);
 
   useEffect(() => {
@@ -268,10 +386,17 @@ export default function SettlementPage() {
     return () => clearTimeout(timer);
   }, [searchValue, keyword]);
 
-  const displayData = useMemo(
-    () => filterBasicRows(dataSource, searchValue, selectedFields),
-    [dataSource, searchValue, selectedFields],
-  );
+  const displayData = useMemo(() => {
+    if (selectedFields.length > 0) {
+      return filterBasicRowsByFieldValues(
+        dataSource,
+        fieldValues,
+        selectedFields,
+        FILTER_VALUE_LABELS,
+      );
+    }
+    return filterBasicRows(dataSource, searchValue, selectedFields, FILTER_VALUE_LABELS);
+  }, [dataSource, searchValue, selectedFields, fieldValues]);
 
   const handleAdd = () => {
     setEditing(null);
@@ -279,7 +404,7 @@ export default function SettlementPage() {
     setAddModalOpen(true);
   };
 
-  const handleEdit = (record: SettlementItem) => {
+  const handleEdit = useCallback((record: SettlementItem) => {
     setEditing(record);
     addForm.setFieldsValue({
       ...record,
@@ -287,9 +412,112 @@ export default function SettlementPage() {
       weighDate: record.weighDate ? dayjs(record.weighDate) : undefined,
     });
     setAddModalOpen(true);
-  };
+  }, [addForm]);
 
-  const columns: ColumnsType<SettlementItem> = [...baseColumns, makeEditColumn<SettlementItem>(handleEdit)];
+  const saveInlineField = useCallback(
+    async (record: SettlementItem, field: string, value: unknown) => {
+      const user = getStoredUser();
+      const now = formatBizDateTime();
+      const operator = user.nickname || user.username || '系统';
+      const prevVal = (record as unknown as Record<string, unknown>)[field];
+      const nextRecord: SettlementItem = {
+        ...record,
+        [field]: value,
+        updateTime: now,
+      } as SettlementItem;
+      const label = FIELD_LABELS[field] || field;
+      const prevStr =
+        field === 'settlementStatus' ? settlementStatusLabel(prevVal) : String(prevVal ?? '');
+      const nextStr =
+        field === 'settlementStatus' ? settlementStatusLabel(value) : String(value ?? '');
+      const summary = `${label}：${prevStr || '空'} → ${nextStr || '空'}`;
+      const saved = upsertLocalBizRow<SettlementItem>('settlement', nextRecord);
+      setDataSource((prev) => prev.map((row) => (row.id === saved.id ? { ...row, ...saved } : row)));
+      message.success({ content: '已保存', duration: 1 });
+      const recordKey = settlementRecordKey(saved);
+      if (recordKey) {
+        try {
+          await appendBizDataLog(BIZ_KEY, recordKey, {
+            action: '更新',
+            summary,
+            operatorName: operator,
+          });
+          setMetaTick((t) => t + 1);
+        } catch {
+          // 日志失败不阻断
+        }
+      }
+    },
+    [],
+  );
+
+  const defaultColumns: ColumnsType<SettlementItem> = useMemo(() => {
+    const cols = baseColumns.map((col) => {
+      const key = getColumnKey(col);
+      if (key === 'settlementStatus') {
+        return {
+          ...col,
+          render: (val: SettlementItem['settlementStatus'], record: SettlementItem) => (
+            <EditableCell
+              type="select"
+              value={val}
+              options={[
+                { label: '已结账', value: 'settled' },
+                { label: '未结账', value: 'unsettled' },
+              ]}
+              display={(
+                <Tag color={val === 'settled' ? 'green' : 'red'} style={{ borderRadius: 10, padding: '2px 10px' }}>
+                  {val === 'settled' ? '已结账' : '未结账'}
+                </Tag>
+              )}
+              onSave={(next) => saveInlineField(record, key, next)}
+            />
+          ),
+        };
+      }
+      if (INLINE_NUMBER_KEYS.has(key)) {
+        const isPrice = key === 'unitPrice' || key === 'totalPrice';
+        return {
+          ...col,
+          render: (val: unknown, record: SettlementItem) => (
+            <EditableCell
+              type="number"
+              value={val}
+              precision={2}
+              display={isPrice ? formatLocale(val) : formatFixed(val)}
+              onSave={(next) => saveInlineField(record, key, next)}
+            />
+          ),
+        };
+      }
+      if (INLINE_TEXT_KEYS.has(key)) {
+        return {
+          ...col,
+          render: (val: unknown, record: SettlementItem) => (
+            <EditableCell
+              type="text"
+              value={val}
+              display={val == null || val === '' ? '' : String(val)}
+              onSave={(next) => saveInlineField(record, key, next)}
+            />
+          ),
+        };
+      }
+      return col;
+    });
+    return [...cols, makeEditColumn<SettlementItem>(handleEdit)];
+  }, [handleEdit, saveInlineField]);
+
+  const {
+    columns,
+    components: tableComponents,
+    scrollX,
+    resetColumnSettings,
+  } = useListTableConfig<SettlementItem>({
+    pageKey: PAGE_LIST_KEY,
+    defaultColumns,
+    minScrollX: 2800,
+  });
 
   const handleAddSubmit = async () => {
     try {
@@ -370,32 +598,113 @@ export default function SettlementPage() {
     setAddModalOpen(false);
   };
 
-  const handleImport = () => {
-    setImportStep(0);
-    setImportMode('only_add');
-    setImportFile(null);
-    setImportModalOpen(true);
+  const handleImport = () => setImportModalOpen(true);
+
+  const handleExport = async () => {
+    setExporting(true);
+    try {
+      let rows: SettlementItem[];
+      let selectedOnly = false;
+
+      if (selectedRowKeys.length > 0) {
+        const keySet = new Set(selectedRowKeys.map(String));
+        rows = displayData.filter((r) => keySet.has(String(r.id)));
+        selectedOnly = true;
+        if (!rows.length) {
+          message.warning('勾选的数据不在当前列表中，请重新勾选');
+          return;
+        }
+      } else {
+        const res = await getJdyBusinessData(BIZ_KEY, {
+          pageNo: 1,
+          pageSize: 50000,
+          keyword: keyword || undefined,
+        });
+        const remote = (res.data?.records || []) as unknown as SettlementItem[];
+        const local = keyword ? [] : getLocalBizRows<SettlementItem>(BIZ_KEY);
+        rows = mergeLocalRemoteRows(local, remote);
+        if (selectedFields.length > 0) {
+          rows = filterBasicRowsByFieldValues(rows, fieldValues, selectedFields);
+        } else if (searchValue.trim()) {
+          rows = filterBasicRows(rows, searchValue, selectedFields);
+        }
+        if (!rows.length) {
+          message.warning('没有可导出的数据');
+          return;
+        }
+      }
+
+      const stamp = dayjs().format('YYYYMMDD-HHmmss');
+      exportRowsToExcel(
+        rows as unknown as Record<string, unknown>[],
+        SETTLEMENT_EXCEL_COLUMNS,
+        `业务结账-${stamp}`,
+      );
+      message.success(selectedOnly ? `已导出勾选 ${rows.length} 条` : `已导出 ${rows.length} 条`);
+    } catch (e: unknown) {
+      message.error(e instanceof Error ? e.message : '导出失败');
+    } finally {
+      setExporting(false);
+    }
   };
 
-  const handleImportFileChange = (file: File) => {
-    setImportFile(file);
-  };
+  const handleImportRows = async (rows: Record<string, unknown>[], mode: ImportMode) => {
+    const user = getStoredUser();
+    const now = formatBizDateTime();
+    const operator = user.nickname || user.username || '系统';
+    const existing = getLocalBizRows<SettlementItem>(BIZ_KEY);
+    const numKeys = [
+      'tonnage', 'iron', 'aluminum', 'ternary', 'battery', 'kgDiff', 'deductNetWeight',
+      'deductBattery', 'goodCondition', 'deductTwoBox', 'deductBreadBox', 'deductIronRing',
+      'deductDiesel', 'selfDelivery', 'deductSmallParts', 'unitPrice', 'totalPrice',
+    ] as const;
+    const normalized = rows.map((r) => {
+      const base: Record<string, unknown> = {
+        settlementStatus: r.settlementStatus === 'settled' ? 'settled' : 'unsettled',
+        code: String(r.code ?? ''),
+        returnDate: String(r.returnDate ?? ''),
+        weighDate: String(r.weighDate ?? ''),
+        plateNumber: String(r.plateNumber ?? ''),
+        vehicleType: String(r.vehicleType ?? ''),
+        vehicleModel: String(r.vehicleModel ?? ''),
+        supplier: String(r.supplier ?? ''),
+        salesperson: String(r.salesperson ?? ''),
+        returnLocation: String(r.returnLocation ?? ''),
+        remark: String(r.remark ?? ''),
+        submitter: String(r.submitter ?? '') || operator,
+        submitTime: String(r.submitTime ?? '') || now,
+        updateTime: now,
+      };
+      numKeys.forEach((k) => {
+        const n = Number(String(r[k] ?? '').replace(/,/g, ''));
+        base[k] = Number.isFinite(n) ? n : 0;
+      });
+      return base;
+    });
 
-  const handleImportNext = () => {
-    setImportStep(importStep + 1);
-  };
-
-  const handleImportPrev = () => {
-    setImportStep(importStep - 1);
-  };
-
-  const handleImportComplete = () => {
-    message.success('导入成功！');
-    setImportModalOpen(false);
-  };
-
-  const handleExport = () => {
-    message.success('导出成功');
+    if (mode === 'overwrite') {
+      const next = normalized.map((r, i) => ({ ...r, id: Date.now() + i })) as SettlementItem[];
+      setLocalBizRows(BIZ_KEY, next);
+      message.success(`已覆盖导入 ${next.length} 条（仅影响本地库）`);
+    } else {
+      const { next, added, updated } = mergeImportedRows(
+        existing as unknown as Record<string, unknown>[],
+        normalized,
+        mode,
+        ['plateNumber', 'returnDate'],
+      );
+      const withIds = next.map((r, i) => {
+        if (r.id != null) return r as unknown as SettlementItem;
+        return { ...r, id: Date.now() + i } as unknown as SettlementItem;
+      });
+      setLocalBizRows(BIZ_KEY, withIds);
+      message.success(
+        mode === 'update'
+          ? `导入完成：新增 ${added}，更新 ${updated}`
+          : `导入完成：新增 ${added} 条`,
+      );
+    }
+    setReloadKey((k) => k + 1);
   };
 
   const handleDelete = () => {
@@ -427,7 +736,7 @@ export default function SettlementPage() {
             borderBottom: '1px solid #ffe58f',
           }}
         >
-          本页读本地库，打开即可；「同步」仅拉取上次之后的增量，「重新同步所有」才全量拉取。已映射列表全部字段（结账情况～备注）。
+          散户业务结账：本页读本地库，打开即可；「同步」仅拉取上次之后的增量，「重新同步所有」才全量拉取。大板车请到「大板车业务结账」。
         </div>
 
         {/* 操作工具栏 */}
@@ -460,12 +769,25 @@ export default function SettlementPage() {
             <Button icon={<ImportOutlined />} onClick={handleImport}>
               导入
             </Button>
-            <Button icon={<ExportOutlined />} onClick={handleExport}>
-              导出
-            </Button>
+            <Tooltip title={selectedRowKeys.length ? `导出勾选的 ${selectedRowKeys.length} 条` : '未勾选时导出当前筛选的全部数据'}>
+              <Button icon={<ExportOutlined />} loading={exporting} onClick={() => void handleExport()}>
+                {selectedRowKeys.length ? `导出(${selectedRowKeys.length})` : '导出'}
+              </Button>
+            </Tooltip>
             <Button icon={<DeleteOutlined />} onClick={handleDelete}>
               删除
             </Button>
+            <Tooltip title="恢复默认列宽与列顺序">
+              <Button
+                icon={<ColumnWidthOutlined />}
+                onClick={() => {
+                  resetColumnSettings();
+                  message.success('已重置列设置');
+                }}
+              >
+                重置列设置
+              </Button>
+            </Tooltip>
           </Space>
           <BasicFuzzyFilter
             fields={FILTER_FIELDS}
@@ -474,9 +796,19 @@ export default function SettlementPage() {
             selectedFields={selectedFields}
             onSelectedFieldsChange={(next) => {
               setSelectedFields(next);
+              setPageSearchFieldKeys(PAGE_LIST_KEY, next);
               setPageNo(1);
             }}
+            fieldValues={fieldValues}
+            onFieldValuesChange={(next) => {
+              setFieldValues(next);
+              setPageNo(1);
+            }}
+            optionSource={dataSource}
+            valueLabels={FILTER_VALUE_LABELS}
             inputWidth={isMobile ? '100%' : 200}
+            onRefresh={() => setReloadKey((k) => k + 1)}
+            refreshLoading={loading}
           />
         </div>
 
@@ -485,9 +817,10 @@ export default function SettlementPage() {
           <Table
             rowKey="id"
             columns={columns}
+            components={tableComponents}
             dataSource={displayData}
             loading={loading}
-            scroll={{ x: 2800 }}
+            scroll={{ x: scrollX }}
             rowSelection={{
               selectedRowKeys,
               onChange: setSelectedRowKeys,
@@ -771,209 +1104,14 @@ export default function SettlementPage() {
         </div>
       </Modal>
 
-      {/* 导入Excel数据弹窗 */}
-      <Modal
-        title={null}
+      <BizExcelImportModal
         open={importModalOpen}
         onCancel={() => setImportModalOpen(false)}
-        width={900}
-        closable={false}
-        centered
-        styles={{ body: { padding: 0 } }}
-        footer={null}
-      >
-        <div style={{ padding: '16px 24px 24px' }}>
-          {/* 标题栏 */}
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              marginBottom: 24,
-            }}
-          >
-            <span style={{ fontSize: 18, fontWeight: 600, color: '#333' }}>
-              导入 Excel 数据
-            </span>
-            <Space>
-              <ExpandOutlined style={{ fontSize: 16, cursor: 'pointer', color: '#666' }} />
-              <span
-                onClick={() => setImportModalOpen(false)}
-                style={{
-                  fontSize: 18,
-                  cursor: 'pointer',
-                  color: '#999',
-                  lineHeight: '20px',
-                }}
-              >
-                ×
-              </span>
-            </Space>
-          </div>
-
-          {/* 步骤条 */}
-          <Steps
-            current={importStep}
-            items={[
-              { title: '选择Excel' },
-              { title: '预览数据' },
-              { title: '配置表单' },
-              { title: '导入数据' },
-            ]}
-            style={{ marginBottom: 24 }}
-          />
-
-          {/* 导入模式 */}
-          <div style={{ marginBottom: 16 }}>
-            <span style={{ marginRight: 12, color: '#666' }}>导入模式</span>
-            <Select
-              value={importMode}
-              onChange={setImportMode}
-              style={{ width: 200 }}
-              options={[
-                { value: 'only_add', label: '仅新增数据' },
-                { value: 'update', label: '更新已有数据' },
-                { value: 'overwrite', label: '覆盖所有数据' },
-              ]}
-            />
-          </div>
-
-          {/* 提示信息 */}
-          <div
-            style={{
-              background: '#f6ffed',
-              border: '1px solid #b7eb8f',
-              borderRadius: 4,
-              padding: '12px 16px',
-              marginBottom: 16,
-            }}
-          >
-            <ul style={{ margin: 0, paddingLeft: 20, color: '#666', fontSize: 13 }}>
-              <li>
-                支持 20MB 的xlsx格式文件或 5MB 的xls格式文件，行数不超过10万行，列数不超过500列，推荐使用
-                <a style={{ color: '#1890ff' }}>标准模板</a>
-              </li>
-              <li>若导入存在部门成员字段，则不能超过1万行</li>
-              <li>
-                更多导入说明和示例，请查看
-                <a style={{ color: '#1890ff' }}>帮助文档</a>
-              </li>
-            </ul>
-          </div>
-
-          {/* 文件上传区域 */}
-          {importStep === 0 && (
-            <Upload.Dragger
-              name="file"
-              multiple={false}
-              beforeUpload={(file) => {
-                handleImportFileChange(file);
-                return false;
-              }}
-              showUploadList={true}
-              fileList={
-                importFile
-                  ? [{ uid: '-1', name: importFile.name, status: 'done' as const }]
-                  : []
-              }
-              onRemove={() => {
-                setImportFile(null);
-              }}
-              style={{
-                borderStyle: 'dashed',
-                borderColor: '#d9d9d9',
-                borderRadius: 4,
-                padding: '40px 0',
-              }}
-            >
-              <p className="ant-upload-drag-icon">
-                <CloudUploadOutlined style={{ fontSize: 48, color: '#52c41a' }} />
-              </p>
-              <p className="ant-upload-text">将文件拖拽到此区域，或点击添加</p>
-              <p className="ant-upload-hint" style={{ color: '#999' }}>
-                支持 .xlsx 和 .xls 格式文件
-              </p>
-            </Upload.Dragger>
-          )}
-
-          {importStep === 1 && (
-            <div
-              style={{
-                border: '1px dashed #d9d9d9',
-                borderRadius: 4,
-                padding: 40,
-                textAlign: 'center',
-                color: '#999',
-              }}
-            >
-              数据预览区域（请选择Excel文件后查看）
-            </div>
-          )}
-
-          {importStep === 2 && (
-            <div
-              style={{
-                border: '1px dashed #d9d9d9',
-                borderRadius: 4,
-                padding: 40,
-                textAlign: 'center',
-                color: '#999',
-              }}
-            >
-              表单配置区域（请选择Excel文件后配置）
-            </div>
-          )}
-
-          {importStep === 3 && (
-            <div
-              style={{
-                border: '1px dashed #d9d9d9',
-                borderRadius: 4,
-                padding: 40,
-                textAlign: 'center',
-                color: '#999',
-              }}
-            >
-              开始导入数据（请选择Excel文件后导入）
-            </div>
-          )}
-
-          {/* 底部按钮 */}
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'flex-end',
-              gap: 8,
-              marginTop: 24,
-              paddingTop: 16,
-              borderTop: '1px solid #f0f0f0',
-            }}
-          >
-            <Button onClick={() => setImportModalOpen(false)}>取消</Button>
-            {importStep > 0 && (
-              <Button onClick={handleImportPrev}>上一步</Button>
-            )}
-            {importStep < 3 && (
-              <Button
-                type="primary"
-                onClick={handleImportNext}
-                disabled={importStep === 0 && !importFile}
-              >
-                下一步
-              </Button>
-            )}
-            {importStep === 3 && (
-              <Button
-                type="primary"
-                onClick={handleImportComplete}
-                style={{ background: '#00a884', borderColor: '#00a884' }}
-              >
-                确认导入
-              </Button>
-            )}
-          </div>
-        </div>
-      </Modal>
+        columns={SETTLEMENT_EXCEL_COLUMNS}
+        fileName="业务结账"
+        matchKeys={['plateNumber', 'returnDate']}
+        onImport={handleImportRows}
+      />
 
       <BizLinkDataModal
         open={linkModalOpen}

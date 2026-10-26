@@ -1,8 +1,11 @@
-import { useEffect, useState } from 'react';
-import { Modal, Table, Tabs, Button, message, Tag, Input, Space } from 'antd';
+import { useEffect, useMemo, useState } from 'react';
+import { Modal, Table, Tabs, Button, message, Tag, Input, Space, Tooltip } from 'antd';
+import { ColumnWidthOutlined } from '@ant-design/icons';
+import type { ColumnsType } from 'antd/es/table';
 import { getLocalBizRows, hydrateLocalBizRowsFromServer, mergeLocalRemoteRows } from '@/utils/localBizStore';
 import { getJdyBusinessData } from '@/api/jdy';
 import { useIsMobile } from '@/hooks/useIsMobile';
+import { useListTableConfig } from '@/hooks/useListTableConfig';
 
 export type LinkBizKey = 'weighing-sync' | 'settlement' | 'weighing-inspection' | 'receipt';
 
@@ -190,10 +193,10 @@ const columns = [
   { title: '总价', dataIndex: 'totalPrice', width: 100 },
 ];
 
-function columnsForSource(key: LinkBizKey) {
-  if (key === 'weighing-sync') return weighingSyncColumns;
-  if (key === 'settlement') return settlementColumns;
-  return columns;
+function columnsForSource(key: LinkBizKey): ColumnsType<LinkedBizRow> {
+  if (key === 'weighing-sync') return weighingSyncColumns as ColumnsType<LinkedBizRow>;
+  if (key === 'settlement') return settlementColumns as ColumnsType<LinkedBizRow>;
+  return columns as ColumnsType<LinkedBizRow>;
 }
 
 function fuzzyHit(row: LinkedBizRow, keyword: string) {
@@ -258,46 +261,14 @@ export default function BizLinkDataModal({
               ? '过磅查验'
               : '业务收货',
       children: (
-        <Table
-          rowKey="id"
-          size="small"
+        <BizLinkSourceTable
+          sourceKey={key}
           loading={loading}
           dataSource={dataSource}
-          locale={{
-            emptyText:
-              settlementStatusFilter === 'unsettled' && requireUnitPrice
-                ? '暂无可选数据：需未结账且已填写单价（请先在业务结账编辑并保存单价）'
-                : settlementStatusFilter === 'unsettled'
-                  ? '暂无未结账数据，请先在「业务结账」同步或确认存在未结账记录'
-                  : '暂无数据',
-          }}
-          pagination={{
-            pageSize: isMobile ? 5 : 10,
-            simple: isMobile,
-            size: 'small',
-            showTotal: (t) => `共 ${t} 条`,
-          }}
-          scroll={{ x: 1200 }}
-          columns={[
-            ...columnsForSource(key),
-            {
-              title: '操作',
-              width: 90,
-              fixed: 'right' as const,
-              render: (_: unknown, row: LinkedBizRow) => (
-                <Button
-                  type="link"
-                  size="small"
-                  onClick={() => {
-                    onSelect(row);
-                    message.success('已带入联动数据');
-                  }}
-                >
-                  带入
-                </Button>
-              ),
-            },
-          ]}
+          isMobile={isMobile}
+          settlementStatusFilter={settlementStatusFilter}
+          requireUnitPrice={requireUnitPrice}
+          onSelect={onSelect}
         />
       ),
     };
@@ -321,6 +292,102 @@ export default function BizLinkDataModal({
         size={isMobile ? 'small' : 'middle'}
       />
     </Modal>
+  );
+}
+
+function BizLinkSourceTable({
+  sourceKey,
+  loading,
+  dataSource,
+  isMobile,
+  settlementStatusFilter,
+  requireUnitPrice,
+  onSelect,
+}: {
+  sourceKey: LinkBizKey;
+  loading: boolean;
+  dataSource: LinkedBizRow[];
+  isMobile: boolean;
+  settlementStatusFilter?: 'unsettled' | 'settled' | 'all';
+  requireUnitPrice?: boolean;
+  onSelect: (row: LinkedBizRow) => void;
+}) {
+  const defaultColumns: ColumnsType<LinkedBizRow> = useMemo(
+    () => [
+      ...columnsForSource(sourceKey),
+      {
+        title: '操作',
+        key: 'action',
+        width: 90,
+        fixed: 'right',
+        render: (_: unknown, row: LinkedBizRow) => (
+          <Button
+            type="link"
+            size="small"
+            onClick={() => {
+              onSelect(row);
+              message.success('已带入联动数据');
+            }}
+          >
+            带入
+          </Button>
+        ),
+      },
+    ],
+    [sourceKey, onSelect],
+  );
+
+  const {
+    columns,
+    components: tableComponents,
+    scrollX,
+    resetColumnSettings,
+  } = useListTableConfig<LinkedBizRow>({
+    pageKey: `biz-link.${sourceKey}`,
+    defaultColumns,
+    minScrollX: 1200,
+  });
+
+  return (
+    <>
+      <div style={{ marginBottom: 8, textAlign: 'right' }}>
+        <Tooltip title="恢复默认列宽与列顺序">
+          <Button
+            size="small"
+            icon={<ColumnWidthOutlined />}
+            onClick={() => {
+              resetColumnSettings();
+              message.success('已重置列设置');
+            }}
+          >
+            重置列设置
+          </Button>
+        </Tooltip>
+      </div>
+      <Table
+        rowKey="id"
+        size="small"
+        loading={loading}
+        dataSource={dataSource}
+        columns={columns}
+        components={tableComponents}
+        locale={{
+          emptyText:
+            settlementStatusFilter === 'unsettled' && requireUnitPrice
+              ? '暂无可选数据：需未结账且已填写单价（请先在业务结账编辑并保存单价）'
+              : settlementStatusFilter === 'unsettled'
+                ? '暂无未结账数据，请先在「业务结账」同步或确认存在未结账记录'
+                : '暂无数据',
+        }}
+        pagination={{
+          pageSize: isMobile ? 5 : 10,
+          simple: isMobile,
+          size: 'small',
+          showTotal: (t) => `共 ${t} 条`,
+        }}
+        scroll={{ x: scrollX }}
+      />
+    </>
   );
 }
 

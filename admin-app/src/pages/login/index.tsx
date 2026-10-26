@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Button, Divider, Form, Input, Tabs, message } from 'antd';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { dingtalkFreeLogin, dingtalkQrCallback, getDingtalkQrConfig, login } from '@/api/auth';
+import IcpBeianLink from '@/components/IcpBeianLink';
 import { canAccessApp } from '@/config/apps';
 import { isDingTalkEnv, requestDingTalkAuthCode } from '@/utils/dingtalk';
 import { getToken, setAuth } from '@/utils/authStorage';
@@ -173,6 +174,9 @@ export default function LoginPage() {
             },
           ]}
         />
+      </div>
+      <div className="login-icp">
+        <IcpBeianLink />
       </div>
     </div>
   );

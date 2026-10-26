@@ -34,6 +34,7 @@ export type SiteCopy = {
     visit: string;
     staff: string;
     rights: string;
+    icp: string;
   };
   pending: string;
   home: {
@@ -153,6 +154,7 @@ export const COPY: Record<Lang, SiteCopy> = {
       visit: '栏目',
       staff: '员工入口',
       rights: '山西华成攒碳汽车拆解',
+      icp: '晋ICP备2026012984号-2',
     },
     pending: '资料待补充',
     home: {
@@ -274,6 +276,7 @@ export const COPY: Record<Lang, SiteCopy> = {
       visit: 'Sections',
       staff: 'Staff sign-in',
       rights: 'Shanxi Huacheng Zuantan Auto Dismantling',
+      icp: '晋ICP备2026012984号-2',
     },
     pending: 'Details to be updated',
     home: {

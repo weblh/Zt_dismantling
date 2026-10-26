@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Card,
   Table,
@@ -21,6 +21,8 @@ import {
   StopOutlined,
   ApiOutlined,
   StarOutlined,
+  ColumnWidthOutlined,
+  ReloadOutlined,
 } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import {
@@ -34,6 +36,9 @@ import {
   type KingdeeAccountConfig,
 } from '@/api/kingdee';
 import { useIsMobile } from '@/hooks/useIsMobile';
+import { useListTableConfig } from '@/hooks/useListTableConfig';
+
+const PAGE_LIST_KEY = 'kingdee.account';
 
 interface AccountFormValues {
   accountName: string;
@@ -87,7 +92,7 @@ export default function KingdeeAccountPage() {
     setModalVisible(true);
   };
 
-  const handleEdit = (account: KingdeeAccountConfig) => {
+  const handleEdit = useCallback((account: KingdeeAccountConfig) => {
     setEditingId(account.id);
     form.setFieldsValue({
       accountName: account.accountName,
@@ -104,7 +109,7 @@ export default function KingdeeAccountPage() {
       description: account.description,
     });
     setModalVisible(true);
-  };
+  }, [form]);
 
   const handleSave = async (values: AccountFormValues) => {
     setSaving(true);
@@ -189,98 +194,127 @@ export default function KingdeeAccountPage() {
     }
   };
 
-  const columns: ColumnsType<KingdeeAccountConfig> = [
-    { title: 'ID', dataIndex: 'id', width: 70 },
-    {
-      title: '账套名称',
-      dataIndex: 'accountName',
-      width: 160,
-      render: (name: string, record) => (
-        <Space>
-          <span>{name}</span>
-          {record.isDefault === 1 && <Tag color="gold">默认</Tag>}
-        </Space>
-      ),
-    },
-    { title: '金蝶地址', dataIndex: 'kingdeeUrl', width: 220, ellipsis: true },
-    { title: '账套ID', dataIndex: 'dbId', width: 120 },
-    { title: '用户名', dataIndex: 'username', width: 120 },
-    { title: '账簿编码', dataIndex: 'orgCompanyCode', width: 120 },
-    { title: '使用组织', dataIndex: 'useOrgCode', width: 120 },
-    {
-      title: '状态',
-      dataIndex: 'status',
-      width: 90,
-      render: (val: number) => (
-        <Tag color={val === 1 ? 'green' : 'red'}>{val === 1 ? '启用' : '禁用'}</Tag>
-      ),
-    },
-    { title: '描述', dataIndex: 'description', ellipsis: true, width: 160 },
-    { title: '创建时间', dataIndex: 'createdAt', width: 180 },
-    {
-      title: '操作',
-      key: 'action',
-      fixed: 'right',
-      width: isMobile ? 160 : 320,
-      render: (_, record) => (
-        <Space wrap size={0}>
-          <Button type="link" size="small" icon={<EditOutlined />} onClick={() => handleEdit(record)}>
-            编辑
-          </Button>
-          <Button
-            type="link"
-            size="small"
-            icon={<ApiOutlined />}
-            loading={testingId === record.id}
-            onClick={() => handleTestLogin(record.id)}
-          >
-            测试
-          </Button>
-          {record.isDefault !== 1 && (
-            <Button type="link" size="small" icon={<StarOutlined />} onClick={() => handleSetDefault(record.id)}>
-              默认
+  const defaultColumns: ColumnsType<KingdeeAccountConfig> = useMemo(
+    () => [
+      { title: 'ID', dataIndex: 'id', width: 70 },
+      {
+        title: '账套名称',
+        dataIndex: 'accountName',
+        width: 160,
+        render: (name: string, record) => (
+          <Space>
+            <span>{name}</span>
+            {record.isDefault === 1 && <Tag color="gold">默认</Tag>}
+          </Space>
+        ),
+      },
+      { title: '金蝶地址', dataIndex: 'kingdeeUrl', width: 220, ellipsis: true },
+      { title: '账套ID', dataIndex: 'dbId', width: 120 },
+      { title: '用户名', dataIndex: 'username', width: 120 },
+      { title: '账簿编码', dataIndex: 'orgCompanyCode', width: 120 },
+      { title: '使用组织', dataIndex: 'useOrgCode', width: 120 },
+      {
+        title: '状态',
+        dataIndex: 'status',
+        width: 90,
+        render: (val: number) => (
+          <Tag color={val === 1 ? 'green' : 'red'}>{val === 1 ? '启用' : '禁用'}</Tag>
+        ),
+      },
+      { title: '描述', dataIndex: 'description', ellipsis: true, width: 160 },
+      { title: '创建时间', dataIndex: 'createdAt', width: 180 },
+      {
+        title: '操作',
+        key: 'action',
+        fixed: 'right',
+        width: isMobile ? 160 : 320,
+        render: (_, record) => (
+          <Space wrap size={0}>
+            <Button type="link" size="small" icon={<EditOutlined />} onClick={() => handleEdit(record)}>
+              编辑
             </Button>
-          )}
-          <Button
-            type="link"
-            size="small"
-            icon={record.status === 1 ? <StopOutlined /> : <CheckCircleOutlined />}
-            onClick={() => handleToggleStatus(record.id)}
-          >
-            {record.status === 1 ? '禁用' : '启用'}
-          </Button>
-          <Popconfirm
-            title="确定删除此账套配置？"
-            onConfirm={() => handleDelete(record.id)}
-            okText="确定"
-            cancelText="取消"
-          >
-            <Button type="link" size="small" danger icon={<DeleteOutlined />}>
-              删除
+            <Button
+              type="link"
+              size="small"
+              icon={<ApiOutlined />}
+              loading={testingId === record.id}
+              onClick={() => handleTestLogin(record.id)}
+            >
+              测试
             </Button>
-          </Popconfirm>
-        </Space>
-      ),
-    },
-  ];
+            {record.isDefault !== 1 && (
+              <Button type="link" size="small" icon={<StarOutlined />} onClick={() => handleSetDefault(record.id)}>
+                默认
+              </Button>
+            )}
+            <Button
+              type="link"
+              size="small"
+              icon={record.status === 1 ? <StopOutlined /> : <CheckCircleOutlined />}
+              onClick={() => handleToggleStatus(record.id)}
+            >
+              {record.status === 1 ? '禁用' : '启用'}
+            </Button>
+            <Popconfirm
+              title="确定删除此账套配置？"
+              onConfirm={() => handleDelete(record.id)}
+              okText="确定"
+              cancelText="取消"
+            >
+              <Button type="link" size="small" danger icon={<DeleteOutlined />}>
+                删除
+              </Button>
+            </Popconfirm>
+          </Space>
+        ),
+      },
+    ],
+    [handleEdit, isMobile, testingId],
+  );
+
+  const {
+    columns,
+    components: tableComponents,
+    scrollX,
+    resetColumnSettings,
+  } = useListTableConfig<KingdeeAccountConfig>({
+    pageKey: PAGE_LIST_KEY,
+    defaultColumns,
+    minScrollX: 1600,
+  });
 
   return (
     <div className="page-container">
       <Card
         title="金蝶账套配置"
         extra={
-          <Button type="primary" icon={<PlusOutlined />} block={isMobile} onClick={handleAdd}>
-            添加账套
-          </Button>
+          <Space wrap>
+            <Button type="primary" icon={<PlusOutlined />} block={isMobile} onClick={handleAdd}>
+              添加账套
+            </Button>
+            <Button icon={<ReloadOutlined />} onClick={fetchAccounts} loading={loading}>
+              刷新
+            </Button>
+            <Button
+              icon={<ColumnWidthOutlined />}
+              onClick={() => {
+                resetColumnSettings();
+                message.success('已重置列设置');
+              }}
+            >
+              重置列设置
+            </Button>
+          </Space>
         }
       >
         <Table
           rowKey="id"
           columns={columns}
+          components={tableComponents}
           dataSource={accounts}
           loading={loading}
           size={isMobile ? 'small' : 'middle'}
-          scroll={{ x: 1600 }}
+          scroll={{ x: scrollX }}
           pagination={false}
         />
       </Card>

@@ -1,13 +1,31 @@
-import { Card, Table, Input, Button, Space, message, Modal, Form, DatePicker, InputNumber } from 'antd';
-import { PlusOutlined, ImportOutlined, ExportOutlined, DeleteOutlined, FilterOutlined, ColumnHeightOutlined, CalendarOutlined, CloseOutlined } from '@ant-design/icons';
-import { useEffect, useState } from 'react';
+import { Card, Table, Input, Button, Space, message, Modal, Form, DatePicker, InputNumber, Tooltip } from 'antd';
+import { PlusOutlined, ImportOutlined, ExportOutlined, DeleteOutlined, FilterOutlined, ColumnHeightOutlined, CalendarOutlined, CloseOutlined, ColumnWidthOutlined, ReloadOutlined } from '@ant-design/icons';
+import { type ExcelColumn, exportListRows } from '@/utils/excelIo';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
 import { makeEditColumn } from '@/components/TableEditColumn';
 import BusinessJdySyncButtons from '@/components/BusinessJdySyncButtons';
 import { useIsMobile } from '@/hooks/useIsMobile';
+import { useListTableConfig } from '@/hooks/useListTableConfig';
 import { withMobilePagination } from '@/utils/mobileUi';
 import { getJdyBusinessData, syncJdyRecycleCertificateDaily } from '@/api/jdy';
+
+const PAGE_LIST_KEY = 'agriculture.recycle-certificate-daily';
+
+const EXCEL_COLUMNS: ExcelColumn[] = [
+  { key: 'date', title: '日期' },
+  { key: 'received', title: '回收证明领取数量' },
+  { key: 'issued', title: '回收证明开具数量' },
+  { key: 'voided', title: '作废数量' },
+  { key: 'other', title: '其他' },
+  { key: 'unissued', title: '回收证明未开具数' },
+  { key: 'remark', title: '备注' },
+  { key: 'submitter', title: '提交人' },
+  { key: 'submitTime', title: '提交时间' },
+  { key: 'updateTime', title: '更新时间' },
+];
+
 
 const { TextArea } = Input;
 
@@ -106,16 +124,30 @@ export default function RecycleCertificateDaily() {
     };
   }, [pageNo, pageSize, keyword, reloadKey]);
 
-  const handleEdit = (record: DailyItem) => {
+  const handleEdit = useCallback((record: DailyItem) => {
     setEditing(record);
     form.setFieldsValue({
       ...record,
       date: record.date ? dayjs(record.date) : undefined,
     });
     setAddOpen(true);
-  };
+  }, [form]);
 
-  const columns: ColumnsType<DailyItem> = [...baseColumns, makeEditColumn<DailyItem>(handleEdit)];
+  const defaultColumns: ColumnsType<DailyItem> = useMemo(
+    () => [...baseColumns, makeEditColumn<DailyItem>(handleEdit)],
+    [handleEdit],
+  );
+
+  const {
+    columns,
+    components: tableComponents,
+    scrollX,
+    resetColumnSettings,
+  } = useListTableConfig<DailyItem>({
+    pageKey: PAGE_LIST_KEY,
+    defaultColumns,
+    minScrollX: 1400,
+  });
 
   const handleSearch = (value?: string) => {
     setPageNo(1);
@@ -156,6 +188,17 @@ export default function RecycleCertificateDaily() {
     form.resetFields();
   };
 
+  
+  const handleExport = () => {
+    exportListRows({
+      allRows: dataSource,
+      selectedRowKeys: [],
+      columns: EXCEL_COLUMNS,
+      fileName: '回收证明日报',
+    });
+  };
+
+
   return (
     <div className="page-container">
       <Card styles={{ body: { padding: 0 } }}>
@@ -170,9 +213,20 @@ export default function RecycleCertificateDaily() {
               }}
             />
             <Button icon={<ImportOutlined />}>导入</Button>
-            <Button icon={<ExportOutlined />} onClick={() => message.success('导出成功')}>导出</Button>
+            <Button icon={<ExportOutlined />} onClick={handleExport}>导出</Button>
             <Button icon={<DeleteOutlined />}>删除</Button>
             <Button>操作记录</Button>
+            <Tooltip title="恢复默认列宽与列顺序">
+              <Button
+                icon={<ColumnWidthOutlined />}
+                onClick={() => {
+                  resetColumnSettings();
+                  message.success('已重置列设置');
+                }}
+              >
+                重置列设置
+              </Button>
+            </Tooltip>
           </Space>
           <Space wrap>
             <Input.Search
@@ -184,6 +238,13 @@ export default function RecycleCertificateDaily() {
               allowClear
             />
             <Button icon={<FilterOutlined />} style={{ background: '#52c41a', borderColor: '#52c41a', color: '#fff' }}>筛选</Button>
+            <Button
+              icon={<ReloadOutlined />}
+              loading={loading}
+              onClick={() => setReloadKey((k) => k + 1)}
+            >
+              刷新
+            </Button>
             <Button icon={<ColumnHeightOutlined />}>排序</Button>
             <Button>更多</Button>
           </Space>
@@ -192,9 +253,10 @@ export default function RecycleCertificateDaily() {
           <Table
             rowKey="id"
             columns={columns}
+            components={tableComponents}
             dataSource={dataSource}
             loading={loading}
-            scroll={{ x: 1400 }}
+            scroll={{ x: scrollX }}
             pagination={withMobilePagination(isMobile, {
               current: pageNo,
               pageSize,

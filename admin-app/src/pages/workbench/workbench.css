@@ -145,11 +145,13 @@
 }
 
 /* —— 流程中心 —— */
-/* 顶栏 64 + 标签约 40 ≈ 104；锁死视口高度，只让列表内部滚动 */
+/* 填满 app-content，只让列表内部滚动（外层高度由布局壳约束） */
 .wb-flow {
   display: flex;
-  height: calc(100vh - 104px);
-  max-height: calc(100vh - 104px);
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  max-height: 100%;
   min-height: 0;
   overflow: hidden;
   background: #f0f2f5;
@@ -487,8 +489,8 @@
 @media (max-width: 768px) {
   .wb-flow {
     flex-direction: column;
-    height: calc(100vh - 96px);
-    max-height: calc(100vh - 96px);
+    height: 100%;
+    max-height: 100%;
     margin: 0;
   }
 

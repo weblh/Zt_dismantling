@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Button,
   Form,
@@ -7,10 +7,18 @@ import {
   Space,
   Table,
   Tag,
+  Tooltip,
   Tree,
   message,
 } from 'antd';
-import { PlusOutlined, EditOutlined, DeleteOutlined } from '@ant-design/icons';
+import {
+  PlusOutlined,
+  EditOutlined,
+  DeleteOutlined,
+  ColumnWidthOutlined,
+  ReloadOutlined,
+} from '@ant-design/icons';
+import type { ColumnsType } from 'antd/es/table';
 import {
   createRole,
   deleteRole,
@@ -22,7 +30,9 @@ import { listMenuTree } from '@/api/menus';
 import { menusToTreeData } from '@/utils/menuTree';
 import PageHeaderBar from '@/components/PageHeaderBar';
 import { useIsMobile } from '@/hooks/useIsMobile';
+import { useListTableConfig } from '@/hooks/useListTableConfig';
 
+const PAGE_LIST_KEY = 'system.roles';
 const BUILTIN = new Set(['SUPER_ADMIN', 'USER', 'INSPECTOR']);
 
 export default function SystemRolesPage() {
@@ -108,15 +118,90 @@ export default function SystemRolesPage() {
     });
   };
 
+  const defaultColumns: ColumnsType<RoleInfo> = useMemo(
+    () => [
+      { title: 'ID', dataIndex: 'id', width: 70 },
+      { title: '编码', dataIndex: 'code', width: 140, ellipsis: true },
+      { title: '名称', dataIndex: 'name', width: 120, ellipsis: true },
+      { title: '备注', dataIndex: 'remark', ellipsis: true, width: 160 },
+      {
+        title: '菜单数',
+        key: 'menuCount',
+        width: 80,
+        render: (_: unknown, r: RoleInfo) =>
+          r.code === 'SUPER_ADMIN' ? <Tag color="purple">全部</Tag> : (r.menuIds?.length ?? 0),
+      },
+      {
+        title: '类型',
+        key: 'type',
+        width: 90,
+        render: (_: unknown, r: RoleInfo) =>
+          BUILTIN.has(r.code) ? <Tag>内置</Tag> : <Tag color="blue">自定义</Tag>,
+      },
+      {
+        title: '操作',
+        key: 'action',
+        width: isMobile ? 120 : 160,
+        fixed: 'right',
+        render: (_: unknown, record: RoleInfo) => (
+          <Space size="small" wrap>
+            <Button type="link" size="small" icon={<EditOutlined />} onClick={() => openEdit(record)}>
+              编辑
+            </Button>
+            {!BUILTIN.has(record.code) && (
+              <Button
+                type="link"
+                size="small"
+                danger
+                icon={<DeleteOutlined />}
+                onClick={() => handleDelete(record)}
+              >
+                删除
+              </Button>
+            )}
+          </Space>
+        ),
+      },
+    ],
+    [isMobile],
+  );
+
+  const {
+    columns,
+    components: tableComponents,
+    scrollX,
+    resetColumnSettings,
+  } = useListTableConfig<RoleInfo>({
+    pageKey: PAGE_LIST_KEY,
+    defaultColumns,
+    minScrollX: isMobile ? 640 : 900,
+  });
+
   return (
     <div className="page-container">
       <PageHeaderBar
         title="角色权限"
         description="为角色勾选可访问菜单；用户通过「用户权限」绑定角色后，侧栏按此过滤。超管始终拥有全部菜单。"
         extra={
-          <Button type="primary" icon={<PlusOutlined />} block={isMobile} onClick={openCreate}>
-            新建角色
-          </Button>
+          <Space wrap>
+            <Tooltip title="恢复默认列宽与列顺序">
+              <Button
+                icon={<ColumnWidthOutlined />}
+                onClick={() => {
+                  resetColumnSettings();
+                  message.success('已重置列设置');
+                }}
+              >
+                重置列设置
+              </Button>
+            </Tooltip>
+            <Button icon={<ReloadOutlined />} onClick={load} loading={loading}>
+              刷新
+            </Button>
+            <Button type="primary" icon={<PlusOutlined />} block={isMobile} onClick={openCreate}>
+              新建角色
+            </Button>
+          </Space>
         }
       />
 
@@ -124,53 +209,14 @@ export default function SystemRolesPage() {
         rowKey="id"
         loading={loading}
         dataSource={roles}
-        scroll={{ x: isMobile ? 640 : 900 }}
+        columns={columns}
+        components={tableComponents}
+        scroll={{ x: scrollX }}
         pagination={{
           size: isMobile ? 'small' : 'middle',
           simple: isMobile,
           showSizeChanger: !isMobile,
         }}
-        columns={[
-          { title: 'ID', dataIndex: 'id', width: 70 },
-          { title: '编码', dataIndex: 'code', width: 140, ellipsis: true },
-          { title: '名称', dataIndex: 'name', width: 120, ellipsis: true },
-          { title: '备注', dataIndex: 'remark', ellipsis: true, width: 160 },
-          {
-            title: '菜单数',
-            width: 80,
-            render: (_: unknown, r: RoleInfo) =>
-              r.code === 'SUPER_ADMIN' ? <Tag color="purple">全部</Tag> : (r.menuIds?.length ?? 0),
-          },
-          {
-            title: '类型',
-            width: 90,
-            render: (_: unknown, r: RoleInfo) =>
-              BUILTIN.has(r.code) ? <Tag>内置</Tag> : <Tag color="blue">自定义</Tag>,
-          },
-          {
-            title: '操作',
-            width: isMobile ? 120 : 160,
-            fixed: 'right',
-            render: (_: unknown, record: RoleInfo) => (
-              <Space size="small" wrap>
-                <Button type="link" size="small" icon={<EditOutlined />} onClick={() => openEdit(record)}>
-                  编辑
-                </Button>
-                {!BUILTIN.has(record.code) && (
-                  <Button
-                    type="link"
-                    size="small"
-                    danger
-                    icon={<DeleteOutlined />}
-                    onClick={() => handleDelete(record)}
-                  >
-                    删除
-                  </Button>
-                )}
-              </Space>
-            ),
-          },
-        ]}
       />
 
       <Modal

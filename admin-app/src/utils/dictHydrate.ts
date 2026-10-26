@@ -1,5 +1,9 @@
 import { listDictItems, type DictItemInfo } from '@/api/dicts';
-import { setLocalBizRows } from '@/utils/localBizStore';
+import {
+  getLocalBizRows,
+  mergeLocalRemoteRows,
+  setLocalBizRows,
+} from '@/utils/localBizStore';
 import type {
   ProductNameRecord,
   SalesmanRecord,
@@ -8,6 +12,16 @@ import type {
 } from '@/utils/dictStore';
 import type { SupplierRecord } from '@/utils/supplierStore';
 import type { PayeeRecord } from '@/utils/payeeStore';
+
+/**
+ * 字典灌水时保留「仅本地新增」的行（id 不在字典结果中）。
+ * 同 id 以字典为准（用于简道云同步后强制刷新）。
+ */
+function mergeDictRowsPreferDict<T extends { id: number }>(local: T[], dictRows: T[]): T[] {
+  const dictIds = new Set(dictRows.map((r) => r.id));
+  const localOnly = local.filter((r) => !dictIds.has(r.id));
+  return localOnly.length ? [...localOnly, ...dictRows] : dictRows;
+}
 
 /** 基础资料 bizKey → 字典 typeCode */
 export const BIZ_KEY_TO_DICT_TYPE: Record<string, string> = {
@@ -177,8 +191,19 @@ function mapToBizRows(bizKey: string, items: DictItemInfo[]): { id: number }[] {
   }
 }
 
+export type HydrateDictOptions = {
+  /**
+   * preferLocal（默认）：同 id 保留本地编辑，并保留仅本地新增的行。
+   * preferDict：同 id 以字典为准（简道云同步后），仍保留仅本地新增的行。
+   */
+  conflict?: 'preferLocal' | 'preferDict';
+};
+
 /** 从 sys_dict 拉取并写入本地基础资料缓存；有数据返回 true */
-export async function hydrateBizFromDictServer(bizKey: string): Promise<boolean> {
+export async function hydrateBizFromDictServer(
+  bizKey: string,
+  options?: HydrateDictOptions,
+): Promise<boolean> {
   const typeCode = BIZ_KEY_TO_DICT_TYPE[bizKey];
   if (!typeCode) return false;
   try {
@@ -187,7 +212,13 @@ export async function hydrateBizFromDictServer(bizKey: string): Promise<boolean>
     if (items.length === 0) return false;
     const rows = mapToBizRows(bizKey, items);
     if (rows.length === 0) return false;
-    setLocalBizRows(bizKey, rows);
+    // 页面「添加/编辑」只写本地；若此处整表覆盖，新增后 refresh / 刷新页面会立刻查不到
+    const local = getLocalBizRows<{ id: number }>(bizKey);
+    const merged =
+      options?.conflict === 'preferDict'
+        ? mergeDictRowsPreferDict(local, rows)
+        : mergeLocalRemoteRows(local, rows);
+    setLocalBizRows(bizKey, merged);
     return true;
   } catch {
     return false;

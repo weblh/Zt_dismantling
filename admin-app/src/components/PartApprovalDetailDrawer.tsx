@@ -114,6 +114,8 @@ interface Props {
   record: PartApprovalDetailRecord | null;
   onClose: () => void;
   autoShowProcess?: boolean;
+  /** H5 二级详情页：不套 Drawer，直接页面内嵌 */
+  asPage?: boolean;
 }
 
 function statusTag(processStatus?: string) {
@@ -158,6 +160,7 @@ function buildSyntheticTimeline(record: PartApprovalDetailRecord | null) {
       action,
       color,
       operatorName: idx === curIdx ? record.currentHandler || '-' : '-',
+      createdAt: '',
     };
   });
 }
@@ -169,6 +172,7 @@ export default function PartApprovalDetailDrawer({
   record,
   onClose,
   autoShowProcess,
+  asPage,
 }: Props) {
   const isMobile = useIsMobile();
   const [tab, setTab] = useState('flow');
@@ -416,51 +420,72 @@ export default function PartApprovalDetailDrawer({
     </div>
   );
 
+  const body = (
+    <div
+      style={{
+        display: 'flex',
+        flexDirection: isMobile || asPage ? 'column' : 'row',
+        alignItems: 'stretch',
+        height: asPage || isMobile ? 'auto' : 'calc(100vh - 120px)',
+        overflow: asPage ? 'visible' : 'hidden',
+      }}
+    >
+      <div
+        style={{
+          flex: 1,
+          minWidth: 0,
+          overflow: asPage ? 'visible' : 'auto',
+          paddingRight: isMobile || asPage ? 0 : 8,
+        }}
+      >
+        {formPane}
+      </div>
+      {sidePane}
+    </div>
+  );
+
+  const processModal = (
+    <FinishedProductApprovalProcessModal
+      open={processOpen}
+      onClose={() => setProcessOpen(false)}
+      currentNode={record?.currentNode}
+      processStatus={record?.processStatus}
+    />
+  );
+
+  if (asPage) {
+    return (
+      <div className="h5-detail-page">
+        <div className="h5-detail-page__toolbar">
+          <Button icon={<PartitionOutlined />} onClick={() => setProcessOpen(true)}>
+            查看流程
+          </Button>
+        </div>
+        {body}
+        {processModal}
+      </div>
+    );
+  }
+
   return (
     <Drawer
       title={record?.code || '配件销售审批单详情'}
-      width={isMobile ? '100%' : '92vw'}
+      size={isMobile ? '100%' : '92vw'}
       styles={{
         body: { padding: isMobile ? 12 : '12px 16px 16px', overflow: 'hidden' },
         wrapper: { maxWidth: 1400 },
       }}
       open={open}
       onClose={onClose}
-      destroyOnClose
+      destroyOnHidden
       extra={
         <Button icon={<PartitionOutlined />} onClick={() => setProcessOpen(true)}>
           查看流程
         </Button>
       }
     >
-      <div
-        style={{
-          display: 'flex',
-          flexDirection: isMobile ? 'column' : 'row',
-          alignItems: 'stretch',
-          height: isMobile ? 'auto' : 'calc(100vh - 120px)',
-          overflow: 'hidden',
-        }}
-      >
-        <div
-          style={{
-            flex: 1,
-            minWidth: 0,
-            overflow: 'auto',
-            paddingRight: isMobile ? 0 : 8,
-          }}
-        >
-          {formPane}
-        </div>
-        {sidePane}
-      </div>
-
-      <FinishedProductApprovalProcessModal
-        open={processOpen}
-        onClose={() => setProcessOpen(false)}
-        currentNode={record?.currentNode}
-        processStatus={record?.processStatus}
-      />
+      {body}
+      {processModal}
     </Drawer>
   );
 }

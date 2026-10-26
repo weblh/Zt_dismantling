@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Card,
   Table,
@@ -12,6 +12,7 @@ import {
   Radio,
   Row,
   Col,
+  Tooltip,
 } from 'antd';
 import {
   PlusOutlined,
@@ -21,29 +22,107 @@ import {
   CheckCircleFilled,
   CloseCircleFilled,
   ExpandOutlined,
+  ColumnWidthOutlined,
 } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import DictSelect from '@/components/DictSelect';
 import BusinessJdySyncButtons from '@/components/BusinessJdySyncButtons';
 import { makeEditColumn } from '@/components/TableEditColumn';
-import BasicFuzzyFilter, { filterBasicRows } from '@/components/BasicFuzzyFilter';
+import BasicFuzzyFilter, {
+  filterBasicRows,
+  filterBasicRowsByFieldValues,
+} from '@/components/BasicFuzzyFilter';
+import EditableCell from '@/components/EditableCell';
 import BizRecordSidePanel from '@/components/BizRecordSidePanel';
+import BizExcelImportModal from '@/components/BizExcelImportModal';
 import { findSupplierByName } from '@/utils/supplierStore';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { withMobilePagination } from '@/utils/mobileUi';
 import { getJdyBusinessData, syncJdyReceipt } from '@/api/jdy';
 import { appendBizDataLog } from '@/api/bizRecordMeta';
+import { offerSettlementCascadeFromReceipt } from '@/components/SettlementCascadeConfirm';
 import {
   addLocalBizRow,
   formatBizDateTime,
   getLocalBizRows,
   mergeLocalRemoteRows,
+  setLocalBizRows,
   upsertLocalBizRow,
 } from '@/utils/localBizStore';
+import {
+  type ExcelColumn,
+  type ImportMode,
+  exportRowsToExcel,
+  formatBoolCell,
+  mergeImportedRows,
+  parseBoolCell,
+} from '@/utils/excelIo';
 import { getStoredUser } from '@/config/apps';
+import { useListTableConfig, getColumnKey } from '@/hooks/useListTableConfig';
+import { getPageListConfig, setPageSearchFieldKeys } from '@/utils/listUiConfig';
 import dayjs from 'dayjs';
 
 const BIZ_KEY = 'receipt';
+const PAGE_LIST_KEY = 'business.receipt';
+
+const RECEIPT_EXCEL_COLUMNS: ExcelColumn[] = [
+  { key: 'supplierName', title: '供应商名称' },
+  { key: 'returnLocation', title: '回车地' },
+  { key: 'contactPhone', title: '联系电话' },
+  { key: 'datetime', title: '日期时间' },
+  { key: 'bigTruck', title: '大板车' },
+  { key: 'plateNo', title: '车牌号' },
+  {
+    key: 'isNegotiated',
+    title: '销户/议价',
+    exportValue: (r) => formatBoolCell(r.isNegotiated),
+    importParse: (raw) => parseBoolCell(raw) ?? false,
+  },
+  {
+    key: 'ownerIdInfo',
+    title: '车主身份信息',
+    exportValue: (r) => formatBoolCell(r.ownerIdInfo),
+    importParse: (raw) => {
+      const b = parseBoolCell(raw);
+      if (b === true) return 'pass';
+      if (b === false) return 'fail';
+      const s = String(raw ?? '').trim();
+      return s || 'other';
+    },
+  },
+  {
+    key: 'drivingLicense',
+    title: '行车本',
+    exportValue: (r) => formatBoolCell(r.drivingLicense),
+    importParse: (raw) => parseBoolCell(raw) ?? false,
+  },
+  {
+    key: 'registrationCert',
+    title: '登记证书',
+    exportValue: (r) => formatBoolCell(r.registrationCert),
+    importParse: (raw) => parseBoolCell(raw) ?? false,
+  },
+  { key: 'remark', title: '需说明事项' },
+  {
+    key: 'isChecked',
+    title: '是否查验',
+    exportValue: (r) => formatBoolCell(r.isChecked),
+    importParse: (raw) => parseBoolCell(raw) ?? false,
+  },
+  { key: 'submitter', title: '提交人' },
+  { key: 'submitTime', title: '提交时间' },
+  { key: 'updateTime', title: '更新时间' },
+];
+
+/** 内联可编辑文本（查验标记/流程字段仍走弹窗） */
+const INLINE_TEXT_KEYS = new Set([
+  'supplierName',
+  'returnLocation',
+  'contactPhone',
+  'bigTruck',
+  'plateNo',
+  'remark',
+]);
 
 interface ReceiptItem {
   id: number;
@@ -248,10 +327,18 @@ export default function ReceiptPage() {
   const [loading, setLoading] = useState(false);
   const [searchValue, setSearchValue] = useState('');
   const [keyword, setKeyword] = useState('');
-  const [selectedFields, setSelectedFields] = useState<string[]>([]);
+  const [selectedFields, setSelectedFields] = useState<string[]>(
+    () => getPageListConfig(PAGE_LIST_KEY).searchFieldKeys || [],
+  );
+  const [fieldValues, setFieldValues] = useState<Record<string, string>>(() => {
+    const keys = getPageListConfig(PAGE_LIST_KEY).searchFieldKeys || [];
+    return Object.fromEntries(keys.map((key) => [key, '']));
+  });
   const [reloadKey, setReloadKey] = useState(0);
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const [addModalOpen, setAddModalOpen] = useState(false);
+  const [importModalOpen, setImportModalOpen] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [editing, setEditing] = useState<ReceiptItem | null>(null);
   const [metaTick, setMetaTick] = useState(0);
   const [addForm] = Form.useForm<AddFormData>();
@@ -301,10 +388,12 @@ export default function ReceiptPage() {
     return () => clearTimeout(timer);
   }, [searchValue, keyword]);
 
-  const displayData = useMemo(
-    () => filterBasicRows(dataSource, searchValue, selectedFields),
-    [dataSource, searchValue, selectedFields],
-  );
+  const displayData = useMemo(() => {
+    if (selectedFields.length > 0) {
+      return filterBasicRowsByFieldValues(dataSource, fieldValues, selectedFields);
+    }
+    return filterBasicRows(dataSource, searchValue, selectedFields);
+  }, [dataSource, searchValue, selectedFields, fieldValues]);
 
   const handleAdd = () => {
     setEditing(null);
@@ -319,7 +408,7 @@ export default function ReceiptPage() {
     setAddModalOpen(true);
   };
 
-  const handleEdit = (record: ReceiptItem) => {
+  const handleEdit = useCallback((record: ReceiptItem) => {
     setEditing(record);
     addForm.setFieldsValue({
       supplierName: record.supplierName,
@@ -335,9 +424,80 @@ export default function ReceiptPage() {
       remark: record.remark,
     } as never);
     setAddModalOpen(true);
-  };
+  }, [addForm]);
 
-  const columns: ColumnsType<ReceiptItem> = [...baseColumns, makeEditColumn<ReceiptItem>(handleEdit)];
+  const saveInlineField = useCallback(
+    async (record: ReceiptItem, field: string, value: unknown) => {
+      const user = getStoredUser();
+      const now = formatBizDateTime();
+      const operator = user.nickname || user.username || '系统';
+      const prevVal = (record as unknown as Record<string, unknown>)[field];
+      const nextRecord: ReceiptItem = {
+        ...record,
+        [field]: value,
+        updateTime: now,
+      } as ReceiptItem;
+      const label = FIELD_LABELS[field] || field;
+      const summary = `${label}：${String(prevVal ?? '') || '空'} → ${String(value ?? '') || '空'}`;
+      const saved = upsertLocalBizRow<ReceiptItem>('receipt', nextRecord);
+      setDataSource((prev) => prev.map((row) => (row.id === saved.id ? { ...row, ...saved } : row)));
+      message.success({ content: '已保存', duration: 1 });
+      const recordKey = receiptRecordKey(saved);
+      if (recordKey) {
+        try {
+          await appendBizDataLog(BIZ_KEY, recordKey, {
+            action: '更新',
+            summary,
+            operatorName: operator,
+          });
+          setMetaTick((t) => t + 1);
+        } catch {
+          // 日志失败不阻断
+        }
+      }
+    },
+    [],
+  );
+
+  const defaultColumns: ColumnsType<ReceiptItem> = useMemo(() => {
+    const cols = baseColumns.map((col) => {
+      const key = getColumnKey(col);
+      if (INLINE_TEXT_KEYS.has(key)) {
+        return {
+          ...col,
+          render: (val: unknown, record: ReceiptItem) => (
+            <EditableCell
+              type="text"
+              value={val}
+              display={
+                key === 'bigTruck'
+                  ? (val as string) || '大板车'
+                  : key === 'remark'
+                    ? (val as string) || '-'
+                    : val == null || val === ''
+                      ? ''
+                      : String(val)
+              }
+              onSave={(next) => saveInlineField(record, key, next)}
+            />
+          ),
+        };
+      }
+      return col;
+    });
+    return [...cols, makeEditColumn<ReceiptItem>(handleEdit)];
+  }, [handleEdit, saveInlineField]);
+
+  const {
+    columns,
+    components: tableComponents,
+    scrollX,
+    resetColumnSettings,
+  } = useListTableConfig<ReceiptItem>({
+    pageKey: PAGE_LIST_KEY,
+    defaultColumns,
+    minScrollX: 2300,
+  });
 
   const handleAddSubmit = async () => {
     try {
@@ -364,6 +524,8 @@ export default function ReceiptPage() {
         updateTime: now,
       };
       const summary = buildChangeSummary(editing, payload);
+      const wasEditing = !!editing;
+      const beforeEdit = editing ? { plateNo: editing.plateNo } : null;
       let saved: ReceiptItem;
       if (editing) {
         saved = upsertLocalBizRow<ReceiptItem>('receipt', {
@@ -380,7 +542,7 @@ export default function ReceiptPage() {
       if (recordKey) {
         try {
           await appendBizDataLog(BIZ_KEY, recordKey, {
-            action: editing ? '更新' : '创建',
+            action: wasEditing ? '更新' : '创建',
             summary,
             operatorName: operator,
           });
@@ -393,6 +555,16 @@ export default function ReceiptPage() {
       setReloadKey((k) => k + 1);
       setEditing(null);
       setAddModalOpen(false);
+      if (wasEditing && beforeEdit) {
+        try {
+          await offerSettlementCascadeFromReceipt({
+            before: beforeEdit,
+            after: payload as unknown as Record<string, unknown>,
+          });
+        } catch {
+          // 级联失败不回滚源头
+        }
+      }
     } catch {
       // validation failed
     }
@@ -404,11 +576,104 @@ export default function ReceiptPage() {
   };
 
   const handleImport = () => {
-    message.info('导入功能');
+    setImportModalOpen(true);
   };
 
-  const handleExport = () => {
-    message.success('导出成功');
+  const handleExport = async () => {
+    setExporting(true);
+    try {
+      let rows: ReceiptItem[];
+      let selectedOnly = false;
+
+      if (selectedRowKeys.length > 0) {
+        const keySet = new Set(selectedRowKeys.map(String));
+        rows = displayData.filter((r) => keySet.has(String(r.id)));
+        selectedOnly = true;
+        if (!rows.length) {
+          message.warning('勾选的数据不在当前列表中，请重新勾选');
+          return;
+        }
+      } else {
+        const res = await getJdyBusinessData('receipt', {
+          pageNo: 1,
+          pageSize: 50000,
+          keyword: keyword || undefined,
+        });
+        const remote = (res.data?.records || []) as unknown as ReceiptItem[];
+        const local = keyword ? [] : getLocalBizRows<ReceiptItem>(BIZ_KEY);
+        rows = mergeLocalRemoteRows(local, remote);
+        if (selectedFields.length > 0) {
+          rows = filterBasicRowsByFieldValues(rows, fieldValues, selectedFields);
+        } else if (searchValue.trim()) {
+          rows = filterBasicRows(rows, searchValue, selectedFields);
+        }
+        if (!rows.length) {
+          message.warning('没有可导出的数据');
+          return;
+        }
+      }
+
+      const stamp = dayjs().format('YYYYMMDD-HHmmss');
+      exportRowsToExcel(
+        rows as unknown as Record<string, unknown>[],
+        RECEIPT_EXCEL_COLUMNS,
+        `业务收货-${stamp}`,
+      );
+      message.success(selectedOnly ? `已导出勾选 ${rows.length} 条` : `已导出 ${rows.length} 条`);
+    } catch (e: unknown) {
+      message.error(e instanceof Error ? e.message : '导出失败');
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const handleImportRows = async (rows: Record<string, unknown>[], mode: ImportMode) => {
+    const user = getStoredUser();
+    const now = formatBizDateTime();
+    const operator = user.nickname || user.username || '系统';
+    const existing = getLocalBizRows<ReceiptItem>(BIZ_KEY);
+    const normalized = rows.map((r) => ({
+      supplierName: String(r.supplierName ?? ''),
+      returnLocation: String(r.returnLocation ?? ''),
+      contactPhone: String(r.contactPhone ?? ''),
+      datetime: String(r.datetime ?? ''),
+      bigTruck: String(r.bigTruck ?? '') || '大板车',
+      plateNo: String(r.plateNo ?? ''),
+      isNegotiated: Boolean(r.isNegotiated),
+      ownerIdInfo: (r.ownerIdInfo as string) || '',
+      drivingLicense: Boolean(r.drivingLicense),
+      registrationCert: Boolean(r.registrationCert),
+      remark: String(r.remark ?? ''),
+      isChecked: Boolean(r.isChecked),
+      submitter: String(r.submitter ?? '') || operator,
+      submitTime: String(r.submitTime ?? '') || now,
+      updateTime: now,
+    }));
+
+    if (mode === 'overwrite') {
+      const next = normalized.map((r, i) => ({ ...r, id: Date.now() + i }));
+      setLocalBizRows(BIZ_KEY, next);
+      message.success(`已覆盖导入 ${next.length} 条（仅影响本地库）`);
+    } else {
+      const { next, added, updated } = mergeImportedRows(
+        existing as unknown as Record<string, unknown>[],
+        normalized,
+        mode,
+        ['plateNo', 'datetime'],
+      );
+      const withIds = next.map((r, i) => {
+        if (r.id != null) return r as unknown as ReceiptItem;
+        return { ...r, id: Date.now() + i } as unknown as ReceiptItem;
+      });
+      setLocalBizRows(BIZ_KEY, withIds);
+      message.success(
+        mode === 'update'
+          ? `导入完成：新增 ${added}，更新 ${updated}`
+          : `导入完成：新增 ${added} 条`,
+      );
+    }
+    setPageNo(1);
+    setReloadKey((k) => k + 1);
   };
 
   const handleDelete = () => {
@@ -470,12 +735,25 @@ export default function ReceiptPage() {
             <Button icon={<ImportOutlined />} onClick={handleImport}>
               导入
             </Button>
-            <Button icon={<ExportOutlined />} onClick={handleExport}>
-              导出
-            </Button>
+            <Tooltip title={selectedRowKeys.length ? `导出勾选的 ${selectedRowKeys.length} 条` : '未勾选时导出当前筛选的全部数据'}>
+              <Button icon={<ExportOutlined />} loading={exporting} onClick={() => void handleExport()}>
+                {selectedRowKeys.length ? `导出(${selectedRowKeys.length})` : '导出'}
+              </Button>
+            </Tooltip>
             <Button icon={<DeleteOutlined />} onClick={handleDelete}>
               删除
             </Button>
+            <Tooltip title="恢复默认列宽与列顺序">
+              <Button
+                icon={<ColumnWidthOutlined />}
+                onClick={() => {
+                  resetColumnSettings();
+                  message.success('已重置列设置');
+                }}
+              >
+                重置列设置
+              </Button>
+            </Tooltip>
           </Space>
           <BasicFuzzyFilter
             fields={FILTER_FIELDS}
@@ -484,9 +762,18 @@ export default function ReceiptPage() {
             selectedFields={selectedFields}
             onSelectedFieldsChange={(next) => {
               setSelectedFields(next);
+              setPageSearchFieldKeys(PAGE_LIST_KEY, next);
               setPageNo(1);
             }}
+            fieldValues={fieldValues}
+            onFieldValuesChange={(next) => {
+              setFieldValues(next);
+              setPageNo(1);
+            }}
+            optionSource={dataSource}
             inputWidth={isMobile ? '100%' : 200}
+            onRefresh={() => setReloadKey((k) => k + 1)}
+            refreshLoading={loading}
           />
         </div>
 
@@ -495,9 +782,10 @@ export default function ReceiptPage() {
           <Table
             rowKey="id"
             columns={columns}
+            components={tableComponents}
             dataSource={displayData}
             loading={loading}
-            scroll={{ x: 2300 }}
+            scroll={{ x: scrollX }}
             rowSelection={{
               selectedRowKeys,
               onChange: setSelectedRowKeys,
@@ -740,6 +1028,15 @@ export default function ReceiptPage() {
           )}
         </div>
       </Modal>
+
+      <BizExcelImportModal
+        open={importModalOpen}
+        onCancel={() => setImportModalOpen(false)}
+        columns={RECEIPT_EXCEL_COLUMNS}
+        fileName="业务收货"
+        matchKeys={['plateNo', 'datetime']}
+        onImport={handleImportRows}
+      />
     </div>
   );
 }

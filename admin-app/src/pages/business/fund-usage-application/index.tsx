@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Card,
   Table,
@@ -14,7 +14,7 @@ import {
   Tooltip,
   Space,
 } from 'antd';
-import { ReloadOutlined, SearchOutlined, EyeOutlined, SyncOutlined, CloudUploadOutlined } from '@ant-design/icons';
+import { ReloadOutlined, SearchOutlined, EyeOutlined, SyncOutlined, CloudUploadOutlined, ColumnWidthOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
 import {
@@ -29,7 +29,10 @@ import {
   type FundUsageApplicationItem,
 } from '@/api/fund-usage-application';
 import { useIsMobile } from '@/hooks/useIsMobile';
+import { useListTableConfig } from '@/hooks/useListTableConfig';
 import { withMobilePagination } from '@/utils/mobileUi';
+
+const PAGE_LIST_KEY = 'business.fund-usage-application';
 
 interface SearchForm {
   businessId?: string;
@@ -243,68 +246,84 @@ export default function FundUsageApplicationPage() {
     }),
   };
 
-  const columns: ColumnsType<FundUsageApplicationItem> = [
-    { title: '业务ID', dataIndex: 'businessId', width: 180, ellipsis: true },
-    {
-      title: '明细行',
-      dataIndex: 'rowIndex',
-      width: 80,
-      render: (val: number, record) =>
-        isMultiItemApplication(record.applicationItemCount)
-          ? `${val ?? '-'} / ${record.applicationItemCount}`
-          : val ?? '1',
-    },
-    { title: '提交人', dataIndex: 'submitterName', width: 100 },
-    { title: '部门', dataIndex: 'department', width: 100, ellipsis: true },
-    { title: '付款类型', dataIndex: 'paymentType', width: 120 },
-    { title: '付款事由', dataIndex: 'paymentReason', width: 180, ellipsis: true },
-    {
-      title: '金额',
-      dataIndex: 'amount',
-      width: 120,
-      render: (val: number) => (val != null ? `¥${Number(val).toFixed(2)}` : '-'),
-    },
-    { title: '收款单位', dataIndex: 'payeeName', width: 160, ellipsis: true },
-    {
-      title: '审批结果',
-      dataIndex: 'approvalResult',
-      width: 100,
-      render: renderApprovalResult,
-    },
-    {
-      title: '金蝶状态',
-      width: 240,
-      render: (_, record) => renderKingdeeStatus(record),
-    },
-    {
-      title: '入库时间',
-      dataIndex: 'createdAt',
-      width: 170,
-      render: (val: string) => (val ? dayjs(val).format('YYYY-MM-DD HH:mm:ss') : '-'),
-    },
-    {
-      title: '操作',
-      width: 200,
-      fixed: 'right',
-      render: (_, record) => (
-        <>
-          <Button type="link" icon={<EyeOutlined />} onClick={() => showApplicationDetail(record.applicationId)}>
-            详情
-          </Button>
-          {canPushItem(record) && (
-            <Button
-              type="link"
-              icon={<CloudUploadOutlined />}
-              loading={pushLoadingId === record.id}
-              onClick={() => handlePushItem(record.id)}
-            >
-              写入金蝶
+  const defaultColumns: ColumnsType<FundUsageApplicationItem> = useMemo(
+    () => [
+      { title: '业务ID', dataIndex: 'businessId', width: 180, ellipsis: true },
+      {
+        title: '明细行',
+        dataIndex: 'rowIndex',
+        width: 80,
+        render: (val: number, record) =>
+          isMultiItemApplication(record.applicationItemCount)
+            ? `${val ?? '-'} / ${record.applicationItemCount}`
+            : val ?? '1',
+      },
+      { title: '提交人', dataIndex: 'submitterName', width: 100 },
+      { title: '部门', dataIndex: 'department', width: 100, ellipsis: true },
+      { title: '付款类型', dataIndex: 'paymentType', width: 120 },
+      { title: '付款事由', dataIndex: 'paymentReason', width: 180, ellipsis: true },
+      {
+        title: '金额',
+        dataIndex: 'amount',
+        width: 120,
+        render: (val: number) => (val != null ? `¥${Number(val).toFixed(2)}` : '-'),
+      },
+      { title: '收款单位', dataIndex: 'payeeName', width: 160, ellipsis: true },
+      {
+        title: '审批结果',
+        dataIndex: 'approvalResult',
+        width: 100,
+        render: renderApprovalResult,
+      },
+      {
+        title: '金蝶状态',
+        key: 'kingdeeStatus',
+        width: 240,
+        render: (_, record) => renderKingdeeStatus(record),
+      },
+      {
+        title: '入库时间',
+        dataIndex: 'createdAt',
+        width: 170,
+        render: (val: string) => (val ? dayjs(val).format('YYYY-MM-DD HH:mm:ss') : '-'),
+      },
+      {
+        title: '操作',
+        key: 'action',
+        width: 200,
+        fixed: 'right',
+        render: (_, record) => (
+          <>
+            <Button type="link" icon={<EyeOutlined />} onClick={() => showApplicationDetail(record.applicationId)}>
+              详情
             </Button>
-          )}
-        </>
-      ),
-    },
-  ];
+            {canPushItem(record) && (
+              <Button
+                type="link"
+                icon={<CloudUploadOutlined />}
+                loading={pushLoadingId === record.id}
+                onClick={() => handlePushItem(record.id)}
+              >
+                写入金蝶
+              </Button>
+            )}
+          </>
+        ),
+      },
+    ],
+    [pushLoadingId],
+  );
+
+  const {
+    columns,
+    components: tableComponents,
+    scrollX,
+    resetColumnSettings,
+  } = useListTableConfig<FundUsageApplicationItem>({
+    pageKey: PAGE_LIST_KEY,
+    defaultColumns,
+    minScrollX: 1800,
+  });
 
   const nestedItemColumns: ColumnsType<FundUsageApplicationItem> = [
     { title: '序号', dataIndex: 'rowIndex', width: 60 },
@@ -395,6 +414,17 @@ export default function FundUsageApplicationPage() {
             <Button icon={<ReloadOutlined />} onClick={fetchItems} loading={loading}>
               刷新
             </Button>
+            <Tooltip title="恢复默认列宽与列顺序">
+              <Button
+                icon={<ColumnWidthOutlined />}
+                onClick={() => {
+                  resetColumnSettings();
+                  message.success('已重置列设置');
+                }}
+              >
+                重置列设置
+              </Button>
+            </Tooltip>
           </Space>
         }
       >
@@ -402,9 +432,10 @@ export default function FundUsageApplicationPage() {
           rowKey="id"
           rowSelection={rowSelection}
           columns={columns}
+          components={tableComponents}
           dataSource={items}
           loading={loading}
-          scroll={{ x: 1800 }}
+          scroll={{ x: scrollX }}
           pagination={withMobilePagination(isMobile, {
             current: pageNo,
             pageSize,

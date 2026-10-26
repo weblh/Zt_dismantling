@@ -48,6 +48,42 @@ export function submitPaymentApplication(data: Record<string, unknown>) {
   });
 }
 
+/** 审批通过并推进下一节点 */
+export function approvePaymentApplication(recordKey: string, remark?: string) {
+  return request<Record<string, unknown>>({
+    url: `/business/payment-application/${encodeURIComponent(recordKey)}/approve`,
+    method: 'post',
+    data: { remark },
+  });
+}
+
+/** 审批驳回 */
+export function rejectPaymentApplication(recordKey: string, remark?: string) {
+  return request<Record<string, unknown>>({
+    url: `/business/payment-application/${encodeURIComponent(recordKey)}/reject`,
+    method: 'post',
+    data: { remark },
+  });
+}
+
+/** 当前用户付款申请待办 */
+export function getMyPaymentTodos() {
+  return request<
+    {
+      id: number;
+      recordKey: string;
+      nodeKey?: string;
+      nodeName?: string;
+      branch?: string;
+      assigneeName?: string;
+      createdAt?: string;
+    }[]
+  >({
+    url: '/business/payment-application/my-todos',
+    method: 'get',
+  });
+}
+
 export function getPaymentProcessNodes() {
   return request<ProcessNode[]>({
     url: '/business/payment-application/process-nodes',
@@ -80,6 +116,14 @@ export function addPaymentComment(recordKey: string, content: string, authorName
 export function getPaymentDataLogs(recordKey: string) {
   return request<DataLogItem[]>({
     url: `/business/payment-application/${encodeURIComponent(recordKey)}/logs`,
+    method: 'get',
+  });
+}
+
+/** 散户付款钉钉 OA 审批快照 */
+export function getPaymentOaDetail(recordKey: string) {
+  return request<Record<string, unknown>>({
+    url: `/business/payment-application/${encodeURIComponent(recordKey)}/oa-detail`,
     method: 'get',
   });
 }

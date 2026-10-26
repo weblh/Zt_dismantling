@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Card, Table, Button, Form, Input, Row, Col, Tag, message, Modal } from 'antd';
-import { ReloadOutlined, SearchOutlined } from '@ant-design/icons';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Card, Table, Button, Form, Input, Row, Col, Tag, message, Modal, Tooltip } from 'antd';
+import { ReloadOutlined, SearchOutlined, ColumnWidthOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import { makeEditColumn } from '@/components/TableEditColumn';
 import {
@@ -13,7 +13,10 @@ import {
   useKingdeeAccountSelect,
 } from '@/hooks/useKingdeeAccountSelect';
 import { useIsMobile } from '@/hooks/useIsMobile';
+import { useListTableConfig } from '@/hooks/useListTableConfig';
 import { withMobilePagination } from '@/utils/mobileUi';
+
+const PAGE_LIST_KEY = 'kingdee.supplier';
 
 interface SearchForm {
   accountId?: number;
@@ -110,11 +113,11 @@ export default function KingdeeSupplierPage() {
   const [editing, setEditing] = useState<SupplierDetailVO | null>(null);
   const [editForm] = Form.useForm();
 
-  const handleEdit = (record: SupplierDetailVO) => {
+  const handleEdit = useCallback((record: SupplierDetailVO) => {
     setEditing(record);
     editForm.setFieldsValue(record);
     setEditOpen(true);
-  };
+  }, [editForm]);
 
   const handleEditOk = async () => {
     const values = await editForm.validateFields();
@@ -128,37 +131,51 @@ export default function KingdeeSupplierPage() {
     setEditing(null);
   };
 
-  const columns: ColumnsType<SupplierDetailVO> = [
-    { title: '供应商编码', dataIndex: 'fnumber', width: 140, fixed: 'left' },
-    { title: '供应商名称', dataIndex: 'fname', width: 200, ellipsis: true },
-    { title: '简称', dataIndex: 'fshortName', width: 120, ellipsis: true },
-    { title: '分组', dataIndex: 'fgroupName', width: 120 },
-    {
-      title: '单据状态',
-      dataIndex: 'fdocumentStatus',
-      width: 100,
-      render: (value?: string) => {
-        const status = value ? documentStatusMap[value] : undefined;
-        return status ? <Tag color={status.color}>{status.label}</Tag> : value || '-';
+  const defaultColumns: ColumnsType<SupplierDetailVO> = useMemo(
+    () => [
+      { title: '供应商编码', dataIndex: 'fnumber', width: 140, fixed: 'left' },
+      { title: '供应商名称', dataIndex: 'fname', width: 200, ellipsis: true },
+      { title: '简称', dataIndex: 'fshortName', width: 120, ellipsis: true },
+      { title: '分组', dataIndex: 'fgroupName', width: 120 },
+      {
+        title: '单据状态',
+        dataIndex: 'fdocumentStatus',
+        width: 100,
+        render: (value?: string) => {
+          const status = value ? documentStatusMap[value] : undefined;
+          return status ? <Tag color={status.color}>{status.label}</Tag> : value || '-';
+        },
       },
-    },
-    {
-      title: '禁用状态',
-      dataIndex: 'fforbidStatus',
-      width: 100,
-      render: (value?: string) => {
-        const status = value ? forbidStatusMap[value] : undefined;
-        return status ? <Tag color={status.color}>{status.label}</Tag> : value || '-';
+      {
+        title: '禁用状态',
+        dataIndex: 'fforbidStatus',
+        width: 100,
+        render: (value?: string) => {
+          const status = value ? forbidStatusMap[value] : undefined;
+          return status ? <Tag color={status.color}>{status.label}</Tag> : value || '-';
+        },
       },
-    },
-    { title: '使用组织', dataIndex: 'fuseOrgName', width: 140, ellipsis: true },
-    { title: '联系人', dataIndex: 'fcontact', width: 100 },
-    { title: '电话', dataIndex: 'ftel', width: 130 },
-    { title: '纳税人识别号', dataIndex: 'ftaxRegisterCode', width: 180, ellipsis: true },
-    { title: '地址', dataIndex: 'faddress', width: 200, ellipsis: true },
-    { title: '创建日期', dataIndex: 'fcreateDate', width: 170 },
-    makeEditColumn<SupplierDetailVO>(handleEdit),
-  ];
+      { title: '使用组织', dataIndex: 'fuseOrgName', width: 140, ellipsis: true },
+      { title: '联系人', dataIndex: 'fcontact', width: 100 },
+      { title: '电话', dataIndex: 'ftel', width: 130 },
+      { title: '纳税人识别号', dataIndex: 'ftaxRegisterCode', width: 180, ellipsis: true },
+      { title: '地址', dataIndex: 'faddress', width: 200, ellipsis: true },
+      { title: '创建日期', dataIndex: 'fcreateDate', width: 170 },
+      makeEditColumn<SupplierDetailVO>(handleEdit),
+    ],
+    [handleEdit],
+  );
+
+  const {
+    columns,
+    components: tableComponents,
+    scrollX,
+    resetColumnSettings,
+  } = useListTableConfig<SupplierDetailVO>({
+    pageKey: PAGE_LIST_KEY,
+    defaultColumns,
+    minScrollX: 1600,
+  });
 
   return (
     <div className="page-container">
@@ -189,7 +206,16 @@ export default function KingdeeSupplierPage() {
               </Form.Item>
             </Col>
           </Row>
-          <SpaceActions onSearch={handleSearch} onReset={handleReset} onReload={fetchItems} loading={loading} />
+          <SpaceActions
+            onSearch={handleSearch}
+            onReset={handleReset}
+            onReload={fetchItems}
+            loading={loading}
+            onResetColumns={() => {
+              resetColumnSettings();
+              message.success('已重置列设置');
+            }}
+          />
         </Form>
       </Card>
 
@@ -197,9 +223,10 @@ export default function KingdeeSupplierPage() {
         <Table
           rowKey={(record) => `${record.fnumber || ''}-${record.fname || ''}-${record.fuseOrgName || ''}`}
           columns={columns}
+          components={tableComponents}
           dataSource={items}
           loading={loading}
-          scroll={{ x: 1600 }}
+          scroll={{ x: scrollX }}
           pagination={withMobilePagination(isMobile, {
             current: pageNo,
             pageSize,
@@ -240,11 +267,13 @@ function SpaceActions({
   onSearch,
   onReset,
   onReload,
+  onResetColumns,
   loading,
 }: {
   onSearch: () => void;
   onReset: () => void;
   onReload: () => void;
+  onResetColumns: () => void;
   loading: boolean;
 }) {
   return (
@@ -256,6 +285,11 @@ function SpaceActions({
       <Button icon={<ReloadOutlined />} onClick={onReload} loading={loading}>
         刷新
       </Button>
+      <Tooltip title="恢复默认列宽与列顺序">
+        <Button icon={<ColumnWidthOutlined />} onClick={onResetColumns}>
+          重置列设置
+        </Button>
+      </Tooltip>
     </div>
   );
 }

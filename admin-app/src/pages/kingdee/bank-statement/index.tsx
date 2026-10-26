@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Card,
   Table,
@@ -22,10 +22,14 @@ import {
   CloudUploadOutlined,
   UploadOutlined,
   CopyOutlined,
+  ColumnWidthOutlined,
 } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import type { UploadFile } from 'antd/es/upload/interface';
 import dayjs from 'dayjs';
+import { useListTableConfig } from '@/hooks/useListTableConfig';
+
+const PAGE_LIST_KEY = 'kingdee.bank-statement';
 import {
   getBankStatementItems,
   importBankStatement,
@@ -294,152 +298,169 @@ export default function BankStatementPage() {
     }
   };
 
-  const columns: ColumnsType<BankStatementItem> = [
-    {
-      title: '银行',
-      dataIndex: 'bankSource',
-      width: 100,
-      render: (v: string) => (
-        <Tag color={v === 'ICBC' ? 'blue' : 'purple'}>{bankSourceLabel(v)}</Tag>
-      ),
-    },
-    {
-      title: '交易时间',
-      dataIndex: 'tradeTime',
-      width: 170,
-      render: (v?: string) => (v ? dayjs(v).format('YYYY-MM-DD HH:mm:ss') : '-'),
-    },
-    {
-      title: '对方单位',
-      dataIndex: 'counterpartyName',
-      width: 180,
-      ellipsis: true,
-      render: (v?: string, record?: BankStatementItem) => (
-        <Space>
-          <span>{v || '-'}</span>
-          {record?.duplicateSuspect ? <Tag color="orange">疑似重复</Tag> : null}
-        </Space>
-      ),
-    },
-    {
-      title: '金额',
-      dataIndex: 'amount',
-      width: 110,
-      align: 'right',
-      render: (v?: number, record?: BankStatementItem) => {
-        if (v == null) return '-';
-        const text = Number(v).toFixed(2);
-        if (record?.voucherType === 'PART_INCOME' || record?.direction === 'IN') {
-          return <span style={{ color: '#389e0d' }}>收 {text}</span>;
-        }
-        return text;
+  const defaultColumns: ColumnsType<BankStatementItem> = useMemo(
+    () => [
+      {
+        title: '银行',
+        dataIndex: 'bankSource',
+        width: 100,
+        render: (v: string) => (
+          <Tag color={v === 'ICBC' ? 'blue' : 'purple'}>{bankSourceLabel(v)}</Tag>
+        ),
       },
-    },
-    {
-      title: '用途/摘要',
-      width: 180,
-      ellipsis: true,
-      render: (_, record) => record.purpose || record.summary || record.remark || '-',
-    },
-    {
-      title: '业务类型',
-      dataIndex: 'voucherType',
-      width: 150,
-      render: (v?: string, record?: BankStatementItem) => {
-        if (v) return <Tag color="green">{voucherTypeLabel(v)}</Tag>;
-        if (record?.suggestedVoucherType) {
-          return (
-            <Tooltip title="来自历史学习建议，可点「设类型」确认">
-              <Tag color="gold">建议:{voucherTypeLabel(record.suggestedVoucherType)}</Tag>
-            </Tooltip>
-          );
-        }
-        return <Tag>未分类</Tag>;
+      {
+        title: '交易时间',
+        dataIndex: 'tradeTime',
+        width: 170,
+        render: (v?: string) => (v ? dayjs(v).format('YYYY-MM-DD HH:mm:ss') : '-'),
       },
-    },
-    {
-      title: '金蝶状态',
-      width: 160,
-      render: (_, record) => {
-        if (record.kingdeeExistStatus === 1) {
-          const word = record.kingdeeExistVoucherWord || '银';
-          const no = record.kingdeeExistVoucherNo || '';
-          return <Tag color="warning">金蝶已有 {word}{no}</Tag>;
-        }
-        if (record.kingdeeVoucherId) {
-          const word = record.voucherType === 'RESIDUAL_FEE' ? '转' : '银';
-          return (
-            <Tag color="success">
-              已写入 {word}
-              {record.kingdeeVoucherNo || record.kingdeeVoucherId}
-            </Tag>
-          );
-        }
-        if (record.kingdeePushError) {
-          return (
-            <Tooltip title={record.kingdeePushError}>
-              <Tag color="error">写入失败</Tag>
-            </Tooltip>
-          );
-        }
-        if (record.kingdeeExistStatus === 2) {
-          return <Tag color="processing">金蝶未有</Tag>;
-        }
-        return <Tag>未写入</Tag>;
+      {
+        title: '对方单位',
+        dataIndex: 'counterpartyName',
+        width: 180,
+        ellipsis: true,
+        render: (v?: string, record?: BankStatementItem) => (
+          <Space>
+            <span>{v || '-'}</span>
+            {record?.duplicateSuspect ? <Tag color="orange">疑似重复</Tag> : null}
+          </Space>
+        ),
       },
-    },
-    {
-      title: '操作',
-      width: 300,
-      fixed: 'right',
-      render: (_, record) => (
-        <Space size="small" wrap>
-          <Button type="link" size="small" onClick={() => setDetail(record)}>
-            详情
-          </Button>
-          <Button
-            type="link"
-            size="small"
-            disabled={isKingdeePushed(record)}
-            onClick={() => openClassify([record.id], record)}
-          >
-            设类型
-          </Button>
-          {!record.voucherType && record.suggestedVoucherType && !isKingdeePushed(record) ? (
+      {
+        title: '金额',
+        dataIndex: 'amount',
+        width: 110,
+        align: 'right',
+        render: (v?: number, record?: BankStatementItem) => {
+          if (v == null) return '-';
+          const text = Number(v).toFixed(2);
+          if (record?.voucherType === 'PART_INCOME' || record?.direction === 'IN') {
+            return <span style={{ color: '#389e0d' }}>收 {text}</span>;
+          }
+          return text;
+        },
+      },
+      {
+        title: '用途/摘要',
+        key: 'purposeSummary',
+        width: 180,
+        ellipsis: true,
+        render: (_, record) => record.purpose || record.summary || record.remark || '-',
+      },
+      {
+        title: '业务类型',
+        dataIndex: 'voucherType',
+        width: 150,
+        render: (v?: string, record?: BankStatementItem) => {
+          if (v) return <Tag color="green">{voucherTypeLabel(v)}</Tag>;
+          if (record?.suggestedVoucherType) {
+            return (
+              <Tooltip title="来自历史学习建议，可点「设类型」确认">
+                <Tag color="gold">建议:{voucherTypeLabel(record.suggestedVoucherType)}</Tag>
+              </Tooltip>
+            );
+          }
+          return <Tag>未分类</Tag>;
+        },
+      },
+      {
+        title: '金蝶状态',
+        key: 'kingdeeStatus',
+        width: 160,
+        render: (_, record) => {
+          if (record.kingdeeExistStatus === 1) {
+            const word = record.kingdeeExistVoucherWord || '银';
+            const no = record.kingdeeExistVoucherNo || '';
+            return <Tag color="warning">金蝶已有 {word}{no}</Tag>;
+          }
+          if (record.kingdeeVoucherId) {
+            const word = record.voucherType === 'RESIDUAL_FEE' ? '转' : '银';
+            return (
+              <Tag color="success">
+                已写入 {word}
+                {record.kingdeeVoucherNo || record.kingdeeVoucherId}
+              </Tag>
+            );
+          }
+          if (record.kingdeePushError) {
+            return (
+              <Tooltip title={record.kingdeePushError}>
+                <Tag color="error">写入失败</Tag>
+              </Tooltip>
+            );
+          }
+          if (record.kingdeeExistStatus === 2) {
+            return <Tag color="processing">金蝶未有</Tag>;
+          }
+          return <Tag>未写入</Tag>;
+        },
+      },
+      {
+        title: '操作',
+        key: 'action',
+        width: 300,
+        fixed: 'right',
+        render: (_, record) => (
+          <Space size="small" wrap>
+            <Button type="link" size="small" onClick={() => setDetail(record)}>
+              详情
+            </Button>
             <Button
               type="link"
               size="small"
-              onClick={async () => {
-                try {
-                  await classifyBankStatement(record.id, {
-                    voucherType: record.suggestedVoucherType as string,
-                    employeeName: record.employeeName || record.suggestedEmployeeName,
-                    payeeOverride: record.payeeOverride || record.counterpartyName,
-                    targetBankName: record.targetBankName,
-                  });
-                  message.success('已采纳学习建议');
-                  fetchItems();
-                } catch {
-                  // interceptor already toasts
-                }
-              }}
+              disabled={isKingdeePushed(record)}
+              onClick={() => openClassify([record.id], record)}
             >
-              采纳建议
+              设类型
             </Button>
-          ) : null}
-          <Button
-            type="link"
-            size="small"
-            disabled={!canPush(record)}
-            loading={pushLoadingId === record.id}
-            onClick={() => handlePush(record.id)}
-          >
-            写入金蝶
-          </Button>
-        </Space>
-      ),
-    },
-  ];
+            {!record.voucherType && record.suggestedVoucherType && !isKingdeePushed(record) ? (
+              <Button
+                type="link"
+                size="small"
+                onClick={async () => {
+                  try {
+                    await classifyBankStatement(record.id, {
+                      voucherType: record.suggestedVoucherType as string,
+                      employeeName: record.employeeName || record.suggestedEmployeeName,
+                      payeeOverride: record.payeeOverride || record.counterpartyName,
+                      targetBankName: record.targetBankName,
+                    });
+                    message.success('已采纳学习建议');
+                    fetchItems();
+                  } catch {
+                    // interceptor already toasts
+                  }
+                }}
+              >
+                采纳建议
+              </Button>
+            ) : null}
+            <Button
+              type="link"
+              size="small"
+              disabled={!canPush(record)}
+              loading={pushLoadingId === record.id}
+              onClick={() => handlePush(record.id)}
+            >
+              写入金蝶
+            </Button>
+          </Space>
+        ),
+      },
+    ],
+    [pushLoadingId, fetchItems],
+  );
+
+  const {
+    columns,
+    components: tableComponents,
+    scrollX,
+    resetColumnSettings,
+  } = useListTableConfig<BankStatementItem>({
+    pageKey: PAGE_LIST_KEY,
+    defaultColumns,
+    minScrollX: 1200,
+  });
 
   const watchedType = Form.useWatch('voucherType', classifyForm);
 
@@ -550,15 +571,27 @@ export default function BankStatementPage() {
           <Button icon={<ReloadOutlined />} onClick={fetchItems}>
             刷新
           </Button>
+          <Tooltip title="恢复默认列宽与列顺序">
+            <Button
+              icon={<ColumnWidthOutlined />}
+              onClick={() => {
+                resetColumnSettings();
+                message.success('已重置列设置');
+              }}
+            >
+              重置列设置
+            </Button>
+          </Tooltip>
         </Space>
 
         <Table
           rowKey="id"
           loading={loading}
           columns={columns}
+          components={tableComponents}
           dataSource={items}
           size={isMobile ? 'small' : 'middle'}
-          scroll={{ x: 1200 }}
+          scroll={{ x: scrollX }}
           rowSelection={{
             selectedRowKeys,
             onChange: (keys) => setSelectedRowKeys(keys as number[]),

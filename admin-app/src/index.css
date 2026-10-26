@@ -25,11 +25,10 @@ body {
 
 /* 页面访问标签导航（TagsView） */
 .tags-view {
+  flex-shrink: 0;
   background: #fff;
   border-bottom: 1px solid #f0f0f0;
   padding: 6px 12px;
-  position: sticky;
-  top: 64px;
   z-index: 99;
 }
 
@@ -106,7 +105,6 @@ body {
 
 @media (max-width: 767px) {
   .tags-view {
-    top: 56px;
     padding: 4px 8px;
   }
 
@@ -129,10 +127,100 @@ body {
   min-height: 100vh;
   min-height: 100dvh;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 20px;
   padding: 16px;
   background: linear-gradient(135deg, #13227a 0%, #1a3a8f 50%, #0d1a5c 100%);
+}
+
+.login-icp {
+  text-align: center;
+}
+
+.login-icp a {
+  color: rgba(255, 255, 255, 0.65);
+  font-size: 12px;
+}
+
+.login-icp a:hover {
+  color: #fff;
+}
+
+/* 壳层锁死视口：侧栏固定，只在内容区滚动，避免整页右侧出现双滚动条 */
+body:has(.app-shell),
+#root:has(.app-shell) {
+  height: 100%;
+  overflow: hidden;
+}
+
+/* 必须用视口定高：仅 height:100% 时，子项 flex:1 1 0 会在高度不确定时塌成 0，右侧只剩 ICP */
+.app-shell {
+  height: 100vh;
+  height: 100dvh;
+  max-height: 100vh;
+  max-height: 100dvh;
+  overflow: hidden;
+}
+
+.app-shell > .app-sider {
+  height: 100% !important;
+  max-height: 100%;
+  overflow: auto;
+}
+
+/* has-sider 横向布局下，主栏占满剩余宽度并纵向 flex，把高度传给内容区 */
+.app-main {
+  flex: 1 1 0 !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  height: 100% !important;
+  max-height: 100%;
+  overflow: hidden;
+  display: flex !important;
+  flex-direction: column !important;
+}
+
+.app-header {
+  flex-shrink: 0;
+}
+
+.app-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+
+/* 流程中心等自带内部滚动的页面：内容区不再套一层滚动 */
+.app-content:has(.wb-flow) {
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.app-content:has(.wb-flow) > * {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  max-height: 100%;
+}
+
+.app-icp-footer {
+  flex-shrink: 0;
+  padding: 8px 16px;
+  text-align: center;
+  background: #fff;
+  border-top: 1px solid #f0f0f0;
+}
+
+.app-icp-footer a {
+  color: #8c8c8c;
+  font-size: 12px;
+}
+
+.app-icp-footer a:hover {
+  color: #13227a;
 }
 
 .login-card {
@@ -177,6 +265,15 @@ body {
 
 .page-container .ant-table-wrapper {
   background: #fff;
+}
+
+/* 可拖拽改宽的表头：用 class 设 relative，避免内联 style 盖掉固定列 sticky */
+.list-resizable-th {
+  position: relative;
+}
+/* 固定列必须保持 sticky，否则表头与单元格错位、标题区出现空白 */
+.ant-table-wrapper .list-resizable-th.ant-table-cell-fix {
+  position: sticky;
 }
 
 /* 列表页内联工具栏：PC 保持原样，H5 强制换行（覆盖写死的 display:flex） */

@@ -38,6 +38,8 @@ export function listDeptOptions() {
   return request<DeptOption[]>({
     url: '/depts/options',
     method: 'get',
+    // 非关键：失败时由 useDepartmentOptions 回退本地列表，避免刷屏 toast
+    silent: true,
   });
 }
 

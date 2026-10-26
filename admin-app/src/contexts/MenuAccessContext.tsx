@@ -3,6 +3,7 @@ import { getMenuAccessPaths } from '@/api/menus';
 import { getStoredUser } from '@/config/apps';
 import { AUTH_CHANGED_EVENT, getToken } from '@/utils/authStorage';
 import { hydrateAllDictsFromServer } from '@/utils/dictHydrate';
+import { stripH5Prefix } from '@/utils/h5Path';
 
 type MenuAccessContextValue = {
   loading: boolean;
@@ -28,8 +29,19 @@ function normalizePath(pathname: string) {
 
 function pathAllowed(pathname: string, allowed: string[], protectedPaths: string[], isSuperAdmin: boolean) {
   if (isSuperAdmin) return true;
-  const path = normalizePath(pathname);
-  if (path === '/403' || path === '/login') return true;
+  const path = normalizePath(stripH5Prefix(pathname));
+  // H5 Tab 根页与系统页：登录即可访问
+  if (
+    path === '/403' ||
+    path === '/login' ||
+    path === '/biz' ||
+    path === '/prod' ||
+    path === '/mine' ||
+    path === '/mine/salary-payslip' ||
+    path === '/home'
+  ) {
+    return true;
+  }
   const isProtected = protectedPaths.some((p) => {
     const base = normalizePath(p);
     return path === base || path.startsWith(`${base}/`);

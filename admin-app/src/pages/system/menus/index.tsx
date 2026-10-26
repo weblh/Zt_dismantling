@@ -10,9 +10,11 @@ import {
   Switch,
   Table,
   Tag,
+  Tooltip,
   message,
 } from 'antd';
-import { PlusOutlined, EditOutlined, DeleteOutlined } from '@ant-design/icons';
+import { PlusOutlined, EditOutlined, DeleteOutlined, ColumnWidthOutlined, ReloadOutlined } from '@ant-design/icons';
+import type { ColumnsType } from 'antd/es/table';
 import {
   createMenu,
   deleteMenu,
@@ -23,6 +25,10 @@ import {
 import { MENU_ICON_OPTIONS } from '@/utils/menuIcons';
 import PageHeaderBar from '@/components/PageHeaderBar';
 import { useIsMobile } from '@/hooks/useIsMobile';
+import { useListTableConfig } from '@/hooks/useListTableConfig';
+
+const PAGE_LIST_KEY = 'system.menus';
+type MenuRow = MenuNode & { depth: number };
 
 function flatten(nodes: MenuNode[], depth = 0, acc: (MenuNode & { depth: number })[] = []) {
   for (const n of nodes) {
@@ -139,83 +145,120 @@ export default function SystemMenusPage() {
     });
   };
 
+  const defaultColumns: ColumnsType<MenuRow> = useMemo(() => {
+    const cols: ColumnsType<MenuRow> = [
+      {
+        title: '名称',
+        dataIndex: 'name',
+        width: 160,
+        render: (name: string, record) => (
+          <span style={{ paddingLeft: Math.min((record.depth || 0) * (isMobile ? 8 : 16), 48) }}>
+            {name}
+          </span>
+        ),
+      },
+      { title: '路径/Key', dataIndex: 'path', width: isMobile ? 140 : 260, ellipsis: true },
+      {
+        title: '类型',
+        dataIndex: 'menuType',
+        width: 80,
+        render: (t?: string) => (t === 'D' ? <Tag>目录</Tag> : <Tag color="blue">菜单</Tag>),
+      },
+    ];
+    if (!isMobile) {
+      cols.push(
+        { title: '图标', dataIndex: 'icon', width: 180, ellipsis: true },
+        { title: '排序', dataIndex: 'sortOrder', width: 70 },
+      );
+    }
+    cols.push(
+      {
+        title: '状态',
+        key: 'status',
+        width: 100,
+        render: (_: unknown, r: MenuNode) => (
+          <Space size={4} wrap>
+            {r.visible === 0 ? <Tag>隐藏</Tag> : <Tag color="green">显示</Tag>}
+            {r.status === 0 ? <Tag>停用</Tag> : null}
+          </Space>
+        ),
+      },
+      {
+        title: '操作',
+        key: 'action',
+        width: isMobile ? 140 : 200,
+        fixed: 'right',
+        render: (_: unknown, record: MenuNode) => (
+          <Space size="small" wrap>
+            <Button type="link" size="small" onClick={() => openCreate(record.id)}>
+              子级
+            </Button>
+            <Button type="link" size="small" icon={<EditOutlined />} onClick={() => openEdit(record)}>
+              编辑
+            </Button>
+            <Button
+              type="link"
+              size="small"
+              danger
+              icon={<DeleteOutlined />}
+              onClick={() => handleDelete(record)}
+            >
+              删除
+            </Button>
+          </Space>
+        ),
+      },
+    );
+    return cols;
+  }, [isMobile]);
+
+  const {
+    columns,
+    components: tableComponents,
+    scrollX,
+    resetColumnSettings,
+  } = useListTableConfig<MenuRow>({
+    pageKey: PAGE_LIST_KEY,
+    defaultColumns,
+    minScrollX: isMobile ? 720 : 1000,
+  });
+
   return (
     <div className="page-container">
       <PageHeaderBar
         title="菜单管理"
         description="维护侧栏菜单；角色权限页可勾选授权。修改后用户刷新页面生效。"
         extra={
-          <Button type="primary" icon={<PlusOutlined />} block={isMobile} onClick={() => openCreate(0)}>
-            新建菜单
-          </Button>
+          <Space wrap>
+            <Tooltip title="恢复默认列宽与列顺序">
+              <Button
+                icon={<ColumnWidthOutlined />}
+                onClick={() => {
+                  resetColumnSettings();
+                  message.success('已重置列设置');
+                }}
+              >
+                重置列设置
+              </Button>
+            </Tooltip>
+            <Button icon={<ReloadOutlined />} onClick={load} loading={loading}>
+              刷新
+            </Button>
+            <Button type="primary" icon={<PlusOutlined />} block={isMobile} onClick={() => openCreate(0)}>
+              新建菜单
+            </Button>
+          </Space>
         }
       />
 
-      <Table<MenuNode & { depth: number }>
+      <Table<MenuRow>
         rowKey="id"
         loading={loading}
         dataSource={rows}
+        columns={columns}
+        components={tableComponents}
         pagination={false}
-        scroll={{ x: isMobile ? 720 : 1000 }}
-        columns={[
-          {
-            title: '名称',
-            dataIndex: 'name',
-            width: 160,
-            render: (name: string, record) => (
-              <span style={{ paddingLeft: Math.min((record.depth || 0) * (isMobile ? 8 : 16), 48) }}>
-                {name}
-              </span>
-            ),
-          },
-          { title: '路径/Key', dataIndex: 'path', width: isMobile ? 140 : 260, ellipsis: true },
-          {
-            title: '类型',
-            dataIndex: 'menuType',
-            width: 80,
-            render: (t?: string) => (t === 'D' ? <Tag>目录</Tag> : <Tag color="blue">菜单</Tag>),
-          },
-          ...(isMobile
-            ? []
-            : [
-                { title: '图标', dataIndex: 'icon', width: 180, ellipsis: true as const },
-                { title: '排序', dataIndex: 'sortOrder', width: 70 },
-              ]),
-          {
-            title: '状态',
-            width: 100,
-            render: (_: unknown, r: MenuNode) => (
-              <Space size={4} wrap>
-                {r.visible === 0 ? <Tag>隐藏</Tag> : <Tag color="green">显示</Tag>}
-                {r.status === 0 ? <Tag>停用</Tag> : null}
-              </Space>
-            ),
-          },
-          {
-            title: '操作',
-            width: isMobile ? 140 : 200,
-            fixed: 'right',
-            render: (_: unknown, record: MenuNode) => (
-              <Space size="small" wrap>
-                <Button type="link" size="small" onClick={() => openCreate(record.id)}>
-                  子级
-                </Button>
-                <Button type="link" size="small" icon={<EditOutlined />} onClick={() => openEdit(record)}>
-                  编辑
-                </Button>
-                <Button
-                  type="link"
-                  size="small"
-                  danger
-                  icon={<DeleteOutlined />}
-                  onClick={() => handleDelete(record)}
-                >
-                  删除
-                </Button>
-              </Space>
-            ),
-          },
-        ]}
+        scroll={{ x: scrollX }}
       />
 
       <Modal

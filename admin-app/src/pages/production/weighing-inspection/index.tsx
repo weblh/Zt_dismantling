@@ -1,4 +1,4 @@
-﻿import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Card,
   Table,
@@ -11,6 +11,7 @@ import {
   Select,
   DatePicker,
   InputNumber,
+  Tooltip,
 } from 'antd';
 import {
   PlusOutlined,
@@ -21,12 +22,18 @@ import {
   FullscreenExitOutlined,
   CheckOutlined,
   CloseOutlined,
+  ColumnWidthOutlined,
 } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import DictSelect from '@/components/DictSelect';
 import { makeEditColumn } from '@/components/TableEditColumn';
-import BasicFuzzyFilter, { filterBasicRows } from '@/components/BasicFuzzyFilter';
+import BasicFuzzyFilter, {
+  filterBasicRows,
+  filterBasicRowsByFieldValues,
+} from '@/components/BasicFuzzyFilter';
+import EditableCell from '@/components/EditableCell';
 import BizRecordSidePanel from '@/components/BizRecordSidePanel';
+import BizExcelImportModal from '@/components/BizExcelImportModal';
 import BizFormMetaFooter, { bizRecordKey } from '@/components/BizFormMetaFooter';
 import { appendBizDataLog } from '@/api/bizRecordMeta';
 import { getStoredUser } from '@/config/apps';
@@ -36,15 +43,71 @@ import {
   formatBizDateTime,
   getLocalBizRows,
   mergeLocalRemoteRows,
+  setLocalBizRows,
   upsertLocalBizRow,
 } from '@/utils/localBizStore';
+import {
+  type ExcelColumn,
+  type ImportMode,
+  exportRowsToExcel,
+  mergeImportedRows,
+} from '@/utils/excelIo';
 import { getJdyBusinessData, syncJdyWeighingInspection } from '@/api/jdy';
 import BusinessJdySyncButtons from '@/components/BusinessJdySyncButtons';
+import { offerSettlementCascadeFromWeighing } from '@/components/SettlementCascadeConfirm';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { withMobilePagination } from '@/utils/mobileUi';
+import { useListTableConfig, getColumnKey } from '@/hooks/useListTableConfig';
+import { getPageListConfig, setPageSearchFieldKeys } from '@/utils/listUiConfig';
 import dayjs from 'dayjs';
 
 const BIZ_KEY = 'weighing-inspection';
+const PAGE_LIST_KEY = 'production.weighing-inspection';
+
+const WEIGHING_EXCEL_COLUMNS: ExcelColumn[] = [
+  { key: 'code', title: '编号' },
+  { key: 'negotiation', title: '销户/议价' },
+  { key: 'weighDate', title: '过磅日期' },
+  { key: 'plateNumber', title: '车牌号' },
+  { key: 'returnDate', title: '回车日期' },
+  { key: 'vehicleType', title: '车辆类型' },
+  { key: 'vehicleModel', title: '车辆型号' },
+  { key: 'supplier', title: '供应商' },
+  { key: 'salesperson', title: '业务员' },
+  { key: 'returnLocation', title: '回车地' },
+  { key: 'tonnage', title: '吨位' },
+  { key: 'flatten', title: '压扁' },
+  { key: 'operation', title: '营运' },
+  { key: 'bLevel', title: 'B级' },
+  { key: 'iron', title: '铁' },
+  { key: 'aluminum', title: '铝' },
+  { key: 'ternary', title: '三元' },
+  { key: 'battery', title: '电瓶' },
+  { key: 'tire', title: '轮胎' },
+  { key: 'remark', title: '备注' },
+  { key: 'submitter', title: '提交人' },
+  { key: 'submitTime', title: '提交时间' },
+  { key: 'updateTime', title: '更新时间' },
+];
+
+const INLINE_TEXT_KEYS = new Set([
+  'plateNumber',
+  'vehicleModel',
+  'supplier',
+  'salesperson',
+  'returnLocation',
+  'remark',
+]);
+const INLINE_NUMBER_KEYS = new Set(['tonnage', 'iron', 'aluminum', 'tire']);
+const INLINE_YES_NO_KEYS = new Set(['flatten', 'operation', 'bLevel', 'ternary', 'battery']);
+const YES_NO_OPTIONS = [
+  { label: '是', value: '是' },
+  { label: '否', value: '否' },
+];
+const NEGOTIATION_OPTIONS = [
+  { label: '销户', value: '销户' },
+  { label: '议价', value: '议价' },
+];
 
 /** 过磅同步：待同步编号 → 吨位 */
 interface PendingSyncOption {
@@ -347,10 +410,18 @@ export default function WeighingInspection() {
   const [loading, setLoading] = useState(false);
   const [searchValue, setSearchValue] = useState('');
   const [keyword, setKeyword] = useState('');
-  const [selectedFields, setSelectedFields] = useState<string[]>([]);
+  const [selectedFields, setSelectedFields] = useState<string[]>(
+    () => getPageListConfig(PAGE_LIST_KEY).searchFieldKeys || [],
+  );
+  const [fieldValues, setFieldValues] = useState<Record<string, string>>(() => {
+    const keys = getPageListConfig(PAGE_LIST_KEY).searchFieldKeys || [];
+    return Object.fromEntries(keys.map((key) => [key, '']));
+  });
   const [reloadKey, setReloadKey] = useState(0);
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const [addModalOpen, setAddModalOpen] = useState(false);
+  const [importModalOpen, setImportModalOpen] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [editing, setEditing] = useState<WeighingInspectionItem | null>(null);
   const [metaTick, setMetaTick] = useState(0);
   const [formExpanded, setFormExpanded] = useState(false);
@@ -404,10 +475,12 @@ export default function WeighingInspection() {
     return () => clearTimeout(timer);
   }, [searchValue, keyword]);
 
-  const displayData = useMemo(
-    () => filterBasicRows(dataSource, searchValue, selectedFields),
-    [dataSource, searchValue, selectedFields],
-  );
+  const displayData = useMemo(() => {
+    if (selectedFields.length > 0) {
+      return filterBasicRowsByFieldValues(dataSource, fieldValues, selectedFields);
+    }
+    return filterBasicRows(dataSource, searchValue, selectedFields);
+  }, [dataSource, searchValue, selectedFields, fieldValues]);
 
   const toPendingOption = (row: Record<string, unknown>): PendingSyncOption | null => {
     const code = String(row.code || '').trim();
@@ -579,7 +652,7 @@ export default function WeighingInspection() {
     void loadLinkOptions();
   };
 
-  const handleEdit = (record: WeighingInspectionItem) => {
+  const handleEdit = useCallback((record: WeighingInspectionItem) => {
     setEditing(record);
     const rawType = String(record.vehicleType || '').trim();
     const isKnown = KNOWN_VEHICLE_TYPES.has(rawType);
@@ -595,11 +668,54 @@ export default function WeighingInspection() {
     });
     setAddModalOpen(true);
     void loadLinkOptions();
-  };
+  }, [addForm]);
 
-  const columns: ColumnsType<WeighingInspectionItem> = [
-    ...baseColumns.map((col) => {
-      if ('dataIndex' in col && col.dataIndex === 'code') {
+  const saveInlineField = useCallback(
+    async (record: WeighingInspectionItem, field: string, value: unknown) => {
+      const user = getStoredUser();
+      const now = formatBizDateTime();
+      const operator = user.nickname || user.username || '系统';
+      let nextVal = value;
+      if (field === 'ternary' || field === 'battery') {
+        nextVal = normalizeYesNoMark(value) || String(value ?? '');
+      }
+      const prevVal = (record as unknown as Record<string, unknown>)[field];
+      const nextRecord: WeighingInspectionItem = {
+        ...record,
+        [field]: nextVal,
+        updateTime: now,
+      } as WeighingInspectionItem;
+      const label = FIELD_LABELS[field] || field;
+      const summary = `${label}：${displayChangeValue(field, prevVal) || '空'} → ${displayChangeValue(field, nextVal) || '空'}`;
+      const saved = upsertLocalBizRow<WeighingInspectionItem>('weighing-inspection', nextRecord);
+      setDataSource((prev) => prev.map((row) => (row.id === saved.id ? { ...row, ...saved } : row)));
+      message.success({ content: '已保存', duration: 1 });
+      const recordKey = bizRecordKey(saved);
+      if (recordKey) {
+        try {
+          await appendBizDataLog(BIZ_KEY, recordKey, {
+            action: '更新',
+            summary,
+            operatorName: operator,
+          });
+          setMetaTick((t) => t + 1);
+        } catch {
+          // 日志失败不阻断
+        }
+      }
+    },
+    [],
+  );
+
+  const vehicleTypeSelectOptions = useMemo(
+    () => VEHICLE_TYPE_OPTIONS.map((o) => ({ label: o.value, value: o.value })),
+    [],
+  );
+
+  const defaultColumns: ColumnsType<WeighingInspectionItem> = useMemo(() => {
+    const cols = baseColumns.map((col) => {
+      const key = getColumnKey(col);
+      if (key === 'code') {
         return {
           ...col,
           render: (val: string, record: WeighingInspectionItem) => (
@@ -612,10 +728,102 @@ export default function WeighingInspection() {
           ),
         };
       }
+      if (key === 'negotiation') {
+        return {
+          ...col,
+          render: (val: string, record: WeighingInspectionItem) => (
+            <EditableCell
+              type="select"
+              value={val === '议价' ? '议价' : '销户'}
+              options={NEGOTIATION_OPTIONS}
+              display={(
+                <span style={{ color: val === '议价' ? '#fa8c16' : '#52c41a' }}>
+                  {val === '议价' ? '议价' : '×'}
+                </span>
+              )}
+              onSave={(next) => saveInlineField(record, key, next)}
+            />
+          ),
+        };
+      }
+      if (key === 'vehicleType') {
+        return {
+          ...col,
+          render: (val: string, record: WeighingInspectionItem) => (
+            <EditableCell
+              type="select"
+              value={val}
+              options={vehicleTypeSelectOptions}
+              display={val || ''}
+              onSave={(next) => saveInlineField(record, key, next)}
+            />
+          ),
+        };
+      }
+      if (INLINE_YES_NO_KEYS.has(key)) {
+        return {
+          ...col,
+          render: (val: unknown, record: WeighingInspectionItem) => (
+            <EditableCell
+              type="select"
+              value={
+                key === 'ternary' || key === 'battery'
+                  ? normalizeYesNoMark(val) || undefined
+                  : val
+              }
+              options={YES_NO_OPTIONS}
+              display={
+                key === 'ternary' || key === 'battery'
+                  ? renderYesNoMark(val)
+                  : String(val ?? '')
+              }
+              onSave={(next) => saveInlineField(record, key, next)}
+            />
+          ),
+        };
+      }
+      if (INLINE_NUMBER_KEYS.has(key)) {
+        return {
+          ...col,
+          render: (val: unknown, record: WeighingInspectionItem) => (
+            <EditableCell
+              type="number"
+              value={val}
+              precision={2}
+              display={formatAmount(val)}
+              onSave={(next) => saveInlineField(record, key, next)}
+            />
+          ),
+        };
+      }
+      if (INLINE_TEXT_KEYS.has(key)) {
+        return {
+          ...col,
+          render: (val: unknown, record: WeighingInspectionItem) => (
+            <EditableCell
+              type="text"
+              value={val}
+              display={val == null || val === '' ? '' : String(val)}
+              onSave={(next) => saveInlineField(record, key, next)}
+            />
+          ),
+        };
+      }
       return col;
-    }),
-    makeEditColumn<WeighingInspectionItem>(handleEdit),
-  ];
+    });
+    return [...cols, makeEditColumn<WeighingInspectionItem>(handleEdit)];
+  }, [handleEdit, saveInlineField, vehicleTypeSelectOptions]);
+
+  const {
+    columns,
+    components: tableComponents,
+    scrollX,
+    resetColumnSettings,
+  } = useListTableConfig<WeighingInspectionItem>({
+    pageKey: PAGE_LIST_KEY,
+    defaultColumns,
+    minScrollX: 2800,
+  });
 
   const handleAddSubmit = async () => {
     try {
@@ -654,6 +862,10 @@ export default function WeighingInspection() {
         updateTime: now,
       };
       const summary = buildChangeSummary(editing, payload);
+      const wasEditing = !!editing;
+      const beforeEdit = editing
+        ? { code: editing.code, plateNumber: editing.plateNumber }
+        : null;
       let saved: WeighingInspectionItem;
       if (editing) {
         saved = upsertLocalBizRow<WeighingInspectionItem>('weighing-inspection', {
@@ -670,7 +882,7 @@ export default function WeighingInspection() {
       if (recordKey) {
         try {
           await appendBizDataLog(BIZ_KEY, recordKey, {
-            action: editing ? '更新' : '创建',
+            action: wasEditing ? '更新' : '创建',
             summary,
             operatorName: operator,
           });
@@ -683,6 +895,16 @@ export default function WeighingInspection() {
       setReloadKey((k) => k + 1);
       setEditing(null);
       setAddModalOpen(false);
+      if (wasEditing && beforeEdit) {
+        try {
+          await offerSettlementCascadeFromWeighing({
+            before: beforeEdit,
+            after: payload as unknown as Record<string, unknown>,
+          });
+        } catch {
+          // 级联失败不回滚源头
+        }
+      }
     } catch {
       // validation failed
     }
@@ -694,8 +916,94 @@ export default function WeighingInspection() {
     setAddModalOpen(false);
   };
 
+  const handleImport = () => setImportModalOpen(true);
+
   const handleExport = () => {
-    message.success('导出成功');
+    setExporting(true);
+    try {
+      let rows: WeighingInspectionItem[];
+      let selectedOnly = false;
+      if (selectedRowKeys.length > 0) {
+        const keySet = new Set(selectedRowKeys.map(String));
+        rows = displayData.filter((r) => keySet.has(String(r.id)));
+        selectedOnly = true;
+        if (!rows.length) {
+          message.warning('勾选的数据不在当前列表中，请重新勾选');
+          return;
+        }
+      } else {
+        rows = displayData;
+        if (!rows.length) {
+          message.warning('没有可导出的数据');
+          return;
+        }
+      }
+      const stamp = dayjs().format('YYYYMMDD-HHmmss');
+      exportRowsToExcel(
+        rows as unknown as Record<string, unknown>[],
+        WEIGHING_EXCEL_COLUMNS,
+        `过磅查验-${stamp}`,
+      );
+      message.success(selectedOnly ? `已导出勾选 ${rows.length} 条` : `已导出 ${rows.length} 条`);
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const handleImportRows = async (rows: Record<string, unknown>[], mode: ImportMode) => {
+    const user = getStoredUser();
+    const now = formatBizDateTime();
+    const operator = user.nickname || user.username || '系统';
+    const existing = getLocalBizRows<WeighingInspectionItem>(BIZ_KEY);
+    const normalized = rows.map((r) => ({
+      code: String(r.code ?? ''),
+      negotiation: String(r.negotiation ?? ''),
+      weighDate: String(r.weighDate ?? ''),
+      plateNumber: String(r.plateNumber ?? ''),
+      returnDate: String(r.returnDate ?? ''),
+      vehicleType: String(r.vehicleType ?? ''),
+      vehicleModel: String(r.vehicleModel ?? ''),
+      supplier: String(r.supplier ?? ''),
+      salesperson: String(r.salesperson ?? ''),
+      returnLocation: String(r.returnLocation ?? ''),
+      tonnage: Number(r.tonnage) || 0,
+      flatten: String(r.flatten ?? ''),
+      operation: String(r.operation ?? ''),
+      bLevel: String(r.bLevel ?? ''),
+      iron: Number(r.iron) || 0,
+      aluminum: Number(r.aluminum) || 0,
+      ternary: String(r.ternary ?? ''),
+      battery: String(r.battery ?? ''),
+      tire: Number(r.tire) || 0,
+      remark: String(r.remark ?? ''),
+      submitter: String(r.submitter ?? '') || operator,
+      submitTime: String(r.submitTime ?? '') || now,
+      updateTime: now,
+    }));
+
+    if (mode === 'overwrite') {
+      const next = normalized.map((r, i) => ({ ...r, id: Date.now() + i }));
+      setLocalBizRows(BIZ_KEY, next);
+      message.success(`已覆盖导入 ${next.length} 条（仅影响本地库）`);
+    } else {
+      const { next, added, updated } = mergeImportedRows(
+        existing as unknown as Record<string, unknown>[],
+        normalized,
+        mode,
+        ['code'],
+      );
+      const withIds = next.map((r, i) => {
+        if (r.id != null) return r as unknown as WeighingInspectionItem;
+        return { ...r, id: Date.now() + i } as unknown as WeighingInspectionItem;
+      });
+      setLocalBizRows(BIZ_KEY, withIds);
+      message.success(
+        mode === 'update'
+          ? `导入完成：新增 ${added}，更新 ${updated}`
+          : `导入完成：新增 ${added} 条`,
+      );
+    }
+    setReloadKey((k) => k + 1);
   };
 
   const handleDelete = () => {
@@ -707,10 +1015,6 @@ export default function WeighingInspection() {
     setReloadKey((k) => k + 1);
     message.success(`已删除 ${selectedRowKeys.length} 条数据`);
     setSelectedRowKeys([]);
-  };
-
-  const handleImport = () => {
-    message.info('导入功能开发中');
   };
 
   const metaRecordKey = bizRecordKey(editing);
@@ -735,8 +1039,23 @@ export default function WeighingInspection() {
               }}
             />
             <Button icon={<ImportOutlined />} onClick={handleImport}>导入</Button>
-            <Button icon={<ExportOutlined />} onClick={handleExport}>导出</Button>
+            <Tooltip title="有勾选导出勾选，否则导出当前筛选全部">
+              <Button icon={<ExportOutlined />} loading={exporting} onClick={handleExport}>
+                {selectedRowKeys.length ? `导出(${selectedRowKeys.length})` : '导出'}
+              </Button>
+            </Tooltip>
             <Button icon={<DeleteOutlined />} onClick={handleDelete}>删除</Button>
+            <Tooltip title="恢复默认列宽与列顺序">
+              <Button
+                icon={<ColumnWidthOutlined />}
+                onClick={() => {
+                  resetColumnSettings();
+                  message.success('已重置列设置');
+                }}
+              >
+                重置列设置
+              </Button>
+            </Tooltip>
           </Space>
           <BasicFuzzyFilter
             fields={FILTER_FIELDS}
@@ -745,9 +1064,18 @@ export default function WeighingInspection() {
             selectedFields={selectedFields}
             onSelectedFieldsChange={(next) => {
               setSelectedFields(next);
+              setPageSearchFieldKeys(PAGE_LIST_KEY, next);
               setPageNo(1);
             }}
+            fieldValues={fieldValues}
+            onFieldValuesChange={(next) => {
+              setFieldValues(next);
+              setPageNo(1);
+            }}
+            optionSource={dataSource}
             inputWidth={isMobile ? '100%' : 200}
+            onRefresh={() => setReloadKey((k) => k + 1)}
+            refreshLoading={loading}
           />
         </div>
 
@@ -756,9 +1084,10 @@ export default function WeighingInspection() {
           <Table
             rowKey="id"
             columns={columns}
+            components={tableComponents}
             dataSource={displayData}
             loading={loading}
-            scroll={{ x: 2800 }}
+            scroll={{ x: scrollX }}
             rowSelection={{
               selectedRowKeys,
               onChange: setSelectedRowKeys,
@@ -971,6 +1300,15 @@ export default function WeighingInspection() {
           )}
         </div>
       </Modal>
+
+      <BizExcelImportModal
+        open={importModalOpen}
+        onCancel={() => setImportModalOpen(false)}
+        columns={WEIGHING_EXCEL_COLUMNS}
+        fileName="过磅查验"
+        matchKeys={['code']}
+        onImport={handleImportRows}
+      />
     </div>
   );
 }

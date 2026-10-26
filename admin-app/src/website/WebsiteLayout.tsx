@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
+import { ICP } from '@/config/icp';
 import { WebsiteI18n, useSite } from './WebsiteI18n';
 import './website.css';
 
@@ -76,21 +77,28 @@ function Shell() {
         <Outlet />
       </main>
       <footer className="site-footer">
-        <div>
-          <strong>{copy.brand}</strong>
-          <p>{copy.footer.blurb}</p>
+        <div className="site-footer-main">
+          <div>
+            <strong>{copy.brand}</strong>
+            <p>{copy.footer.blurb}</p>
+          </div>
+          <div>
+            <span>{copy.footer.visit}</span>
+            {LINKS.map((item) => (
+              <Link key={item.to} to={item.to}>
+                {nav[item.key]}
+              </Link>
+            ))}
+          </div>
+          <div className="site-footer-meta">
+            <span>© {new Date().getFullYear()} {copy.footer.rights}</span>
+            <Link to="/login">{copy.footer.staff}</Link>
+          </div>
         </div>
-        <div>
-          <span>{copy.footer.visit}</span>
-          {LINKS.map((item) => (
-            <Link key={item.to} to={item.to}>
-              {nav[item.key]}
-            </Link>
-          ))}
-        </div>
-        <div className="site-footer-meta">
-          <span>© {new Date().getFullYear()} {copy.footer.rights}</span>
-          <Link to="/login">{copy.footer.staff}</Link>
+        <div className="site-footer-beian">
+          <a href={ICP.queryUrl} target="_blank" rel="noreferrer">
+            {copy.footer.icp}
+          </a>
         </div>
       </footer>
     </div>

@@ -12,9 +12,28 @@
 | 可查可操作 | 列表筛选、翻页、详情、新增/编辑弹窗可在手机完成 |
 | 不横向撑破 | 页面 / 弹窗 / 表格不出现整页横向滚动条（表格内部横滑允许） |
 | 拇指可点 | 主操作按钮点击区域足够，底部操作区可换行或拉满 |
-| 一套代码 | PC 与 H5 共用同一套页面，用断点与全局样式分流，不单独 fork 移动站 |
+| `/H5` 入口 | 手机访问后台业务路径时自动切换到 `/H5/*`，使用 App 壳；桌面端自动去掉前缀 |
+| 一套代码 | 业务 API/逻辑共用；App 壳与试点卡片页放在 `admin-app/app`，不整站 fork |
 
 **不做：** 把桌面端改成原生 App；不要求复杂大屏看板在手机上像素级还原。
+
+### 1.1 `/H5` 自动切换（2026-10）
+
+| 规则 | 行为 |
+|------|------|
+| 移动端 `&lt; md` + 后台业务路径 | `replace` 到 `/H5` + 原 path（含 search） |
+| 桌面端 + 当前在 `/H5/*` | `replace` 去掉 `/H5` |
+| 排除 | `/login`、`/mobile/*`、官网公开页（`/`、`/process` 等） |
+
+实现：`src/components/DeviceRouteSync.tsx` + `src/utils/h5Path.ts`。
+
+- App 壳：`app/layouts/H5Layout.tsx`（无 TagsView，底部四栏：首页 / 业务 / 生产 / 我的）
+- 首页：`/H5/home` 顶栏 Segmented 切换工作台（默认）/ 大屏（`?view=screen`）
+- 业务 / 生产：宫格入口页 `/H5/biz`、`/H5/prod`；我的：`/H5/mine`
+- 样式约束：[`app/H5-STYLE.md`](./app/H5-STYLE.md)
+- 试点 / H5 卡片列表：`app/pages/agriculture/recycle-certificate-ledger.tsx`、`app/pages/business/receipt.tsx`
+- 共用组件：`H5ListCard`、`H5ListToolbar`、`H5Fab`（见 `app/H5-STYLE.md`）
+- 其余 `/H5/*` 暂复用 `src/pages` 页面组件；后续业务列表按「收车单」模式逐步换成卡片列表
 
 ---
 
@@ -243,16 +262,18 @@ const columns: ColumnsType<T> = [
 
 ## 6. 编码约定（强制）
 
-1. **不要**为移动端复制一整套 `pages-mobile/*`，除非交互差异极大。
-2. **不要**在单个业务 CSS 里复制一套 Modal 宽度覆盖（统一走 `mobile-overlay.css`）。
+1. **不要**为移动端复制一整套 `pages-mobile/*`。需要 App 级卡片交互时，在 `admin-app/app/pages` 增加覆盖页，并通过 `adminRouteDefs[].h5Element` 挂到 `/H5`。
+2. **不要**在单个业务 CSS 里复制一套 Modal 宽度覆盖（统一走 `mobile-overlay.css`）；H5 App 样式走 `app/styles/h5-app.css`。
 3. **新增 Modal** 仍写 PC 宽度即可；若内容极多，再考虑移动端改 `Drawer` 从底部弹出（需单独评估）。
-4. **新增表格** 必须带 `scroll.x`。
+4. **新增表格** 必须带 `scroll.x`（PC / 未做卡片覆盖的 H5 页）。
 5. **新增筛选** 使用可换行布局，禁止单行 `inline` 且无 wrap。
-6. 需要区分端能力时，只用 `isMobile = !Grid.useBreakpoint().md`，断点与全局一致。
+6. 需要区分端能力时，使用 `useIsMobile()`（`< md` 或当前为 `/H5` 路径）。
 7. 改全局移动样式时：
    - 页面级 → `src/index.css`
    - 弹层级 → `src/styles/mobile-overlay.css`
+   - App 壳 / 卡片 → `app/styles/h5-app.css` + `app/H5-STYLE.md`
 8. 侧栏菜单 Drawer 必须保留 class：`app-mobile-menu-drawer`，避免被「业务抽屉全宽」规则误伤。
+9. 菜单权限与 `selectedKeys` 一律对 **逻辑 path**（`stripH5Prefix`）判断，不要把 `/H5` 写进菜单数据。
 
 ---
 
@@ -289,16 +310,25 @@ npm run dev
 ```
 admin-app/
 ├── MOBILE.md                          ← 本文档
-├── index.html                         ← viewport
+├── index.html                         ← viewport / theme-color / apple meta
+├── app/                               ← H5 App 壳、样式规范、图标、试点页
+│   ├── H5-STYLE.md
+│   ├── layouts/H5Layout.tsx
+│   ├── styles/h5-app.css
+│   ├── components/
+│   ├── icons/
+│   └── pages/
 ├── src/
-│   ├── main.tsx                       ← 引入移动样式 + MobileConfigProvider
+│   ├── main.tsx                       ← 引入移动样式 + h5-app.css
+│   ├── App.tsx                        ← DeviceRouteSync + MobileConfigProvider
 │   ├── index.css                      ← 页面级移动样式
 │   ├── styles/mobile-overlay.css      ← 弹层级移动样式
-│   ├── hooks/useIsMobile.ts           ← 统一断点判断
-│   ├── components/PageHeaderBar.tsx   ← 响应式页头
+│   ├── utils/h5Path.ts                ← /H5 前缀工具
+│   ├── hooks/useIsMobile.ts           ← 断点或 /H5 强制 mobile
+│   ├── components/DeviceRouteSync.tsx ← PC ↔ H5 自动切换
 │   ├── components/MobileConfigProvider.tsx
-│   ├── components/AppSwitchTabs.tsx
-│   └── layouts/index.tsx              ← 抽屉菜单布局
+│   ├── router/adminRoutes.tsx         ← PC/H5 路由定义（含 h5Element 覆盖）
+│   └── layouts/index.tsx              ← PC 抽屉菜单布局
 ```
 
 ---
@@ -313,5 +343,6 @@ admin-app/
 | 2026-03 | P2 列表页批量适配（农业、销售、配件）；首页大屏手机可滚动并提示用电脑查看 |
 | 2026-03 | P3：首页大屏手机隐藏趋势图、改为经营数字卡片；成品/配件/库存/出入库/收车统计页增加汇总卡片 |
 | 2026-10 | 缺口补齐：基础资料七页、生产/库存/业务补充页、出入库台账双栏改单列、经营看板 Col 响应式、我的应用两列网格；`tsc` 通过 |
+| 2026-10 | `/H5` 自动切换、`admin-app/app` App 壳与样式规范、回收凭证台账试点卡片页 |
 
 后续模块点对点适配时，请同步更新第 5 节勾选状态与本表。

@@ -1,0 +1,46 @@
+import { useMemo } from 'react';
+import { Spin, message } from 'antd';
+import { useNavigate, useSearchParams, useLocation } from 'react-router-dom';
+import PaymentDetailDrawer from '@/components/PaymentDetailDrawer';
+import { getLocalBizRows } from '@/utils/localBizStore';
+
+/** H5 付款申请详情二级页 */
+export default function H5PaymentApplicationDetailPage() {
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const location = useLocation();
+  const id = searchParams.get('id') || '';
+
+  const record = useMemo(() => {
+    const fromState = (location.state as { record?: Record<string, unknown> } | null)?.record;
+    if (fromState) return fromState;
+    if (!id) return null;
+    const local = getLocalBizRows<Record<string, unknown>>('payment-application');
+    return (
+      local.find((r) => String(r.id) === id || String(r.dataId) === id || String(r.key) === id) ||
+      null
+    );
+  }, [id, location.state]);
+
+  if (!record) {
+    return (
+      <div className="h5-empty">
+        <Spin tip="加载中..." />
+        <div style={{ marginTop: 12 }}>
+          <a
+            onClick={() => {
+              message.info('请从列表重新进入详情');
+              navigate(-1);
+            }}
+          >
+            返回列表
+          </a>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <PaymentDetailDrawer open asPage record={record as never} onClose={() => navigate(-1)} />
+  );
+}

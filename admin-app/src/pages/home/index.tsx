@@ -377,6 +377,7 @@ export default function DigitalDashboard() {
   const [datePreset, setDatePreset] = useState<DateRangePreset>('thisYear');
   const [customRange, setCustomRange] = useState<[Dayjs, Dayjs] | null>(null);
   const [rangeLabel, setRangeLabel] = useState('今年');
+  const [loading, setLoading] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [kpiCards, setKpiCards] = useState<DashboardKpiCard[]>(emptyKpiCards);
   const periodLabels = periodCompareLabels(datePreset);
@@ -400,6 +401,7 @@ export default function DigitalDashboard() {
   const loadDashboard = useCallback(async () => {
     const range = resolveDateRange(datePreset, customRange);
     setRangeLabel(range.label);
+    setLoading(true);
     try {
       const res = await getDigitalDashboard({
         startDate: range.start,
@@ -445,14 +447,18 @@ export default function DigitalDashboard() {
       setPartStats(emptyPartStats);
       setSourcePeriodStats(null);
       setLastUpdated(new Date());
+    } finally {
+      setLoading(false);
     }
   }, [datePreset, customRange]);
 
   useEffect(() => {
     loadDashboard();
-    const refresh = setInterval(loadDashboard, 60000);
+    // 「全部」全表聚合较重：5 分钟刷新；其它区间 1 分钟（后端有缓存）
+    const intervalMs = datePreset === 'all' ? 300_000 : 60_000;
+    const refresh = setInterval(loadDashboard, intervalMs);
     return () => clearInterval(refresh);
-  }, [loadDashboard]);
+  }, [loadDashboard, datePreset]);
 
   useEffect(() => {
     const handleFullscreenChange = () => setIsFullscreen(!!document.fullscreenElement);
@@ -514,9 +520,11 @@ export default function DigitalDashboard() {
           )}
           <span className="dash-chip">{rangeLabel}</span>
           <span className="dash-chip">
-            数据更新 {lastUpdated
-              ? lastUpdated.toLocaleString('zh-CN', { hour12: false })
-              : '--'}
+            {loading
+              ? '数据加载中…'
+              : `数据更新 ${lastUpdated
+                ? lastUpdated.toLocaleString('zh-CN', { hour12: false })
+                : '--'}`}
           </span>
           <button
             type="button"

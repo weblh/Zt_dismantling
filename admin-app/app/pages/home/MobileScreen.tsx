@@ -1,0 +1,412 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { DatePicker, Select } from 'antd';
+import { ReloadOutlined } from '@ant-design/icons';
+import type { Dayjs } from 'dayjs';
+import {
+  getDigitalDashboard,
+  type DashboardKpiCard,
+  type PartStats,
+  type ProductionSummary,
+  type SalesSummary,
+  type SourcePeriodStats,
+  type StaffRankingItem,
+} from '@/api/dashboard';
+import SourceBreakdownModal from '@/components/SourceBreakdownModal';
+import {
+  DASHBOARD_DATE_PRESET_OPTIONS,
+  periodCompareLabels,
+  resolveDateRange,
+  type DateRangePreset,
+} from '@/utils/dateRangePresets';
+import './mobile-screen.css';
+
+const emptyKpi: DashboardKpiCard[] = [
+  { title: '入库车辆', value: 0, unit: '辆', sub: '', color: '#4ea1e8' },
+  { title: '收货车辆', value: 0, unit: '辆', sub: '', color: '#6ec6ff' },
+  { title: '拆解车辆', value: 0, unit: '辆', sub: '', color: '#9ec0e6' },
+  { title: '销售金额', value: 0, unit: '万元', sub: '', color: '#4caf82' },
+  { title: '放油', value: 0, unit: '辆', sub: '', color: '#4ea1e8' },
+  { title: '拆解', value: 0, unit: '辆', sub: '', color: '#6ec6ff' },
+  { title: '综合拆解', value: 0, unit: '辆', sub: '', color: '#9ec0e6' },
+];
+
+const KPI_ORDER = ['入库车辆', '收货车辆', '拆解车辆', '销售金额', '放油', '拆解', '综合拆解'];
+const KPI_ALIASES: Record<string, string[]> = {
+  放油: ['放油', '月度放油', '累计放油'],
+  拆解: ['拆解', '月度拆解', '累计拆解'],
+  综合拆解: ['综合拆解', '月度综合拆解', '累计综合拆解'],
+};
+const KPI_COLORS = ['#4ea1e8', '#6ec6ff', '#9ec0e6', '#4caf82', '#4ea1e8', '#6ec6ff', '#9ec0e6'];
+
+function mergeKpi(data: DashboardKpiCard[] | undefined) {
+  const filtered = (data || []).filter((item) => item?.title && !String(item.title).includes('库存总价'));
+  return KPI_ORDER.map((title, i) => {
+    const aliases = KPI_ALIASES[title] || [title];
+    const found = filtered.find((item) => aliases.includes(item.title));
+    if (!found) return { ...emptyKpi[i], title, color: KPI_COLORS[i] };
+    return { ...found, title, color: KPI_COLORS[i] };
+  });
+}
+
+function fmtNum(v: number) {
+  if (!Number.isFinite(v)) return '0';
+  if (Math.abs(v) >= 10000) return `${(v / 10000).toFixed(1)}万`;
+  return v % 1 === 0 ? v.toLocaleString() : v.toFixed(1);
+}
+
+function fmtKpi(v: number) {
+  if (!Number.isFinite(v)) return '0';
+  return v % 1 === 0 ? v.toLocaleString() : v.toFixed(1);
+}
+
+/** 手机端经营大屏（独立布局，不复用 PC 大屏 DOM） */
+export default function MobileScreen() {
+  const [datePreset, setDatePreset] = useState<DateRangePreset>('thisYear');
+  const [customRange, setCustomRange] = useState<[Dayjs, Dayjs] | null>(null);
+  const [rangeLabel, setRangeLabel] = useState('今年');
+  const [loading, setLoading] = useState(false);
+  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+  const [kpiCards, setKpiCards] = useState<DashboardKpiCard[]>(emptyKpi);
+  const [productionSummary, setProductionSummary] = useState<ProductionSummary>({
+    totalReceipt: 0,
+    totalDisassembly: 0,
+    totalWeight: 0,
+    avgPrice: 0,
+  });
+  const [salesSummary, setSalesSummary] = useState<SalesSummary>({
+    monthAmount: 0,
+    yearAmount: 0,
+    monthWan: 0,
+    yearWan: 0,
+    monthCount: 0,
+    yearCount: 0,
+  });
+  const [partStats, setPartStats] = useState<PartStats>({
+    yearAmount: 0,
+    monthAmount: 0,
+    yearWan: 0,
+    monthWan: 0,
+    yearWeight: 0,
+    monthWeight: 0,
+    yearCount: 0,
+    monthCount: 0,
+    categoryYear: [],
+    categoryMonth: [],
+  });
+  const [sourcePeriodStats, setSourcePeriodStats] = useState<SourcePeriodStats | null>(null);
+  const [staffRanking, setStaffRanking] = useState<StaffRankingItem[]>([]);
+  const [breakdown, setBreakdown] = useState<{
+    title: string;
+    total: number;
+    unit: string;
+    bySource: NonNullable<DashboardKpiCard['bySource']>;
+  } | null>(null);
+
+  const periodLabels = periodCompareLabels(datePreset);
+
+  const load = useCallback(async () => {
+    const range = resolveDateRange(datePreset, customRange);
+    setRangeLabel(range.label);
+    setLoading(true);
+    try {
+      const res = await getDigitalDashboard({
+        startDate: range.start,
+        endDate: range.end,
+      });
+      const data = res.data;
+      setKpiCards(mergeKpi(data.kpiCards));
+      setProductionSummary(data.productionSummary ?? {
+        totalReceipt: 0, totalDisassembly: 0, totalWeight: 0, avgPrice: 0,
+      });
+      setSalesSummary({
+        monthAmount: data.salesSummary?.monthAmount ?? 0,
+        yearAmount: data.salesSummary?.yearAmount ?? 0,
+        monthWan: data.salesSummary?.monthWan ?? 0,
+        yearWan: data.salesSummary?.yearWan ?? 0,
+        monthCount: data.salesSummary?.monthCount ?? 0,
+        yearCount: data.salesSummary?.yearCount ?? 0,
+      });
+      setPartStats({
+        yearAmount: data.partStats?.yearAmount ?? 0,
+        monthAmount: data.partStats?.monthAmount ?? 0,
+        yearWan: data.partStats?.yearWan ?? 0,
+        monthWan: data.partStats?.monthWan ?? 0,
+        yearWeight: data.partStats?.yearWeight ?? 0,
+        monthWeight: data.partStats?.monthWeight ?? 0,
+        yearCount: data.partStats?.yearCount ?? 0,
+        monthCount: data.partStats?.monthCount ?? 0,
+        categoryYear: data.partStats?.categoryYear || [],
+        categoryMonth: data.partStats?.categoryMonth || [],
+      });
+      setSourcePeriodStats(data.sourcePeriodStats ?? null);
+      const ranking =
+        data.staffRankingMonth?.length
+          ? data.staffRankingMonth
+          : data.staffRankingYear?.length
+            ? data.staffRankingYear
+            : data.staffRanking || [];
+      setStaffRanking(ranking.slice(0, 5));
+      setLastUpdated(new Date());
+    } catch {
+      setKpiCards(emptyKpi);
+      setLastUpdated(new Date());
+    } finally {
+      setLoading(false);
+    }
+  }, [datePreset, customRange]);
+
+  useEffect(() => {
+    load();
+    // 「全部」全表较重：5 分钟；默认今年等 1 分钟
+    const intervalMs = datePreset === 'all' ? 300_000 : 60_000;
+    const timer = setInterval(load, intervalMs);
+    return () => clearInterval(timer);
+  }, [load, datePreset]);
+
+  const salesHero = useMemo(() => {
+    const found = kpiCards.find((k) => k.title === '销售金额');
+    if (found) return found;
+    const wan = periodLabels.showSecondary
+      ? salesSummary.monthWan
+      : (salesSummary.yearWan || salesSummary.monthWan);
+    return {
+      title: '销售金额',
+      value: wan,
+      unit: '万元',
+      sub: periodLabels.showSecondary
+        ? `${periodLabels.primary} ${salesSummary.monthWan} 万 · ${periodLabels.secondary} ${salesSummary.yearWan} 万`
+        : `${periodLabels.primary} ${salesSummary.yearWan || salesSummary.monthWan} 万`,
+      color: '#4caf82',
+    } as DashboardKpiCard;
+  }, [kpiCards, salesSummary, periodLabels]);
+
+  const otherKpis = kpiCards.filter((k) => k.title !== '销售金额');
+
+  return (
+    <div className={`m-screen${loading ? ' is-loading' : ''}`}>
+      <header className="m-screen__hero">
+        <div className="m-screen__glow" aria-hidden />
+        <div className="m-screen__brand">
+          <div className="m-screen__mark" aria-hidden />
+          <div>
+            <strong>华成攒碳</strong>
+            <em>经营可视大屏</em>
+          </div>
+        </div>
+        <div className="m-screen__toolbar">
+          <Select
+            value={datePreset}
+            onChange={(v: DateRangePreset) => setDatePreset(v)}
+            options={DASHBOARD_DATE_PRESET_OPTIONS}
+            size="small"
+            className="m-screen__select"
+            popupMatchSelectWidth={false}
+          />
+          {datePreset === 'custom' && (
+            <DatePicker.RangePicker
+              value={customRange}
+              onChange={(dates) => setCustomRange(dates as [Dayjs, Dayjs] | null)}
+              allowClear={false}
+              size="small"
+              className="m-screen__range"
+            />
+          )}
+          <button type="button" className="m-screen__refresh" onClick={() => load()} aria-label="刷新">
+            <ReloadOutlined spin={loading} />
+          </button>
+        </div>
+        <div className="m-screen__meta">
+          <span className="m-screen__chip">{rangeLabel}</span>
+          <span className="m-screen__time">
+            {lastUpdated
+              ? lastUpdated.toLocaleString('zh-CN', { hour12: false, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+              : '--'}
+          </span>
+        </div>
+      </header>
+
+      <section
+        className="m-screen__sales"
+        onClick={
+          salesHero.bySource?.length
+            ? () =>
+                setBreakdown({
+                  title: salesHero.title,
+                  total: Number(salesHero.value) || 0,
+                  unit: salesHero.unit,
+                  bySource: salesHero.bySource || [],
+                })
+            : undefined
+        }
+      >
+        <div className="m-screen__sales-label">销售金额</div>
+        <div className="m-screen__sales-value">
+          <b>{fmtKpi(Number(salesHero.value) || 0)}</b>
+          <span>万元</span>
+        </div>
+        <div className="m-screen__sales-sub">{salesHero.sub || rangeLabel}</div>
+      </section>
+
+      <section className="m-screen__kpi">
+        {otherKpis.map((k) => {
+          const clickable = !!k.bySource?.length;
+          return (
+            <article
+              key={k.title}
+              className={`m-screen__kpi-card${clickable ? ' is-click' : ''}`}
+              onClick={
+                clickable
+                  ? () =>
+                      setBreakdown({
+                        title: k.title,
+                        total: Number(k.value) || 0,
+                        unit: k.unit,
+                        bySource: k.bySource || [],
+                      })
+                  : undefined
+              }
+            >
+              <div className="m-screen__kpi-title">{k.title}</div>
+              <div className="m-screen__kpi-num" style={{ color: k.color }}>
+                {fmtKpi(Number(k.value) || 0)}
+                <small>{k.unit}</small>
+              </div>
+              {k.sub ? <div className="m-screen__kpi-sub">{k.sub}</div> : null}
+            </article>
+          );
+        })}
+      </section>
+
+      <section className="m-screen__sources">
+        {(
+          [
+            { key: 'receipt' as const, title: '收车系统' },
+            { key: 'pricing' as const, title: '议价系统' },
+          ] as const
+        ).map((src) => {
+          const receipt = sourcePeriodStats?.receipt?.[src.key];
+          const inbound = sourcePeriodStats?.inbound?.[src.key];
+          const receiptPrimary = periodLabels.showSecondary
+            ? (receipt?.month ?? 0)
+            : (receipt?.year ?? receipt?.month ?? 0);
+          const inboundPrimary = periodLabels.showSecondary
+            ? (inbound?.month ?? 0)
+            : (inbound?.year ?? inbound?.month ?? 0);
+          return (
+            <div key={src.key} className="m-screen__source">
+              <div className="m-screen__source-head">
+                <strong>{src.title}</strong>
+                <span>{periodLabels.head}</span>
+              </div>
+              <div className="m-screen__source-row">
+                <div>
+                  <div className="lbl">收货</div>
+                  <div className="num">{fmtNum(receiptPrimary)}</div>
+                </div>
+                <div>
+                  <div className="lbl">入库</div>
+                  <div className="num">{fmtNum(inboundPrimary)}</div>
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </section>
+
+      <section className="m-screen__panel">
+        <div className="m-screen__panel-title">
+          <span>生产概览</span>
+          <em>收货 · 拆解 · 吨重</em>
+        </div>
+        <div className="m-screen__quad">
+          {[
+            { label: '总收货', value: productionSummary.totalReceipt, unit: '辆' },
+            { label: '总拆解', value: productionSummary.totalDisassembly, unit: '辆' },
+            { label: '总吨位', value: productionSummary.totalWeight, unit: '吨' },
+            { label: '均价', value: productionSummary.avgPrice, unit: '元/吨' },
+          ].map((s) => (
+            <div key={s.label} className="m-screen__quad-item">
+              <div className="lbl">{s.label}</div>
+              <div className="val">
+                {fmtNum(s.value)}
+                <small>{s.unit}</small>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <section className="m-screen__panel">
+        <div className="m-screen__panel-title">
+          <span>配件销售</span>
+          <em>台账汇总</em>
+        </div>
+        <div className="m-screen__pair">
+          <div className="m-screen__pair-item">
+            <div className="lbl">{periodLabels.primary}</div>
+            <div className="val">
+              {periodLabels.showSecondary ? partStats.monthWan : (partStats.yearWan || partStats.monthWan)}
+              <small>万元</small>
+            </div>
+            <div className="meta">
+              {periodLabels.showSecondary ? partStats.monthCount : (partStats.yearCount || partStats.monthCount)} 笔
+              {' · '}
+              {periodLabels.showSecondary ? partStats.monthWeight : (partStats.yearWeight || partStats.monthWeight)} 吨
+            </div>
+          </div>
+          {periodLabels.showSecondary ? (
+            <div className="m-screen__pair-item">
+              <div className="lbl">{periodLabels.secondary}</div>
+              <div className="val">
+                {partStats.yearWan}
+                <small>万元</small>
+              </div>
+              <div className="meta">
+                {partStats.yearCount} 笔 · {partStats.yearWeight} 吨
+              </div>
+            </div>
+          ) : null}
+        </div>
+      </section>
+
+      <section className="m-screen__panel">
+        <div className="m-screen__panel-title">
+          <span>业务员排行</span>
+          <em>TOP {staffRanking.length || 5}</em>
+        </div>
+        {staffRanking.length === 0 ? (
+          <div className="m-screen__empty">暂无排行数据</div>
+        ) : (
+          <ol className="m-screen__rank">
+            {staffRanking.map((item, idx) => {
+              const max = Math.max(...staffRanking.map((r) => Number(r.monthly) || 0), 1);
+              const count = Number(item.monthly) || 0;
+              const pct = Math.round((count / max) * 100);
+              return (
+                <li key={`${item.name}-${idx}`}>
+                  <div className="m-screen__rank-row">
+                    <span className={`m-screen__badge${idx < 3 ? ' is-top' : ''}`}>{idx + 1}</span>
+                    <span className="name">{item.name || '-'}</span>
+                    <span className="amt">{count.toLocaleString()} 辆</span>
+                  </div>
+                  <div className="m-screen__bar">
+                    <i style={{ width: `${pct}%` }} />
+                  </div>
+                </li>
+              );
+            })}
+          </ol>
+        )}
+      </section>
+
+      <SourceBreakdownModal
+        open={!!breakdown}
+        title={breakdown?.title || ''}
+        total={breakdown?.total || 0}
+        unit={breakdown?.unit || '辆'}
+        bySource={breakdown?.bySource}
+        onClose={() => setBreakdown(null)}
+      />
+    </div>
+  );
+}

@@ -64,6 +64,27 @@ export function getDingtalkEventDetail(id: number) {
   return request<DingtalkEvent>({ url: `/dingtalk/events/${id}`, method: 'get' });
 }
 
+/** 云环境联调：向指定用户发送钉钉工作通知 */
+export function sendDingtalkTestNotify(data: {
+  userIds?: number[];
+  dingtalkUserIds?: string[];
+  phones?: string[];
+  title?: string;
+  content?: string;
+}) {
+  return request<{
+    taskId?: number;
+    dingtalkUserIds?: string[];
+    unresolved?: string[];
+    agentId?: string;
+    message?: string;
+  }>({
+    url: '/dingtalk/test-notify',
+    method: 'post',
+    data,
+  });
+}
+
 export function getDingtalkFormConfigs() {
   return request<DingtalkFormConfig[]>({ url: '/dingtalk/form-config', method: 'get' });
 }
@@ -92,4 +113,28 @@ export function deleteDingtalkFormConfig(id: number) {
 
 export function toggleDingtalkFormConfigStatus(id: number) {
   return request<DingtalkFormConfig>({ url: `/dingtalk/form-config/${id}/toggle`, method: 'post' });
+}
+
+/** 预览：钉钉 OA 控件 ↔ 本系统业务字段映射（不改业务列表字段） */
+export function getDingtalkFormFieldMapping(id: number) {
+  return request<{
+    formId: string;
+    formName?: string;
+    formKind?: string;
+    bizSource?: string;
+    message?: string;
+    mappings: {
+      id?: number;
+      oaFieldName: string;
+      bizFieldKey?: string;
+      bizFieldLabel?: string;
+      bizSource?: string;
+      transformHint?: string;
+      remark?: string;
+      sortOrder?: number;
+    }[];
+  }>({
+    url: `/dingtalk/form-config/${id}/field-mapping`,
+    method: 'get',
+  });
 }

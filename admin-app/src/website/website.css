@@ -513,12 +513,19 @@
 }
 
 .site-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 36px 7vw 0;
+  background: var(--night);
+  color: #e8eef5;
+}
+
+.site-footer-main {
   display: grid;
   grid-template-columns: 1.4fr 1fr auto;
   gap: 24px;
-  padding: 36px 7vw 28px;
-  background: var(--night);
-  color: #e8eef5;
+  padding-bottom: 28px;
 }
 
 .site-footer p,
@@ -535,11 +542,36 @@
 
 .site-footer-meta {
   text-align: right;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
 }
 
 .site-footer-meta a {
   color: #a9b7c7;
   font-size: 13px;
+  margin-top: 0;
+}
+
+.site-footer-beian {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 14px 7vw 18px;
+  border-top: 1px solid rgba(232, 238, 245, 0.12);
+  text-align: center;
+}
+
+.site-footer-beian a {
+  display: inline;
+  margin-top: 0;
+  color: #a9b7c7;
+  font-size: 13px;
+}
+
+.site-footer-beian a:hover {
+  color: #e8eef5;
 }
 
 .page-stage {
@@ -640,7 +672,7 @@
   .step-row,
   .card-grid,
   .contact-list,
-  .site-footer {
+  .site-footer-main {
     grid-template-columns: 1fr;
   }
 
@@ -652,6 +684,11 @@
   .site-footer-meta {
     display: block;
     text-align: left;
+  }
+
+  .site-footer-beian {
+    justify-content: center;
+    text-align: center;
   }
 
   .section-head a {

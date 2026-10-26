@@ -49,6 +49,9 @@ export function DynamicFormFields({ fields, initialValues, disabled }: Props) {
                 <Select
                   mode={f.type === 'multiselect' ? 'multiple' : undefined}
                   disabled={disabled}
+                  showSearch
+                  allowClear
+                  optionFilterProp="label"
                   options={(f.options || []).map((o: unknown) => {
                     if (typeof o === 'string') return { label: o, value: o };
                     const obj = o as { label?: string; value?: string; text?: string; name?: string };

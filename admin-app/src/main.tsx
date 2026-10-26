@@ -1,13 +1,13 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
-import { ConfigProvider } from 'antd';
+import { App as AntdApp, ConfigProvider } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
 import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn';
 import App from './App';
-import MobileConfigProvider from '@/components/MobileConfigProvider';
 import './index.css';
 import './styles/mobile-overlay.css';
+import '@app/styles/h5-app.css';
 
 dayjs.locale('zh-cn');
 
@@ -21,9 +21,9 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
         },
       }}
     >
-      <MobileConfigProvider>
+      <AntdApp>
         <App />
-      </MobileConfigProvider>
+      </AntdApp>
     </ConfigProvider>
   </React.StrictMode>,
 );

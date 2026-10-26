@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Card,
   Row,
@@ -13,17 +13,20 @@ import {
   Modal,
   Typography,
   message,
+  Tooltip,
 } from 'antd';
 import {
   PlayCircleOutlined,
   PauseCircleOutlined,
   ReloadOutlined,
   EyeOutlined,
+  ColumnWidthOutlined,
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import type { ColumnsType } from 'antd/es/table';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { withMobilePagination } from '@/utils/mobileUi';
+import { useListTableConfig } from '@/hooks/useListTableConfig';
 import {
   getDingtalkStatus,
   updateDingtalkConfig,
@@ -31,9 +34,12 @@ import {
   stopDingtalkStream,
   getDingtalkEvents,
   getDingtalkEventDetail,
+  sendDingtalkTestNotify,
   type DingtalkEvent,
   type DingtalkStatus,
 } from '@/api/dingtalk';
+
+const PAGE_LIST_KEY = 'dingtalk.events';
 
 const { Title, Paragraph, Link } = Typography;
 
@@ -49,6 +55,8 @@ export default function DingtalkDataPage() {
   const [detailVisible, setDetailVisible] = useState(false);
   const [detailData, setDetailData] = useState('');
   const [form] = Form.useForm();
+  const [notifyForm] = Form.useForm();
+  const [notifyLoading, setNotifyLoading] = useState(false);
 
   const fetchStatus = useCallback(async () => {
     const res = await getDingtalkStatus();
@@ -89,6 +97,49 @@ export default function DingtalkDataPage() {
     }
   };
 
+  const handleTestNotify = async (values: {
+    dingtalkUserIds?: string;
+    phones?: string;
+    userIds?: string;
+    title?: string;
+    content?: string;
+  }) => {
+    const split = (s?: string) =>
+      (s || '')
+        .split(/[,，\s]+/)
+        .map((x) => x.trim())
+        .filter(Boolean);
+    const dingtalkUserIds = split(values.dingtalkUserIds);
+    const phones = split(values.phones);
+    const userIds = split(values.userIds)
+      .map((x) => Number(x))
+      .filter((n) => Number.isFinite(n) && n > 0);
+    if (!dingtalkUserIds.length && !phones.length && !userIds.length) {
+      message.warning('请至少填写钉钉 userid / 手机号 / 本系统用户ID 之一');
+      return;
+    }
+    setNotifyLoading(true);
+    try {
+      const res = await sendDingtalkTestNotify({
+        dingtalkUserIds: dingtalkUserIds.length ? dingtalkUserIds : undefined,
+        phones: phones.length ? phones : undefined,
+        userIds: userIds.length ? userIds : undefined,
+        title: values.title,
+        content: values.content,
+      });
+      message.success(
+        `${res.data?.message || '已发送'}（taskId=${res.data?.taskId ?? '-'}，agentId=${res.data?.agentId ?? '-'}）`,
+      );
+      if (res.data?.unresolved?.length) {
+        message.warning(`部分未解析：${res.data.unresolved.join('；')}`);
+      }
+    } catch (e: unknown) {
+      message.error(e instanceof Error ? e.message : '发送失败');
+    } finally {
+      setNotifyLoading(false);
+    }
+  };
+
   const handleStart = async () => {
     setActionLoading(true);
     try {
@@ -122,7 +173,7 @@ export default function DingtalkDataPage() {
     setDetailVisible(true);
   };
 
-  const columns: ColumnsType<DingtalkEvent> = [
+  const defaultColumns: ColumnsType<DingtalkEvent> = useMemo(() => [
     { title: 'ID', dataIndex: 'id', width: 80 },
     { title: '事件ID', dataIndex: 'eventId', ellipsis: true, width: 200 },
     { title: '事件类型', dataIndex: 'eventType', width: 180 },
@@ -148,6 +199,7 @@ export default function DingtalkDataPage() {
     },
     {
       title: '操作',
+      key: 'action',
       width: 100,
       render: (_, record) => (
         <Button type="link" icon={<EyeOutlined />} onClick={() => showDetail(record.id)}>
@@ -155,7 +207,18 @@ export default function DingtalkDataPage() {
         </Button>
       ),
     },
-  ];
+  ], []);
+
+  const {
+    columns,
+    components: tableComponents,
+    scrollX,
+    resetColumnSettings,
+  } = useListTableConfig<DingtalkEvent>({
+    pageKey: PAGE_LIST_KEY,
+    defaultColumns,
+    minScrollX: 900,
+  });
 
   return (
     <div className="page-container">
@@ -242,21 +305,80 @@ export default function DingtalkDataPage() {
         </Col>
       </Row>
 
+      <Card title="工作通知测试（付款申请联调）" style={{ marginTop: 16 }}>
+        <Paragraph type="secondary" style={{ marginBottom: 12 }}>
+          发包到云环境后，可向具体用户发一条钉钉工作通知，验证 AgentId / 通讯录 userid / 权限是否打通。
+          接收人需已在「组织同步」中绑定钉钉 userid。
+        </Paragraph>
+        <Form form={notifyForm} layout="vertical" onFinish={handleTestNotify}>
+          <Row gutter={16}>
+            <Col xs={24} md={8}>
+              <Form.Item label="钉钉 userid（逗号分隔）" name="dingtalkUserIds">
+                <Input placeholder="如：manager123,user456" allowClear />
+              </Form.Item>
+            </Col>
+            <Col xs={24} md={8}>
+              <Form.Item label="手机号（逗号分隔）" name="phones">
+                <Input placeholder="匹配已同步用户" allowClear />
+              </Form.Item>
+            </Col>
+            <Col xs={24} md={8}>
+              <Form.Item label="本系统用户 ID（逗号分隔）" name="userIds">
+                <Input placeholder="如：1,2,3" allowClear />
+              </Form.Item>
+            </Col>
+          </Row>
+          <Row gutter={16}>
+            <Col xs={24} md={8}>
+              <Form.Item label="标题" name="title" initialValue="付款申请流程测试通知">
+                <Input allowClear />
+              </Form.Item>
+            </Col>
+            <Col xs={24} md={16}>
+              <Form.Item
+                label="内容（支持 markdown）"
+                name="content"
+                initialValue="### 付款申请流程测试\n\n云环境钉钉工作通知测试，请忽略。"
+              >
+                <Input.TextArea rows={2} allowClear />
+              </Form.Item>
+            </Col>
+          </Row>
+          <Button type="primary" htmlType="submit" loading={notifyLoading}>
+            发送测试通知
+          </Button>
+        </Form>
+      </Card>
+
       <Card
         title="事件推送记录"
         style={{ marginTop: 16 }}
         extra={
-          <Button icon={<ReloadOutlined />} onClick={fetchEvents}>
-            刷新
-          </Button>
+          <Space>
+            <Tooltip title="恢复默认列宽与列顺序">
+              <Button
+                icon={<ColumnWidthOutlined />}
+                onClick={() => {
+                  resetColumnSettings();
+                  message.success('已重置列设置');
+                }}
+              >
+                重置列设置
+              </Button>
+            </Tooltip>
+            <Button icon={<ReloadOutlined />} onClick={fetchEvents}>
+              刷新
+            </Button>
+          </Space>
         }
       >
         <Table
           rowKey="id"
           columns={columns}
+          components={tableComponents}
           dataSource={events}
           loading={loading}
-          scroll={{ x: 900 }}
+          scroll={{ x: scrollX }}
           pagination={withMobilePagination(isMobile, {
             current: pageNo,
             pageSize,

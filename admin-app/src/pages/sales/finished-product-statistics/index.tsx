@@ -1,12 +1,23 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Card, Table, Button, Space, Form, DatePicker, Select, InputNumber, Input, message, Modal, Spin } from 'antd';
-import { EditOutlined, SaveOutlined, PlusOutlined, SearchOutlined, ExportOutlined, ReloadOutlined } from '@ant-design/icons';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Card, Table, Button, Space, Form, DatePicker, Select, InputNumber, Input, message, Modal, Spin, Tooltip } from 'antd';
+import { EditOutlined, SaveOutlined, PlusOutlined, SearchOutlined, ExportOutlined, ReloadOutlined, ColumnWidthOutlined } from '@ant-design/icons';
+import { type ExcelColumn, exportListRows } from '@/utils/excelIo';
+
+const STAT_EXCEL_COLUMNS: ExcelColumn[] = [
+  { key: 'productName', title: '品名' },
+  { key: 'netWeight', title: '净重' },
+  { key: 'totalPrice', title: '总价(含税)' },
+];
 import type { ColumnsType } from 'antd/es/table';
+import type { TableProps } from 'antd';
 import dayjs from 'dayjs';
 import { makeEditColumn } from '@/components/TableEditColumn';
 import { useIsMobile } from '@/hooks/useIsMobile';
+import { useListTableConfig } from '@/hooks/useListTableConfig';
 import MobileStatSummary from '@/components/MobileStatSummary';
 import { getFinishedSalesStatistics, type SalesStatRow } from '@/api/jdy';
+
+const PAGE_LIST_KEY = 'sales.finished-product-statistics';
 
 interface StatsItem {
   key: string;
@@ -62,12 +73,20 @@ const calculateSummary = (data: StatsItem[]) => {
 interface StatCardProps {
   title: string;
   data: StatsItem[];
-  onEdit: (record: StatsItem) => void;
+  columns: ColumnsType<StatsItem>;
+  tableComponents: NonNullable<TableProps<StatsItem>['components']>;
+  scrollX: number;
 }
 
-const StatCard: React.FC<StatCardProps & { compact?: boolean }> = ({ title, data, compact, onEdit }) => {
+const StatCard: React.FC<StatCardProps & { compact?: boolean }> = ({
+  title,
+  data,
+  compact,
+  columns,
+  tableComponents,
+  scrollX,
+}) => {
   const summary = calculateSummary(data);
-  const columns: ColumnsType<StatsItem> = [...baseColumns, makeEditColumn<StatsItem>(onEdit)];
 
   return (
     <Card
@@ -78,10 +97,12 @@ const StatCard: React.FC<StatCardProps & { compact?: boolean }> = ({ title, data
     >
       <Table
         columns={columns}
+        components={tableComponents}
         dataSource={data}
         pagination={false}
         bordered
         size="small"
+        scroll={{ x: scrollX }}
         locale={{ emptyText: '暂无数据' }}
         footer={() => (
           <div style={{ display: 'flex', justifyContent: 'flex-end', fontWeight: 600 }}>
@@ -149,11 +170,27 @@ export default function FinishedProductStatistics() {
     loadData();
   }, [loadData]);
 
-  const handleEdit = (record: StatsItem) => {
+  const handleEdit = useCallback((record: StatsItem) => {
     setEditing(record);
     editForm.setFieldsValue(record);
     setEditOpen(true);
-  };
+  }, [editForm]);
+
+  const defaultColumns: ColumnsType<StatsItem> = useMemo(
+    () => [...baseColumns, makeEditColumn<StatsItem>(handleEdit)],
+    [handleEdit],
+  );
+
+  const {
+    columns,
+    components: tableComponents,
+    scrollX,
+    resetColumnSettings,
+  } = useListTableConfig<StatsItem>({
+    pageKey: PAGE_LIST_KEY,
+    defaultColumns,
+    minScrollX: 800,
+  });
 
   const handleEditOk = async () => {
     const values = await editForm.validateFields();
@@ -222,6 +259,17 @@ export default function FinishedProductStatistics() {
           <Button icon={<ReloadOutlined />} onClick={() => loadData()} loading={loading}>
             刷新
           </Button>
+          <Tooltip title="恢复默认列宽与列顺序">
+            <Button
+              icon={<ColumnWidthOutlined />}
+              onClick={() => {
+                resetColumnSettings();
+                message.success('已重置列设置');
+              }}
+            >
+              重置列设置
+            </Button>
+          </Tooltip>
         </Space>
         <Space wrap>
           <Form form={form} layout={isMobile ? 'vertical' : 'inline'} style={{ width: isMobile ? '100%' : undefined }}>
@@ -241,7 +289,20 @@ export default function FinishedProductStatistics() {
                 <Button icon={<SearchOutlined />} type="primary" onClick={handleSearch} loading={loading}>
                   查询
                 </Button>
-                <Button icon={<ExportOutlined />}>导出</Button>
+                <Button
+                  icon={<ExportOutlined />}
+                  onClick={() => {
+                    const all = [...todayRows, ...monthRows, ...yearRows];
+                    exportListRows({
+                      allRows: all,
+                      selectedRowKeys: [],
+                      columns: STAT_EXCEL_COLUMNS,
+                      fileName: '成品销售统计',
+                    });
+                  }}
+                >
+                  导出
+                </Button>
               </Space>
             </Form.Item>
           </Form>
@@ -273,9 +334,9 @@ export default function FinishedProductStatistics() {
           )}
 
           <div style={{ display: 'flex', flexWrap: 'wrap' }}>
-            <StatCard title="本日销售统计" data={todayRows} onEdit={handleEdit} compact={isMobile} />
-            <StatCard title="本月销售统计" data={monthRows} onEdit={handleEdit} compact={isMobile} />
-            <StatCard title="本年销售统计" data={yearRows} onEdit={handleEdit} compact={isMobile} />
+            <StatCard title="本日销售统计" data={todayRows} columns={columns} tableComponents={tableComponents} scrollX={scrollX} compact={isMobile} />
+            <StatCard title="本月销售统计" data={monthRows} columns={columns} tableComponents={tableComponents} scrollX={scrollX} compact={isMobile} />
+            <StatCard title="本年销售统计" data={yearRows} columns={columns} tableComponents={tableComponents} scrollX={scrollX} compact={isMobile} />
           </div>
         </div>
       </Spin>

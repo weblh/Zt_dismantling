@@ -1,8 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Table, Button, Space, Input, Modal, Form, message } from 'antd';
+import React, { useCallback, useMemo, useState } from 'react';
+import { Table, Button, Space, Input, Modal, Form, message, Tooltip } from 'antd';
 import {
-  PlusOutlined, ExportOutlined, DeleteOutlined,
-  HistoryOutlined, EditOutlined,
+  PlusOutlined, ExportOutlined, ImportOutlined, DeleteOutlined,
+  HistoryOutlined, EditOutlined, ColumnWidthOutlined,
 } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import {
@@ -14,27 +14,73 @@ import {
 } from '@/utils/dictStore';
 import { useBasicDictHydrate } from '@/hooks/useBasicDictHydrate';
 import BasicJdySyncButton from '@/components/BasicJdySyncButton';
-import BasicFuzzyFilter, { filterBasicRows } from '@/components/BasicFuzzyFilter';
+import BizExcelImportModal from '@/components/BizExcelImportModal';
+import BasicFuzzyFilter, {
+  filterBasicRows,
+  filterBasicRowsByFieldValues,
+} from '@/components/BasicFuzzyFilter';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { withMobilePagination } from '@/utils/mobileUi';
+import { useListTableConfig } from '@/hooks/useListTableConfig';
+import { getPageListConfig, setPageSearchFieldKeys } from '@/utils/listUiConfig';
+import { type ExcelColumn, type ImportMode, exportListRows } from '@/utils/excelIo';
+
+const PAGE_LIST_KEY = 'basic.salesman';
+
+const EXCEL_COLUMNS: ExcelColumn[] = [
+  { key: 'salesman', title: '业务员' },
+  { key: 'submitter', title: '提交人' },
+  { key: 'submitTime', title: '提交时间' },
+  { key: 'updateTime', title: '更新时间' },
+];
 
 export default function Salesman() {
   const isMobile = useIsMobile();
   const [rows, setRows] = useState<SalesmanRecord[]>([]);
   const [loading, setLoading] = useState(false);
   const [searchValue, setSearchValue] = useState('');
-  const [selectedFields, setSelectedFields] = useState<string[]>([]);
+  const [selectedFields, setSelectedFields] = useState<string[]>(
+    () => getPageListConfig(PAGE_LIST_KEY).searchFieldKeys || [],
+  );
+  const [fieldValues, setFieldValues] = useState<Record<string, string>>(() => {
+    const keys = getPageListConfig(PAGE_LIST_KEY).searchFieldKeys || [];
+    return Object.fromEntries(keys.map((key) => [key, '']));
+  });
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const [modalOpen, setModalOpen] = useState(false);
+  const [importModalOpen, setImportModalOpen] = useState(false);
   const [editing, setEditing] = useState<SalesmanRecord | null>(null);
   const [form] = Form.useForm();
 
   const refresh = useBasicDictHydrate('salesman', listSalesmen, setRows, setLoading);
 
-  const dataSource = useMemo(
-    () => filterBasicRows(rows, searchValue, selectedFields),
-    [rows, searchValue, selectedFields],
-  );
+  const dataSource = useMemo(() => {
+    if (selectedFields.length > 0) {
+      return filterBasicRowsByFieldValues(rows, fieldValues, selectedFields);
+    }
+    return filterBasicRows(rows, searchValue, selectedFields);
+  }, [rows, searchValue, selectedFields, fieldValues]);
+
+  const handleExport = () => {
+    exportListRows({
+      allRows: dataSource,
+      selectedRowKeys,
+      columns: EXCEL_COLUMNS,
+      fileName: '业务员',
+    });
+  };
+
+  const handleImportRows = async (imported: Record<string, unknown>[], _mode: ImportMode) => {
+    let added = 0;
+    imported.forEach((r) => {
+      const name = String(r.salesman ?? '').trim();
+      if (!name) return;
+      createSalesman(name);
+      added += 1;
+    });
+    refresh();
+    message.success(`导入完成：新增 ${added} 条`);
+  };
 
   const openAdd = () => {
     setEditing(null);
@@ -42,11 +88,11 @@ export default function Salesman() {
     setModalOpen(true);
   };
 
-  const openEdit = (record: SalesmanRecord) => {
+  const openEdit = useCallback((record: SalesmanRecord) => {
     setEditing(record);
     form.setFieldsValue(record);
     setModalOpen(true);
-  };
+  }, [form]);
 
   const handleOk = async () => {
     const values = await form.validateFields();
@@ -61,19 +107,31 @@ export default function Salesman() {
     setModalOpen(false);
   };
 
-  const columns: ColumnsType<SalesmanRecord> = [
+  const defaultColumns: ColumnsType<SalesmanRecord> = useMemo(() => [
     { title: '业务员', dataIndex: 'salesman', width: 200 },
     { title: '提交人', dataIndex: 'submitter', width: 120 },
     { title: '提交时间', dataIndex: 'submitTime', width: 160 },
     { title: '更新时间', dataIndex: 'updateTime', width: 160 },
     {
       title: '操作',
+      key: 'action',
       width: 90,
       render: (_: unknown, record: SalesmanRecord) => (
         <Button type="link" size="small" icon={<EditOutlined />} onClick={() => openEdit(record)}>编辑</Button>
       ),
     },
-  ];
+  ], [openEdit]);
+
+  const {
+    columns,
+    components: tableComponents,
+    scrollX,
+    resetColumnSettings,
+  } = useListTableConfig<SalesmanRecord>({
+    pageKey: PAGE_LIST_KEY,
+    defaultColumns,
+    minScrollX: 720,
+  });
 
   return (
     <div className="page-container">
@@ -81,7 +139,12 @@ export default function Salesman() {
         <Space wrap>
           <Button type="primary" icon={<PlusOutlined />} onClick={openAdd}>添加</Button>
           <BasicJdySyncButton onSynced={refresh} />
-          <Button icon={<ExportOutlined />}>导出</Button>
+          <Button icon={<ImportOutlined />} onClick={() => setImportModalOpen(true)}>导入</Button>
+          <Tooltip title={selectedRowKeys.length ? `导出勾选的 ${selectedRowKeys.length} 条` : '未勾选时导出当前筛选数据'}>
+            <Button icon={<ExportOutlined />} onClick={handleExport}>
+              {selectedRowKeys.length ? `导出(${selectedRowKeys.length})` : '导出'}
+            </Button>
+          </Tooltip>
           <Button
             icon={<DeleteOutlined />}
             disabled={!selectedRowKeys.length}
@@ -95,6 +158,17 @@ export default function Salesman() {
             删除
           </Button>
           <Button icon={<HistoryOutlined />}>操作记录</Button>
+          <Tooltip title="恢复默认列宽与列顺序">
+            <Button
+              icon={<ColumnWidthOutlined />}
+              onClick={() => {
+                resetColumnSettings();
+                message.success('已重置列设置');
+              }}
+            >
+              重置列设置
+            </Button>
+          </Tooltip>
         </Space>
         <Space wrap style={{ width: isMobile ? '100%' : undefined }}>
           <BasicFuzzyFilter
@@ -102,8 +176,16 @@ export default function Salesman() {
             keyword={searchValue}
             onKeywordChange={setSearchValue}
             selectedFields={selectedFields}
-            onSelectedFieldsChange={setSelectedFields}
+            onSelectedFieldsChange={(next) => {
+              setSelectedFields(next);
+              setPageSearchFieldKeys(PAGE_LIST_KEY, next);
+            }}
+            fieldValues={fieldValues}
+            onFieldValuesChange={setFieldValues}
+            optionSource={rows}
             inputWidth={isMobile ? '100%' : 200}
+            onRefresh={refresh}
+            refreshLoading={loading}
           />
         </Space>
       </div>
@@ -111,12 +193,13 @@ export default function Salesman() {
         <Table
           rowKey="id"
           columns={columns}
+          components={tableComponents}
           dataSource={dataSource}
           loading={loading}
           rowSelection={{ selectedRowKeys, onChange: setSelectedRowKeys }}
           pagination={withMobilePagination(isMobile, { pageSize: 20, showTotal: (t) => `共 ${t} 条` })}
           bordered
-          scroll={{ x: 720 }}
+          scroll={{ x: scrollX }}
         />
       </div>
       <Modal title={editing ? '编辑业务员' : '添加业务员'} open={modalOpen} onOk={handleOk} onCancel={() => setModalOpen(false)} destroyOnClose>
@@ -126,6 +209,14 @@ export default function Salesman() {
           </Form.Item>
         </Form>
       </Modal>
+      <BizExcelImportModal
+        open={importModalOpen}
+        onCancel={() => setImportModalOpen(false)}
+        columns={EXCEL_COLUMNS}
+        fileName="业务员"
+        matchKeys={['salesman']}
+        onImport={handleImportRows}
+      />
     </div>
   );
 }

@@ -12,7 +12,11 @@ export default function BasicJdySyncButton({ onSynced }: { onSynced?: () => void
     setSyncing(true);
     try {
       const res = await syncDictsFromJdy();
-      await Promise.all(Object.keys(BIZ_KEY_TO_DICT_TYPE).map((key) => hydrateBizFromDictServer(key)));
+      await Promise.all(
+        Object.keys(BIZ_KEY_TO_DICT_TYPE).map((key) =>
+          hydrateBizFromDictServer(key, { conflict: 'preferDict' }),
+        ),
+      );
       message.success(res.data?.message || '已从简道云同步基础资料');
       onSynced?.();
     } catch {

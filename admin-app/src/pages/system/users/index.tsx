@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Alert,
   Button,
+  Card,
   Checkbox,
   Form,
   Input,
@@ -9,19 +11,52 @@ import {
   Space,
   Table,
   Tag,
+  Tooltip,
   message,
 } from 'antd';
-import { PlusOutlined, EditOutlined } from '@ant-design/icons';
+import { PlusOutlined, EditOutlined, ColumnWidthOutlined, ReloadOutlined, CloudSyncOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
-import { createUser, listUsers, updateUser } from '@/api/users';
+import { createUser, listUsers, syncUserPermissions, updateUser } from '@/api/users';
 import type { UserInfo } from '@/api/auth';
 import { APP_ENTRIES, type AppCode } from '@/config/apps';
 import { useDepartmentOptions } from '@/config/departments';
 import { listAssignableRoles, type RoleInfo } from '@/api/roles';
 import PageHeaderBar from '@/components/PageHeaderBar';
+import PageErrorBoundary from '@/components/PageErrorBoundary';
 import { useIsMobile } from '@/hooks/useIsMobile';
+import { useListTableConfig } from '@/hooks/useListTableConfig';
+
+const PAGE_LIST_KEY = 'system.users';
 
 const APP_OPTIONS = APP_ENTRIES.map((a) => ({ label: a.name, value: a.code }));
+
+/** 兼容后端偶发返回字符串 / 逗号串，避免 .map 崩溃导致白屏 */
+function normalizeAppPermissions(raw: unknown): string[] {
+  if (Array.isArray(raw)) {
+    return raw.map(String).map((s) => s.trim()).filter(Boolean);
+  }
+  if (typeof raw === 'string') {
+    const s = raw.trim();
+    if (!s) return [];
+    if (s.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(s);
+        return normalizeAppPermissions(parsed);
+      } catch {
+        /* fall through */
+      }
+    }
+    return s.split(',').map((x) => x.trim()).filter(Boolean);
+  }
+  return [];
+}
+
+function normalizeUser(u: UserInfo): UserInfo {
+  return {
+    ...u,
+    appPermissions: normalizeAppPermissions(u.appPermissions),
+  };
+}
 
 function roleTag(role?: string, roleName?: string) {
   if (role === 'SUPER_ADMIN') return <Tag color="purple">超管</Tag>;
@@ -29,10 +64,12 @@ function roleTag(role?: string, roleName?: string) {
   return <Tag>{roleName || role || '普通用户'}</Tag>;
 }
 
-export default function SystemUsersPage() {
+function SystemUsersPageInner() {
   const isMobile = useIsMobile();
   const departmentOptions = useDepartmentOptions();
   const [loading, setLoading] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [users, setUsers] = useState<UserInfo[]>([]);
   const [roleOptions, setRoleOptions] = useState<{ value: string; label: string }[]>([
     { value: 'USER', label: '普通用户' },
@@ -45,14 +82,15 @@ export default function SystemUsersPage() {
   const [createForm] = Form.useForm();
   const [editForm] = Form.useForm();
 
-  const load = async () => {
+  const load = useCallback(async () => {
     try {
       setLoading(true);
+      setLoadError(null);
       const [userRes, roleRes] = await Promise.all([
         listUsers(),
         listAssignableRoles().catch(() => ({ data: [] as RoleInfo[] })),
       ]);
-      setUsers(userRes.data || []);
+      setUsers((userRes.data || []).map(normalizeUser));
       const roles = roleRes.data || [];
       if (roles.length) {
         setRoleOptions(roles.map((r) => ({ value: r.code, label: r.name })));
@@ -62,16 +100,48 @@ export default function SystemUsersPage() {
         });
         setRoleNameMap(map);
       }
-    } catch {
-      // handled by interceptor
+    } catch (e) {
+      setLoadError(e instanceof Error ? e.message : '加载用户列表失败');
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     load();
-  }, []);
+  }, [load]);
+
+  const handleSyncPermissions = () => {
+    Modal.confirm({
+      title: '同步钉钉组织与简道云权限？',
+      width: 520,
+      content: (
+        <div>
+          <p style={{ marginBottom: 8 }}>将依次执行：</p>
+          <ol style={{ margin: 0, paddingLeft: 20 }}>
+            <li>从钉钉通讯录同步部门与人员</li>
+            <li>拉取简道云表单，与本系统菜单取交集（无对应菜单不赋权）</li>
+            <li>按钉钉部门名 + 简道云企业角色名匹配后写入用户菜单</li>
+          </ol>
+          <p style={{ marginTop: 8, color: '#666' }}>超管不受影响；无部门/角色线索的用户仍走角色默认菜单。</p>
+        </div>
+      ),
+      okText: '开始同步',
+      cancelText: '取消',
+      onOk: async () => {
+        try {
+          setSyncing(true);
+          const res = await syncUserPermissions(true);
+          message.success(res.data?.message || '同步完成');
+          await load();
+        } catch {
+          // handled by request
+        } finally {
+          setSyncing(false);
+        }
+      },
+    });
+  };
 
   const handleCreate = async () => {
     const values = await createForm.validateFields();
@@ -83,7 +153,7 @@ export default function SystemUsersPage() {
         phone: values.phone,
         role: values.role,
         department: values.department,
-        appPermissions: values.appPermissions || [],
+        appPermissions: normalizeAppPermissions(values.appPermissions),
       });
       message.success('用户已创建');
       setCreateOpen(false);
@@ -94,18 +164,18 @@ export default function SystemUsersPage() {
     }
   };
 
-  const openEdit = (record: UserInfo) => {
+  const openEdit = useCallback((record: UserInfo) => {
     setEditing(record);
     editForm.setFieldsValue({
       nickname: record.nickname,
       phone: record.phone,
       role: record.role === 'SUPER_ADMIN' ? undefined : record.role || 'USER',
-      department: record.department || record.deptIds || undefined,
-      appPermissions: record.appPermissions || [],
+      department: record.department || undefined,
+      appPermissions: normalizeAppPermissions(record.appPermissions),
       password: undefined,
     });
     setEditOpen(true);
-  };
+  }, [editForm]);
 
   const handleEdit = async () => {
     if (!editing) return;
@@ -116,7 +186,10 @@ export default function SystemUsersPage() {
         phone: values.phone ?? '',
         role: editing.role === 'SUPER_ADMIN' ? undefined : values.role,
         department: values.department,
-        appPermissions: editing.role === 'SUPER_ADMIN' ? undefined : values.appPermissions || [],
+        appPermissions:
+          editing.role === 'SUPER_ADMIN'
+            ? undefined
+            : normalizeAppPermissions(values.appPermissions),
         password: values.password || undefined,
       });
       message.success('已更新');
@@ -128,10 +201,10 @@ export default function SystemUsersPage() {
     }
   };
 
-  const columns: ColumnsType<UserInfo> = useMemo(() => {
+  const defaultColumns: ColumnsType<UserInfo> = useMemo(() => {
     const all: ColumnsType<UserInfo> = [
       { title: 'ID', dataIndex: 'id', width: 70 },
-      { title: '用户名', dataIndex: 'username', width: 120, ellipsis: true },
+      { title: '用户名', dataIndex: 'username', width: 140, ellipsis: true },
       { title: '昵称', dataIndex: 'nickname', width: 100, ellipsis: true },
       {
         title: '手机号',
@@ -142,9 +215,10 @@ export default function SystemUsersPage() {
       {
         title: '部门',
         dataIndex: 'department',
-        width: 120,
+        width: 140,
         ellipsis: true,
-        render: (_: string, record: UserInfo) => record.department || record.deptIds || '-',
+        render: (_: string, record: UserInfo) =>
+          record.department || record.deptIds || <span style={{ color: '#999' }}>-</span>,
       },
       {
         title: '钉钉',
@@ -162,17 +236,18 @@ export default function SystemUsersPage() {
       {
         title: '可访问应用',
         dataIndex: 'appPermissions',
-        width: 200,
-        render: (perms: string[] = [], record: UserInfo) => {
+        width: 220,
+        render: (perms: unknown, record: UserInfo) => {
           if (record.role === 'SUPER_ADMIN') {
             return <Tag color="blue">全部应用</Tag>;
           }
-          if (!perms.length) {
+          const list = normalizeAppPermissions(perms);
+          if (!list.length) {
             return <span style={{ color: '#999' }}>无</span>;
           }
           return (
             <Space wrap size={[4, 4]}>
-              {perms.map((code) => {
+              {list.map((code) => {
                 const name = APP_ENTRIES.find((a) => a.code === (code as AppCode))?.name || code;
                 return (
                   <Tag key={code} color="geekblue">
@@ -186,6 +261,7 @@ export default function SystemUsersPage() {
       },
       {
         title: '操作',
+        key: 'action',
         width: 90,
         fixed: 'right',
         render: (_, record) => (
@@ -200,31 +276,88 @@ export default function SystemUsersPage() {
       const key = String(('dataIndex' in col && col.dataIndex) || col.title || '');
       return !['ID', 'id', '钉钉', 'dingtalkUserId'].includes(key);
     });
-  }, [isMobile, roleNameMap]);
+  }, [isMobile, roleNameMap, openEdit]);
+
+  const {
+    columns,
+    components: tableComponents,
+    scrollX,
+    resetColumnSettings,
+  } = useListTableConfig<UserInfo>({
+    pageKey: PAGE_LIST_KEY,
+    defaultColumns,
+    minScrollX: isMobile ? 720 : 1100,
+  });
 
   return (
     <div className="page-container">
       <PageHeaderBar
         title="用户权限"
-        description="小程序使用「手机号 + 本地密码」登录；钉钉登录会按手机号自动合并同一账号"
+        description="小程序使用「手机号 + 本地密码」登录；钉钉登录会按手机号自动合并同一账号。可一键同步：钉钉组织 + 简道云表单/角色 → 本系统菜单（无对应菜单不赋权）"
         extra={
-          <Button type="primary" icon={<PlusOutlined />} block={isMobile} onClick={() => setCreateOpen(true)}>
-            新建用户
-          </Button>
+          <Space wrap>
+            <Tooltip title="恢复默认列宽与列顺序">
+              <Button
+                icon={<ColumnWidthOutlined />}
+                onClick={() => {
+                  resetColumnSettings();
+                  message.success('已重置列设置');
+                }}
+              >
+                重置列设置
+              </Button>
+            </Tooltip>
+            <Button icon={<ReloadOutlined />} onClick={load} loading={loading}>
+              刷新
+            </Button>
+            <Tooltip title="拉取钉钉部门与人员，对照简道云表单与企业角色，按部门/角色名称匹配后写入用户菜单">
+              <Button
+                icon={<CloudSyncOutlined />}
+                loading={syncing}
+                onClick={handleSyncPermissions}
+              >
+                同步钉钉+简道云权限
+              </Button>
+            </Tooltip>
+            <Button type="primary" icon={<PlusOutlined />} block={isMobile} onClick={() => setCreateOpen(true)}>
+              新建用户
+            </Button>
+          </Space>
         }
       />
-      <Table
-        rowKey="id"
-        loading={loading}
-        dataSource={users}
-        columns={columns}
-        scroll={{ x: isMobile ? 720 : 1100 }}
-        pagination={{
-          size: isMobile ? 'small' : 'middle',
-          simple: isMobile,
-          showSizeChanger: !isMobile,
-        }}
-      />
+
+      {loadError ? (
+        <Alert
+          type="error"
+          showIcon
+          style={{ marginBottom: 16 }}
+          message="用户列表加载失败"
+          description={loadError}
+          action={
+            <Button size="small" onClick={load}>
+              重试
+            </Button>
+          }
+        />
+      ) : null}
+
+      <Card size="small" styles={{ body: { padding: isMobile ? 8 : 16 } }}>
+        <Table
+          rowKey="id"
+          loading={loading}
+          dataSource={users}
+          columns={columns}
+          components={tableComponents}
+          scroll={{ x: scrollX }}
+          locale={{ emptyText: loadError ? '加载失败' : '暂无用户' }}
+          pagination={{
+            size: isMobile ? 'small' : 'middle',
+            simple: isMobile,
+            showSizeChanger: !isMobile,
+            showTotal: (total) => `共 ${total} 人`,
+          }}
+        />
+      </Card>
 
       <Modal
         title="新建用户"
@@ -256,7 +389,13 @@ export default function SystemUsersPage() {
             <Input placeholder="显示名称" />
           </Form.Item>
           <Form.Item name="department" label="部门">
-            <Select allowClear placeholder="请选择部门" options={departmentOptions} showSearch optionFilterProp="label" />
+            <Select
+              allowClear
+              placeholder="请选择部门"
+              options={departmentOptions}
+              showSearch
+              optionFilterProp="label"
+            />
           </Form.Item>
           <Form.Item name="role" label="角色" rules={[{ required: true, message: '请选择角色' }]}>
             <Select options={roleOptions} />
@@ -292,7 +431,13 @@ export default function SystemUsersPage() {
           </Form.Item>
           {editing?.role !== 'SUPER_ADMIN' && (
             <Form.Item name="department" label="部门">
-              <Select allowClear placeholder="请选择部门" options={departmentOptions} showSearch optionFilterProp="label" />
+              <Select
+                allowClear
+                placeholder="请选择部门"
+                options={departmentOptions}
+                showSearch
+                optionFilterProp="label"
+              />
             </Form.Item>
           )}
           {editing?.role !== 'SUPER_ADMIN' && (
@@ -315,5 +460,13 @@ export default function SystemUsersPage() {
         </Form>
       </Modal>
     </div>
+  );
+}
+
+export default function SystemUsersPage() {
+  return (
+    <PageErrorBoundary title="用户权限页异常">
+      <SystemUsersPageInner />
+    </PageErrorBoundary>
   );
 }

@@ -11,10 +11,11 @@ import {
   Table,
   Tabs,
   Tag,
+  Tooltip,
   Typography,
   message,
 } from 'antd';
-import { CloudSyncOutlined, ReloadOutlined } from '@ant-design/icons';
+import { CloudSyncOutlined, ReloadOutlined, ColumnWidthOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import { makeEditColumn } from '@/components/TableEditColumn';
 import {
@@ -25,6 +26,10 @@ import {
   type DictTypeInfo,
 } from '@/api/dicts';
 import { useIsMobile } from '@/hooks/useIsMobile';
+import { useListTableConfig } from '@/hooks/useListTableConfig';
+
+const PAGE_LIST_KEY_TYPES = 'system.dicts.types';
+const PAGE_LIST_KEY_ITEMS = 'system.dicts.items';
 
 const { Text } = Typography;
 
@@ -154,7 +159,11 @@ export default function SystemDictsPage() {
       const res = await syncDictsFromJdy();
       message.success(res.data?.message || '已从简道云同步基础资料');
       const { BIZ_KEY_TO_DICT_TYPE, hydrateBizFromDictServer } = await import('@/utils/dictHydrate');
-      await Promise.all(Object.keys(BIZ_KEY_TO_DICT_TYPE).map((key) => hydrateBizFromDictServer(key))).catch(() => {});
+      await Promise.all(
+        Object.keys(BIZ_KEY_TO_DICT_TYPE).map((key) =>
+          hydrateBizFromDictServer(key, { conflict: 'preferDict' }),
+        ),
+      ).catch(() => {});
       await loadTypes(activeCode, tab);
     } catch {
       // interceptor
@@ -162,28 +171,6 @@ export default function SystemDictsPage() {
       setSyncing(false);
     }
   };
-
-  const typeColumns: ColumnsType<DictTypeInfo> = [
-    {
-      title: '字典',
-      dataIndex: 'name',
-      render: (name: string, row) => (
-        <Space direction="vertical" size={0}>
-          <Text strong={row.code === activeCode}>{name}</Text>
-          <Text type="secondary" style={{ fontSize: 12 }}>
-            {row.code}
-          </Text>
-        </Space>
-      ),
-    },
-    {
-      title: '条数',
-      dataIndex: 'itemCount',
-      width: 72,
-      align: 'right',
-      render: (v: number) => v ?? 0,
-    },
-  ];
 
   const parseExtra = (extraJson?: string): Record<string, string> => {
     if (!extraJson) return {};
@@ -210,59 +197,116 @@ export default function SystemDictsPage() {
   const isPayeeType = (activeType?.code || '') === 'payee-info';
   const isSupplierType = (activeType?.code || '') === 'supplier';
 
-  const itemColumns: ColumnsType<DictItemInfo> = [
-    { title: '显示名', dataIndex: 'itemLabel', ellipsis: true, width: 140 },
-    ...(isPayeeType
-      ? ([
-          {
-            title: '收款账号',
-            key: 'payeeAccount',
-            width: 180,
-            ellipsis: true,
-            render: (_: unknown, row: DictItemInfo) =>
-              extraText(parseExtra(row.extraJson), '收款账号', 'payeeAccount', '账号') || '-',
-          },
-          {
-            title: '开户行',
-            key: 'openingBank',
-            width: 160,
-            ellipsis: true,
-            render: (_: unknown, row: DictItemInfo) =>
-              extraText(parseExtra(row.extraJson), '开户行', 'openingBank') || '-',
-          },
-        ] as ColumnsType<DictItemInfo>)
-      : []),
-    ...(isSupplierType
-      ? ([
-          {
-            title: '联系电话',
-            key: 'contactPhone',
-            width: 140,
-            ellipsis: true,
-            render: (_: unknown, row: DictItemInfo) =>
-              extraText(parseExtra(row.extraJson), '联系电话', 'contactPhone') || '-',
-          },
-        ] as ColumnsType<DictItemInfo>)
-      : []),
-    { title: '值', dataIndex: 'itemValue', ellipsis: true, width: 180 },
-    {
-      title: '来源',
-      dataIndex: 'sourceApp',
-      width: 90,
-      render: (v?: string) => {
-        const meta = SOURCE_TAG[v || ''] || { color: 'default', text: v || '-' };
-        return <Tag color={meta.color}>{meta.text}</Tag>;
+  const typeDefaultColumns: ColumnsType<DictTypeInfo> = useMemo(
+    () => [
+      {
+        title: '字典',
+        dataIndex: 'name',
+        width: 180,
+        render: (name: string, row) => (
+          <Space direction="vertical" size={0}>
+            <Text strong={row.code === activeCode}>{name}</Text>
+            <Text type="secondary" style={{ fontSize: 12 }}>
+              {row.code}
+            </Text>
+          </Space>
+        ),
       },
-    },
-    {
-      title: '简道云 ID',
-      dataIndex: 'jdyDataId',
-      width: 140,
-      ellipsis: true,
-      render: (v?: string) => v || '-',
-    },
-    makeEditColumn<DictItemInfo>(handleEdit),
-  ];
+      {
+        title: '条数',
+        dataIndex: 'itemCount',
+        width: 72,
+        align: 'right',
+        render: (v: number) => v ?? 0,
+      },
+    ],
+    [activeCode],
+  );
+
+  const itemDefaultColumns: ColumnsType<DictItemInfo> = useMemo(() => {
+    const cols: ColumnsType<DictItemInfo> = [
+      { title: '显示名', dataIndex: 'itemLabel', ellipsis: true, width: 140 },
+    ];
+    if (isPayeeType) {
+      cols.push(
+        {
+          title: '收款账号',
+          key: 'payeeAccount',
+          width: 180,
+          ellipsis: true,
+          render: (_: unknown, row: DictItemInfo) =>
+            extraText(parseExtra(row.extraJson), '收款账号', 'payeeAccount', '账号') || '-',
+        },
+        {
+          title: '开户行',
+          key: 'openingBank',
+          width: 160,
+          ellipsis: true,
+          render: (_: unknown, row: DictItemInfo) =>
+            extraText(parseExtra(row.extraJson), '开户行', 'openingBank') || '-',
+        },
+      );
+    }
+    if (isSupplierType) {
+      cols.push({
+        title: '联系电话',
+        key: 'contactPhone',
+        width: 140,
+        ellipsis: true,
+        render: (_: unknown, row: DictItemInfo) =>
+          extraText(parseExtra(row.extraJson), '联系电话', 'contactPhone') || '-',
+      });
+    }
+    cols.push(
+      { title: '值', dataIndex: 'itemValue', ellipsis: true, width: 180 },
+      {
+        title: '来源',
+        dataIndex: 'sourceApp',
+        width: 90,
+        render: (v?: string) => {
+          const meta = SOURCE_TAG[v || ''] || { color: 'default', text: v || '-' };
+          return <Tag color={meta.color}>{meta.text}</Tag>;
+        },
+      },
+      {
+        title: '简道云 ID',
+        dataIndex: 'jdyDataId',
+        width: 140,
+        ellipsis: true,
+        render: (v?: string) => v || '-',
+      },
+      makeEditColumn<DictItemInfo>(handleEdit),
+    );
+    return cols;
+  }, [isPayeeType, isSupplierType]);
+
+  const {
+    columns: typeColumns,
+    components: typeTableComponents,
+    scrollX: typeScrollX,
+    resetColumnSettings: resetTypeColumns,
+  } = useListTableConfig<DictTypeInfo>({
+    pageKey: PAGE_LIST_KEY_TYPES,
+    defaultColumns: typeDefaultColumns,
+    minScrollX: 280,
+  });
+
+  const {
+    columns: itemColumns,
+    components: itemTableComponents,
+    scrollX: itemScrollX,
+    resetColumnSettings: resetItemColumns,
+  } = useListTableConfig<DictItemInfo>({
+    pageKey: PAGE_LIST_KEY_ITEMS,
+    defaultColumns: itemDefaultColumns,
+    minScrollX: 600,
+  });
+
+  const resetAllColumnSettings = () => {
+    resetTypeColumns();
+    resetItemColumns();
+    message.success('已重置列设置');
+  };
 
   return (
     <div className="page-container">
@@ -271,6 +315,11 @@ export default function SystemDictsPage() {
         title="字典管理"
         extra={
           <Space wrap>
+            <Tooltip title="恢复默认列宽与列顺序">
+              <Button icon={<ColumnWidthOutlined />} onClick={resetAllColumnSettings}>
+                重置列设置
+              </Button>
+            </Tooltip>
             <Button icon={<ReloadOutlined />} onClick={() => loadTypes(activeCode, tab)}>
               刷新
             </Button>
@@ -323,9 +372,10 @@ export default function SystemDictsPage() {
               loading={loadingTypes}
               pagination={false}
               columns={typeColumns}
+              components={typeTableComponents}
               dataSource={filteredTypes}
               scroll={{
-                x: 280,
+                x: typeScrollX,
                 y: isMobile ? 280 : 'calc(100vh - 340px)',
               }}
               locale={{ emptyText: syncing ? '同步中…' : '暂无数据，请先全量同步' }}
@@ -377,6 +427,7 @@ export default function SystemDictsPage() {
               rowKey="id"
               loading={loadingItems}
               columns={itemColumns}
+              components={itemTableComponents}
               dataSource={items}
               pagination={{
                 pageSize: isMobile ? 20 : 50,
@@ -386,7 +437,7 @@ export default function SystemDictsPage() {
                 showTotal: (t) => `共 ${t} 条`,
               }}
               scroll={{
-                x: 600,
+                x: itemScrollX,
                 y: isMobile ? undefined : 'calc(100vh - 320px)',
               }}
               locale={{ emptyText: '暂无字典项' }}

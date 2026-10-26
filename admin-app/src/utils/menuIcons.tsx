@@ -31,6 +31,7 @@ import {
   TeamOutlined,
   ToolOutlined,
   TruckOutlined,
+  UnorderedListOutlined,
   UserOutlined,
   WarningOutlined,
 } from '@ant-design/icons';
@@ -67,6 +68,7 @@ const ICON_MAP: Record<string, React.ReactNode> = {
   TeamOutlined: <TeamOutlined />,
   ToolOutlined: <ToolOutlined />,
   TruckOutlined: <TruckOutlined />,
+  UnorderedListOutlined: <UnorderedListOutlined />,
   UserOutlined: <UserOutlined />,
   WarningOutlined: <WarningOutlined />,
 };

@@ -18,8 +18,9 @@
     "ignoreDeprecations": "6.0",
     "baseUrl": ".",
     "paths": {
-      "@/*": ["src/*"]
+      "@/*": ["src/*"],
+      "@app/*": ["app/*"]
     }
   },
-  "include": ["src"]
+  "include": ["src", "app"]
 }

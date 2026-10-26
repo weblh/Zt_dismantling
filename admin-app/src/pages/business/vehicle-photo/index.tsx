@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useCallback, useEffect, useState, useMemo } from 'react';
 import {
   Card,
   Table,
@@ -9,8 +9,9 @@ import {
   Form,
   DatePicker,
   Upload,
-  Steps,
-  Select,
+  Tooltip,
+  Image,
+  Input,
 } from 'antd';
 import type { UploadFile, UploadProps } from 'antd';
 import {
@@ -22,32 +23,80 @@ import {
   MoreOutlined,
   CameraOutlined,
   PictureOutlined,
-  CloudUploadOutlined,
+  ColumnWidthOutlined,
 } from '@ant-design/icons';
+import BizExcelImportModal from '@/components/BizExcelImportModal';
+import {
+  type ExcelColumn,
+  type ImportMode,
+  exportRowsToExcel,
+  mergeImportedRows,
+} from '@/utils/excelIo';
 import type { ColumnsType } from 'antd/es/table';
 import { makeEditColumn } from '@/components/TableEditColumn';
-import BasicFuzzyFilter, { filterBasicRows } from '@/components/BasicFuzzyFilter';
+import BasicFuzzyFilter, {
+  filterBasicRows,
+  filterBasicRowsByFieldValues,
+} from '@/components/BasicFuzzyFilter';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { withMobilePagination } from '@/utils/mobileUi';
 import { getStoredUser } from '@/config/apps';
+import { useListTableConfig } from '@/hooks/useListTableConfig';
+import { getPageListConfig, setPageSearchFieldKeys } from '@/utils/listUiConfig';
+import {
+  addLocalBizRow,
+  deleteLocalBizRows,
+  formatBizDateTime,
+  getLocalBizRows,
+  setLocalBizRows,
+  upsertLocalBizRow,
+} from '@/utils/localBizStore';
+import { filesToDataUrls } from '@/utils/fileDataUrl';
 import dayjs from 'dayjs';
+
+const PAGE_LIST_KEY = 'business.vehicle-photo';
+const BIZ_KEY = 'vehicle-photo';
+
+const PHOTO_EXCEL_COLUMNS: ExcelColumn[] = [
+  { key: 'photoDate', title: '日期时间' },
+  { key: 'plateNo', title: '车牌号' },
+  {
+    key: 'images',
+    title: '图片数量',
+    exportValue: (r) => (Array.isArray(r.images) ? r.images.length : 0),
+    importParse: () => [],
+  },
+  { key: 'remark', title: '备注' },
+  { key: 'submitter', title: '提交人' },
+  { key: 'submitTime', title: '提交时间' },
+  { key: 'updateTime', title: '更新时间' },
+];
 
 interface PhotoItem {
   id: number;
   photoDate: string;
   images: string[];
+  plateNo?: string;
+  remark?: string;
   submitter: string;
   submitTime: string;
   updateTime: string;
 }
 
+function isViewableUrl(url: string) {
+  return /^(data:|https?:|blob:)/i.test(url);
+}
+
 interface AddFormData {
   photoDate: string;
+  plateNo?: string;
+  remark?: string;
   images: UploadFile[];
 }
 
 const FILTER_FIELDS = [
   { key: 'photoDate', label: '日期时间' },
+  { key: 'plateNo', label: '车牌号' },
   { key: 'submitter', label: '提交人' },
   { key: 'submitTime', label: '提交时间' },
   { key: 'updateTime', label: '更新时间' },
@@ -114,23 +163,6 @@ const TruckPlaceholder = ({ index }: { index: number }) => {
   );
 };
 
-const mockData: PhotoItem[] = Array.from({ length: 30 }).map((_, i) => {
-  const day = 30 - i;
-  const dateStr = `2026-06-${String(day).padStart(2, '0')}`;
-  const hour = 9 + (i % 12);
-  const minute = (i * 7) % 60;
-  const second = (i * 13) % 60;
-  const timeStr = `${dateStr} ${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:${String(second).padStart(2, '0')}`;
-  return {
-    id: i + 1,
-    photoDate: dateStr,
-    images: [`img-${i}-1`, `img-${i}-2`],
-    submitter: '齐志江',
-    submitTime: timeStr,
-    updateTime: timeStr,
-  };
-});
-
 const baseColumns: ColumnsType<PhotoItem> = [
   {
     title: '日期时间',
@@ -138,15 +170,41 @@ const baseColumns: ColumnsType<PhotoItem> = [
     width: 130,
   },
   {
+    title: '车牌号',
+    dataIndex: 'plateNo',
+    width: 110,
+    render: (v?: string) => v || '—',
+  },
+  {
     title: '图片',
     dataIndex: 'images',
-    width: 200,
-    render: (_: string[], record: PhotoItem) => (
-      <div style={{ display: 'flex', gap: 8 }}>
-        <TruckPlaceholder index={record.id * 2} />
-        <TruckPlaceholder index={record.id * 2 + 1} />
-      </div>
-    ),
+    width: 220,
+    render: (images: string[] = [], record: PhotoItem) => {
+      const urls = (images || []).filter(isViewableUrl);
+      if (urls.length === 0) {
+        return (
+          <div style={{ display: 'flex', gap: 8 }}>
+            <TruckPlaceholder index={record.id * 2} />
+            <TruckPlaceholder index={record.id * 2 + 1} />
+          </div>
+        );
+      }
+      return (
+        <Image.PreviewGroup>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {urls.slice(0, 4).map((src, i) => (
+              <Image
+                key={`${record.id}-${i}`}
+                src={src}
+                width={72}
+                height={54}
+                style={{ objectFit: 'cover', borderRadius: 4 }}
+              />
+            ))}
+          </div>
+        </Image.PreviewGroup>
+      );
+    },
   },
   {
     title: '提交人',
@@ -170,25 +228,39 @@ const baseColumns: ColumnsType<PhotoItem> = [
 
 export default function VehiclePhotoPage() {
   const isMobile = useIsMobile();
-  const [dataSource, setDataSource] = useState<PhotoItem[]>(mockData);
+  const [dataSource, setDataSource] = useState<PhotoItem[]>([]);
+
+  const handleRefreshList = () => {
+    setDataSource(getLocalBizRows<PhotoItem>(BIZ_KEY));
+  };
+
+  useEffect(() => {
+    handleRefreshList();
+  }, []);
   const [pageNo, setPageNo] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [searchValue, setSearchValue] = useState('');
-  const [selectedFields, setSelectedFields] = useState<string[]>([]);
+  const [selectedFields, setSelectedFields] = useState<string[]>(
+    () => getPageListConfig(PAGE_LIST_KEY).searchFieldKeys || [],
+  );
+  const [fieldValues, setFieldValues] = useState<Record<string, string>>(() => {
+    const keys = getPageListConfig(PAGE_LIST_KEY).searchFieldKeys || [];
+    return Object.fromEntries(keys.map((key) => [key, '']));
+  });
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [editing, setEditing] = useState<PhotoItem | null>(null);
   const [importModalOpen, setImportModalOpen] = useState(false);
-  const [importStep, setImportStep] = useState(0);
-  const [importMode, setImportMode] = useState('onlyAdd');
-  const [importFileList, setImportFileList] = useState<UploadFile[]>([]);
+  const [exporting, setExporting] = useState(false);
   const [addForm] = Form.useForm<AddFormData>();
   const [fileList, setFileList] = useState<UploadFile[]>([]);
 
-  const displayData = useMemo(
-    () => filterBasicRows(dataSource, searchValue, selectedFields),
-    [dataSource, searchValue, selectedFields],
-  );
+  const displayData = useMemo(() => {
+    if (selectedFields.length > 0) {
+      return filterBasicRowsByFieldValues(dataSource, fieldValues, selectedFields);
+    }
+    return filterBasicRows(dataSource, searchValue, selectedFields);
+  }, [dataSource, searchValue, selectedFields, fieldValues]);
 
   const handleAdd = () => {
     setEditing(null);
@@ -197,52 +269,93 @@ export default function VehiclePhotoPage() {
     setAddModalOpen(true);
   };
 
-  const handleEdit = (record: PhotoItem) => {
+  const handleEdit = useCallback((record: PhotoItem) => {
     setEditing(record);
     addForm.setFieldsValue({
       photoDate: record.photoDate ? dayjs(record.photoDate) : undefined,
+      plateNo: record.plateNo,
+      remark: record.remark,
     } as never);
     setFileList(
       (record.images || []).map((img, idx) => ({
         uid: `${record.id}-${idx}`,
-        name: img,
+        name: `图片${idx + 1}`,
         status: 'done' as const,
+        url: isViewableUrl(img) ? img : undefined,
+        thumbUrl: isViewableUrl(img) ? img : undefined,
       })),
     );
     setAddModalOpen(true);
-  };
+  }, [addForm]);
 
-  const columns: ColumnsType<PhotoItem> = [...baseColumns, makeEditColumn<PhotoItem>(handleEdit)];
+  const defaultColumns: ColumnsType<PhotoItem> = useMemo(
+    () => [...baseColumns, makeEditColumn<PhotoItem>(handleEdit)],
+    [handleEdit],
+  );
+
+  const {
+    columns,
+    components: tableComponents,
+    scrollX,
+    resetColumnSettings,
+  } = useListTableConfig<PhotoItem>({
+    pageKey: PAGE_LIST_KEY,
+    defaultColumns,
+    minScrollX: 800,
+  });
+
+  const collectImages = async (): Promise<string[]> => {
+    const existing = fileList
+      .map((f) => f.url || f.thumbUrl || '')
+      .filter((u) => isViewableUrl(u));
+    const fresh = fileList
+      .map((f) => f.originFileObj as File | undefined)
+      .filter((f): f is File => !!f && typeof f.size === 'number');
+    if (fresh.length === 0) return existing.slice(0, 9);
+    const urls = await filesToDataUrls(fresh, 9);
+    return [...existing.filter((u) => !urls.includes(u)), ...urls].slice(0, 9);
+  };
 
   const handleAddSubmit = async () => {
     try {
       const values = await addForm.validateFields();
+      const images = await collectImages();
+      if (images.length === 0) {
+        message.warning('请至少上传一张照片');
+        return;
+      }
       const photoDate = values.photoDate ? dayjs(values.photoDate).format('YYYY-MM-DD') : '';
-      const now = dayjs().format('YYYY-MM-DD HH:mm:ss');
+      const now = formatBizDateTime();
+      const plateNo = values.plateNo || '';
+      const remark = values.remark || '';
       if (editing) {
-        setDataSource((prev) =>
-          prev.map((row) =>
-            row.id === editing.id
-              ? { ...row, photoDate, images: fileList.map((f) => f.name || String(f.uid)), updateTime: now }
-              : row,
-          ),
-        );
+        const saved = upsertLocalBizRow<PhotoItem>(BIZ_KEY, {
+          ...editing,
+          photoDate,
+          images,
+          plateNo,
+          remark,
+          updateTime: now,
+        });
+        setDataSource((prev) => prev.map((row) => (row.id === saved.id ? saved : row)));
         message.success('修改成功！');
       } else {
         const user = getStoredUser();
         const operator = user.nickname || user.username || '系统';
-        const newRow: PhotoItem = {
-          id: Date.now(),
+        const saved = addLocalBizRow<PhotoItem>(BIZ_KEY, {
           photoDate,
-          images: fileList.map((f) => f.name || String(f.uid)),
+          images,
+          plateNo,
+          remark,
           submitter: operator,
           submitTime: now,
           updateTime: now,
-        };
-        setDataSource((prev) => [newRow, ...prev]);
+        } as PhotoItem);
+        setDataSource((prev) => [saved, ...prev]);
         message.success('提交成功！');
       }
       setEditing(null);
+      setFileList([]);
       setAddModalOpen(false);
     } catch {
       // validation failed
@@ -255,27 +368,78 @@ export default function VehiclePhotoPage() {
     setAddModalOpen(false);
   };
 
-  const handleImport = () => {
-    setImportStep(0);
-    setImportMode('onlyAdd');
-    setImportFileList([]);
-    setImportModalOpen(true);
-  };
-
-  const handleImportFileChange: UploadProps['onChange'] = ({ fileList: newList }) => {
-    setImportFileList(newList);
-  };
-
-  const handleImportBeforeUpload: UploadProps['beforeUpload'] = (file) => {
-    const isValidExcel = file.name.endsWith('.xlsx') || file.name.endsWith('.xls');
-    if (!isValidExcel) {
-      message.error('只支持 xlsx 或 xls 格式文件!');
-    }
-    return false;
-  };
+  const handleImport = () => setImportModalOpen(true);
 
   const handleExport = () => {
-    message.success('导出成功');
+    setExporting(true);
+    try {
+      let rows: PhotoItem[];
+      let selectedOnly = false;
+      if (selectedRowKeys.length > 0) {
+        const keySet = new Set(selectedRowKeys.map(String));
+        rows = displayData.filter((r) => keySet.has(String(r.id)));
+        selectedOnly = true;
+        if (!rows.length) {
+          message.warning('勾选的数据不在当前列表中，请重新勾选');
+          return;
+        }
+      } else {
+        rows = displayData;
+        if (!rows.length) {
+          message.warning('没有可导出的数据');
+          return;
+        }
+      }
+      const stamp = dayjs().format('YYYYMMDD-HHmmss');
+      exportRowsToExcel(
+        rows as unknown as Record<string, unknown>[],
+        PHOTO_EXCEL_COLUMNS,
+        `异地车回填照片-${stamp}`,
+      );
+      message.success(selectedOnly ? `已导出勾选 ${rows.length} 条` : `已导出 ${rows.length} 条`);
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const handleImportRows = async (rows: Record<string, unknown>[], mode: ImportMode) => {
+    const user = getStoredUser();
+    const now = formatBizDateTime();
+    const operator = user.nickname || user.username || '系统';
+    const existing = getLocalBizRows<PhotoItem>(BIZ_KEY);
+    const normalized = rows.map((r) => ({
+      photoDate: String(r.photoDate ?? ''),
+      plateNo: String(r.plateNo ?? ''),
+      images: [] as string[],
+      remark: String(r.remark ?? ''),
+      submitter: String(r.submitter ?? '') || operator,
+      submitTime: String(r.submitTime ?? '') || now,
+      updateTime: now,
+    }));
+
+    if (mode === 'overwrite') {
+      const next = normalized.map((r, i) => ({ ...r, id: Date.now() + i }));
+      setLocalBizRows(BIZ_KEY, next);
+      message.success(`已覆盖导入 ${next.length} 条（图片需另行上传）`);
+    } else {
+      const { next, added, updated } = mergeImportedRows(
+        existing as unknown as Record<string, unknown>[],
+        normalized,
+        mode,
+        ['plateNo', 'photoDate'],
+      );
+      const withIds = next.map((r, i) => {
+        if (r.id != null) return r as unknown as PhotoItem;
+        return { ...r, id: Date.now() + i } as unknown as PhotoItem;
+      });
+      setLocalBizRows(BIZ_KEY, withIds);
+      message.success(
+        mode === 'update'
+          ? `导入完成：新增 ${added}，更新 ${updated}（图片需另行上传）`
+          : `导入完成：新增 ${added} 条（图片需另行上传）`,
+      );
+    }
+    handleRefreshList();
   };
 
   const handleDelete = () => {
@@ -283,7 +447,10 @@ export default function VehiclePhotoPage() {
       message.warning('请先选择要删除的数据');
       return;
     }
-    message.success(`已删除 ${selectedRowKeys.length} 条数据`);
+    const ids = selectedRowKeys.map((k) => Number(k)).filter((n) => Number.isFinite(n));
+    deleteLocalBizRows(BIZ_KEY, ids);
+    setDataSource(getLocalBizRows<PhotoItem>(BIZ_KEY));
+    message.success(`已删除 ${ids.length} 条数据`);
     setSelectedRowKeys([]);
   };
 
@@ -328,9 +495,11 @@ export default function VehiclePhotoPage() {
             <Button icon={<ImportOutlined />} onClick={handleImport}>
               导入
             </Button>
-            <Button icon={<ExportOutlined />} onClick={handleExport}>
-              导出
-            </Button>
+            <Tooltip title={selectedRowKeys.length ? `导出勾选的 ${selectedRowKeys.length} 条` : '未勾选时导出当前筛选数据'}>
+              <Button icon={<ExportOutlined />} loading={exporting} onClick={handleExport}>
+                {selectedRowKeys.length ? `导出(${selectedRowKeys.length})` : '导出'}
+              </Button>
+            </Tooltip>
             <Button icon={<DeleteOutlined />} onClick={handleDelete}>
               删除
             </Button>
@@ -339,6 +508,17 @@ export default function VehiclePhotoPage() {
               type="text"
               style={{ border: 'none', padding: '0 8px' }}
             />
+            <Tooltip title="恢复默认列宽与列顺序">
+              <Button
+                icon={<ColumnWidthOutlined />}
+                onClick={() => {
+                  resetColumnSettings();
+                  message.success('已重置列设置');
+                }}
+              >
+                重置列设置
+              </Button>
+            </Tooltip>
           </Space>
           <BasicFuzzyFilter
             fields={FILTER_FIELDS}
@@ -350,10 +530,18 @@ export default function VehiclePhotoPage() {
             selectedFields={selectedFields}
             onSelectedFieldsChange={(next) => {
               setSelectedFields(next);
+              setPageSearchFieldKeys(PAGE_LIST_KEY, next);
               setPageNo(1);
             }}
+            fieldValues={fieldValues}
+            onFieldValuesChange={(next) => {
+              setFieldValues(next);
+              setPageNo(1);
+            }}
+            optionSource={dataSource}
             inputWidth={isMobile ? '100%' : 200}
             includeMetaFields={false}
+            onRefresh={handleRefreshList}
           />
         </div>
 
@@ -362,8 +550,9 @@ export default function VehiclePhotoPage() {
           <Table
             rowKey="id"
             columns={columns}
+            components={tableComponents}
             dataSource={displayData}
-            scroll={{ x: 800 }}
+            scroll={{ x: scrollX }}
             rowSelection={{
               selectedRowKeys,
               onChange: setSelectedRowKeys,
@@ -464,6 +653,14 @@ export default function VehiclePhotoPage() {
               />
             </Form.Item>
 
+            <Form.Item label="车牌号" name="plateNo">
+              <Input placeholder="选填" />
+            </Form.Item>
+
+            <Form.Item label="备注" name="remark">
+              <Input.TextArea rows={2} placeholder="选填" />
+            </Form.Item>
+
             <Form.Item label="图片" name="images">
               <Upload.Dragger {...uploadDraggerProps} style={{ padding: '12px 0' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
@@ -471,7 +668,7 @@ export default function VehiclePhotoPage() {
                     选择
                   </span>
                   <span style={{ color: '#999', fontSize: 13 }}>
-                    拖拽或单击后粘贴图片，单张20MB以内
+                    拖拽或单击后粘贴图片，单张20MB以内（与手机端共用本机库）
                   </span>
                   <PictureOutlined style={{ fontSize: 24, color: '#666' }} />
                 </div>
@@ -481,118 +678,14 @@ export default function VehiclePhotoPage() {
         </div>
       </Modal>
 
-      {/* 导入Excel数据弹窗 */}
-      <Modal
-        title={null}
+      <BizExcelImportModal
         open={importModalOpen}
         onCancel={() => setImportModalOpen(false)}
-        width={1040}
-        closable={false}
-        centered
-        styles={{ body: { padding: 0, maxHeight: '80vh', overflowY: 'auto' } }}
-        footer={null}
-      >
-        <div style={{ padding: '16px 32px 24px' }}>
-          {/* 标题栏 */}
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              marginBottom: 24,
-            }}
-          >
-            <span style={{ fontSize: 18, fontWeight: 600, color: '#333' }}>
-              导入 Excel 数据
-            </span>
-            <Space wrap>
-              <FullscreenOutlined
-                style={{ fontSize: 16, cursor: 'pointer', color: '#666' }}
-              />
-              <span
-                onClick={() => setImportModalOpen(false)}
-                style={{
-                  fontSize: 18,
-                  cursor: 'pointer',
-                  color: '#999',
-                  lineHeight: '20px',
-                }}
-              >
-                ×
-              </span>
-            </Space>
-          </div>
-
-          {/* 步骤条 */}
-          <Steps
-            current={importStep}
-            items={[
-              { title: '选择Excel', icon: '1' },
-              { title: '预览数据', icon: '2' },
-              { title: '配置表单', icon: '3' },
-              { title: '导入数据', icon: '4' },
-            ]}
-            style={{ marginBottom: 24 }}
-          />
-
-          {/* 导入模式 */}
-          <div style={{ marginBottom: 24 }}>
-            <span style={{ fontSize: 14, color: '#333', marginRight: 12 }}>
-              导入模式
-            </span>
-            <Select
-              value={importMode}
-              onChange={setImportMode}
-              style={{ width: isMobile ? '100%' : 200 }}
-              options={[
-                { value: 'onlyAdd', label: '仅新增数据' },
-                { value: 'updateAndAdd', label: '更新并新增' },
-                { value: 'onlyUpdate', label: '仅更新数据' },
-              ]}
-            />
-          </div>
-
-          {/* 提示信息 */}
-          <div
-            style={{
-              background: '#f6ffed',
-              border: '1px solid #b7eb8f',
-              borderRadius: 4,
-              padding: '16px 20px',
-              marginBottom: 24,
-            }}
-          >
-            <div style={{ color: '#333', fontSize: 13, lineHeight: 2 }}>
-              <div>
-                • 支持 20MB 的xlsx格式文件或 5MB 的xls格式文件，行数不超过10万行，列数不超过500列，推荐使用
-                <a style={{ color: '#1890ff', cursor: 'pointer' }}>标准模板</a>
-              </div>
-              <div>
-                • 若导入存在部门成员字段，则不能超过1万行
-              </div>
-              <div>
-                • 更多导入说明和示例，请查看
-                <a style={{ color: '#1890ff', cursor: 'pointer' }}>帮助文档</a>
-              </div>
-            </div>
-          </div>
-
-          {/* 文件上传区域 */}
-          <Upload.Dragger
-            fileList={importFileList}
-            beforeUpload={handleImportBeforeUpload}
-            onChange={handleImportFileChange}
-            accept=".xlsx,.xls"
-            style={{ padding: '24px 0' }}
-          >
-            <CloudUploadOutlined style={{ fontSize: 48, color: '#1890ff', marginBottom: 16 }} />
-            <div style={{ color: '#666', fontSize: 14 }}>
-              将文件拖拽到此区域，或
-              <a style={{ color: '#1890ff', cursor: 'pointer' }}>点击添加</a>
-            </div>
-          </Upload.Dragger>
-        </div>
-      </Modal>
+        columns={PHOTO_EXCEL_COLUMNS}
+        fileName="异地车回填照片"
+        matchKeys={['plateNo', 'photoDate']}
+        onImport={handleImportRows}
+      />
     </div>
   );
 }

@@ -1,13 +1,36 @@
-import { Card, Table, Input, Button, Space, message, Modal, Form, Select, DatePicker, Radio, InputNumber } from 'antd';
-import { PlusOutlined, ImportOutlined, ExportOutlined, DeleteOutlined, FilterOutlined, FundProjectionScreenOutlined, UnorderedListOutlined, ColumnHeightOutlined, CalendarOutlined, CloseOutlined } from '@ant-design/icons';
-import { useEffect, useState } from 'react';
+import { Card, Table, Input, Button, Space, message, Modal, Form, Select, DatePicker, Radio, InputNumber, Tooltip } from 'antd';
+import { PlusOutlined, ImportOutlined, ExportOutlined, DeleteOutlined, FilterOutlined, FundProjectionScreenOutlined, UnorderedListOutlined, ColumnHeightOutlined, CalendarOutlined, CloseOutlined, ColumnWidthOutlined, ReloadOutlined } from '@ant-design/icons';
+import { type ExcelColumn, exportListRows } from '@/utils/excelIo';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
 import { makeEditColumn } from '@/components/TableEditColumn';
 import BusinessJdySyncButtons from '@/components/BusinessJdySyncButtons';
 import { useIsMobile } from '@/hooks/useIsMobile';
+import { useListTableConfig } from '@/hooks/useListTableConfig';
 import { withMobilePagination } from '@/utils/mobileUi';
 import { getJdyBusinessData, syncJdyRecycleCertificate } from '@/api/jdy';
+
+const PAGE_LIST_KEY = 'agriculture.recycle-certificate-ledger';
+
+const EXCEL_COLUMNS: ExcelColumn[] = [
+  { key: 'no', title: '编号' },
+  { key: 'closeOrNegotiate', title: '销户/议价' },
+  { key: 'weighDate', title: '过磅日期' },
+  { key: 'plateNo', title: '车牌号' },
+  { key: 'returnDate', title: '回车日期' },
+  { key: 'vehicleType', title: '车辆类型' },
+  { key: 'vehicleModel', title: '车辆型号' },
+  { key: 'supplier', title: '供应商' },
+  { key: 'salesperson', title: '业务员' },
+  { key: 'returnPlace', title: '回车地' },
+  { key: 'tonnage', title: '吨位' },
+  { key: 'remark', title: '备注' },
+  { key: 'submitter', title: '提交人' },
+  { key: 'submitTime', title: '提交时间' },
+  { key: 'updateTime', title: '更新时间' },
+];
+
 
 const { TextArea } = Input;
 
@@ -188,7 +211,7 @@ export default function RecycleCertificateLedger() {
     };
   }, [pageNo, pageSize, keyword, reloadKey]);
 
-  const handleEdit = (record: RecycleItem) => {
+  const handleEdit = useCallback((record: RecycleItem) => {
     setEditing(record);
     form.setFieldsValue({
       ...record,
@@ -196,9 +219,23 @@ export default function RecycleCertificateLedger() {
       returnDate: record.returnDate ? dayjs(record.returnDate) : undefined,
     });
     setAddOpen(true);
-  };
+  }, [form]);
 
-  const columns: ColumnsType<RecycleItem> = [...baseColumns, makeEditColumn<RecycleItem>(handleEdit)];
+  const defaultColumns: ColumnsType<RecycleItem> = useMemo(
+    () => [...baseColumns, makeEditColumn<RecycleItem>(handleEdit)],
+    [handleEdit],
+  );
+
+  const {
+    columns,
+    components: tableComponents,
+    scrollX,
+    resetColumnSettings,
+  } = useListTableConfig<RecycleItem>({
+    pageKey: PAGE_LIST_KEY,
+    defaultColumns,
+    minScrollX: 2400,
+  });
 
   const handleSearch = (value?: string) => {
     setPageNo(1);
@@ -240,6 +277,17 @@ export default function RecycleCertificateLedger() {
     form.resetFields();
   };
 
+  
+  const handleExport = () => {
+    exportListRows({
+      allRows: dataSource,
+      selectedRowKeys: [],
+      columns: EXCEL_COLUMNS,
+      fileName: '回收证明台账',
+    });
+  };
+
+
   return (
     <div className="page-container">
       <Card styles={{ body: { padding: 0 } }}>
@@ -263,9 +311,20 @@ export default function RecycleCertificateLedger() {
               }}
             />
             <Button icon={<ImportOutlined />}>导入</Button>
-            <Button icon={<ExportOutlined />} onClick={() => message.success('导出成功')}>导出</Button>
+            <Button icon={<ExportOutlined />} onClick={handleExport}>导出</Button>
             <Button icon={<DeleteOutlined />}>删除</Button>
             <Button>操作记录</Button>
+            <Tooltip title="恢复默认列宽与列顺序">
+              <Button
+                icon={<ColumnWidthOutlined />}
+                onClick={() => {
+                  resetColumnSettings();
+                  message.success('已重置列设置');
+                }}
+              >
+                重置列设置
+              </Button>
+            </Tooltip>
           </Space>
           <Space wrap>
             <Input.Search
@@ -277,6 +336,13 @@ export default function RecycleCertificateLedger() {
               allowClear
             />
             <Button icon={<FilterOutlined />} style={{ background: '#52c41a', borderColor: '#52c41a', color: '#fff' }}>筛选</Button>
+            <Button
+              icon={<ReloadOutlined />}
+              loading={loading}
+              onClick={() => setReloadKey((k) => k + 1)}
+            >
+              刷新
+            </Button>
             <Button icon={<ColumnHeightOutlined />}>排序</Button>
             <Button>更多</Button>
           </Space>
@@ -286,9 +352,10 @@ export default function RecycleCertificateLedger() {
           <Table
             rowKey="id"
             columns={columns}
+            components={tableComponents}
             dataSource={dataSource}
             loading={loading}
-            scroll={{ x: 2400 }}
+            scroll={{ x: scrollX }}
             pagination={withMobilePagination(isMobile, {
               current: pageNo,
               pageSize,

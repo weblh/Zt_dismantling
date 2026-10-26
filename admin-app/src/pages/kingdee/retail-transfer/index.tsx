@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Card,
   Table,
@@ -19,11 +19,15 @@ import {
   SearchOutlined,
   UploadOutlined,
   CopyOutlined,
+  ColumnWidthOutlined,
 } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import type { UploadFile } from 'antd/es/upload/interface';
 import { makeEditColumn } from '@/components/TableEditColumn';
+import { useListTableConfig } from '@/hooks/useListTableConfig';
 import dayjs from 'dayjs';
+
+const PAGE_LIST_KEY = 'kingdee.retail-transfer';
 import {
   getRetailTransferItems,
   importRetailTransfer,
@@ -148,7 +152,7 @@ export default function RetailTransferPage() {
   const [editing, setEditing] = useState<RetailTransferItem | null>(null);
   const [editForm] = Form.useForm();
 
-  const handleEdit = (record: RetailTransferItem) => {
+  const handleEdit = useCallback((record: RetailTransferItem) => {
     setEditing(record);
     editForm.setFieldsValue({
       counterpartyName: record.counterpartyName,
@@ -157,7 +161,7 @@ export default function RetailTransferPage() {
       direction: record.direction,
     });
     setEditOpen(true);
-  };
+  }, [editForm]);
 
   const handleEditOk = async () => {
     const values = await editForm.validateFields();
@@ -179,65 +183,81 @@ export default function RetailTransferPage() {
     setEditing(null);
   };
 
-  const columns: ColumnsType<RetailTransferItem> = [
-    {
-      title: '交易时间',
-      dataIndex: 'tradeTime',
-      width: 170,
-      render: (v?: string) => (v ? dayjs(v).format('YYYY-MM-DD HH:mm:ss') : '-'),
-    },
-    {
-      title: '方向',
-      dataIndex: 'direction',
-      width: 80,
-      render: (v: string) =>
-        v === 'OUT' ? <Tag color="orange">付款</Tag> : <Tag color="blue">收款</Tag>,
-    },
-    {
-      title: '对方单位',
-      dataIndex: 'counterpartyName',
-      width: 140,
-      ellipsis: true,
-      render: (v?: string, r?: RetailTransferItem) => (
-        <Space size={4}>
-          <span>{v || '-'}</span>
-          {r?.retailFlag === 1 ? <Tag color="purple">散户</Tag> : null}
-        </Space>
-      ),
-    },
-    {
-      title: '金额',
-      dataIndex: 'amount',
-      width: 110,
-      align: 'right',
-      render: (v?: number) => (v == null ? '-' : Number(v).toFixed(2)),
-    },
-    {
-      title: '用途/摘要',
-      width: 160,
-      ellipsis: true,
-      render: (_, r) => r.purpose || r.summary || r.remark || '-',
-    },
-    {
-      title: '转字号',
-      width: 140,
-      render: (_, r) => {
-        if (r.kingdeeExistStatus === 1) {
-          return (
-            <Tag color="success">
-              {r.kingdeeExistVoucherWord || '转'}
-              {r.kingdeeExistVoucherNo || ''}
-            </Tag>
-          );
-        }
-        if (r.kingdeeExistStatus === 2) {
-          return <Tag>未找到</Tag>;
-        }
-        return <Tag>未反写</Tag>;
+  const defaultColumns: ColumnsType<RetailTransferItem> = useMemo(
+    () => [
+      {
+        title: '交易时间',
+        dataIndex: 'tradeTime',
+        width: 170,
+        render: (v?: string) => (v ? dayjs(v).format('YYYY-MM-DD HH:mm:ss') : '-'),
       },
-    },
-    makeEditColumn<RetailTransferItem>(handleEdit),
-  ];
+      {
+        title: '方向',
+        dataIndex: 'direction',
+        width: 80,
+        render: (v: string) =>
+          v === 'OUT' ? <Tag color="orange">付款</Tag> : <Tag color="blue">收款</Tag>,
+      },
+      {
+        title: '对方单位',
+        dataIndex: 'counterpartyName',
+        width: 140,
+        ellipsis: true,
+        render: (v?: string, r?: RetailTransferItem) => (
+          <Space size={4}>
+            <span>{v || '-'}</span>
+            {r?.retailFlag === 1 ? <Tag color="purple">散户</Tag> : null}
+          </Space>
+        ),
+      },
+      {
+        title: '金额',
+        dataIndex: 'amount',
+        width: 110,
+        align: 'right',
+        render: (v?: number) => (v == null ? '-' : Number(v).toFixed(2)),
+      },
+      {
+        title: '用途/摘要',
+        key: 'purposeSummary',
+        width: 160,
+        ellipsis: true,
+        render: (_, r) => r.purpose || r.summary || r.remark || '-',
+      },
+      {
+        title: '转字号',
+        key: 'transferVoucher',
+        width: 140,
+        render: (_, r) => {
+          if (r.kingdeeExistStatus === 1) {
+            return (
+              <Tag color="success">
+                {r.kingdeeExistVoucherWord || '转'}
+                {r.kingdeeExistVoucherNo || ''}
+              </Tag>
+            );
+          }
+          if (r.kingdeeExistStatus === 2) {
+            return <Tag>未找到</Tag>;
+          }
+          return <Tag>未反写</Tag>;
+        },
+      },
+      makeEditColumn<RetailTransferItem>(handleEdit),
+    ],
+    [handleEdit],
+  );
+
+  const {
+    columns,
+    components: tableComponents,
+    scrollX,
+    resetColumnSettings,
+  } = useListTableConfig<RetailTransferItem>({
+    pageKey: PAGE_LIST_KEY,
+    defaultColumns,
+    minScrollX: 900,
+  });
 
   return (
     <div className="page-container">
@@ -336,15 +356,25 @@ export default function RetailTransferPage() {
           <Button icon={<ReloadOutlined />} onClick={fetchItems}>
             刷新
           </Button>
+          <Button
+            icon={<ColumnWidthOutlined />}
+            onClick={() => {
+              resetColumnSettings();
+              message.success('已重置列设置');
+            }}
+          >
+            重置列设置
+          </Button>
         </Space>
 
         <Table
           rowKey="id"
           loading={loading}
           columns={columns}
+          components={tableComponents}
           dataSource={items}
           size={isMobile ? 'small' : 'middle'}
-          scroll={{ x: 900 }}
+          scroll={{ x: scrollX }}
           rowSelection={{
             selectedRowKeys,
             onChange: (keys) => setSelectedRowKeys(keys as number[]),

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Card,
   Table,
@@ -11,12 +11,13 @@ import {
   Space,
   message,
   Tag,
+  Tooltip,
 } from 'antd';
 import {
   PlusOutlined,
-  ReloadOutlined,
   ExpandOutlined,
   DeleteOutlined,
+  ColumnWidthOutlined,
 } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import { makeEditColumn } from '@/components/TableEditColumn';
@@ -35,9 +36,15 @@ import { getJdyBusinessData, syncJdyWeighingSync, updateWeighingSyncStatus } fro
 import { appendBizDataLog } from '@/api/bizRecordMeta';
 import BizRecordSidePanel from '@/components/BizRecordSidePanel';
 import BizFormMetaFooter, { bizRecordKey } from '@/components/BizFormMetaFooter';
-import BasicFuzzyFilter, { filterBasicRows } from '@/components/BasicFuzzyFilter';
+import BasicFuzzyFilter, {
+  filterBasicRows,
+  filterBasicRowsByFieldValues,
+} from '@/components/BasicFuzzyFilter';
+import { useListTableConfig } from '@/hooks/useListTableConfig';
+import { getPageListConfig, setPageSearchFieldKeys } from '@/utils/listUiConfig';
 
 const BIZ_KEY = 'weighing-sync';
+const PAGE_LIST_KEY = 'kingdee.voucher';
 /** 清理误添加的本地重复编号（打开页面时执行一次） */
 const DUPLICATE_CODES_TO_PURGE = ['6J0277'];
 
@@ -62,8 +69,19 @@ const FILTER_FIELDS = [
   { key: 'code', label: '编号' },
   { key: 'negotiation', label: '议价/销户' },
   { key: 'tonnage', label: '吨位' },
-  { key: 'status', label: '状态' },
+  {
+    key: 'status',
+    label: '状态',
+    options: [
+      { label: '已同步', value: '0' },
+      { label: '待同步', value: '1' },
+    ],
+  },
 ];
+
+const FILTER_VALUE_LABELS: Record<string, Record<string, string>> = {
+  status: { '0': '已同步', '1': '待同步' },
+};
 
 const FIELD_LABELS: Record<string, string> = Object.fromEntries(
   FILTER_FIELDS.map(({ key, label }) => [key, label]),
@@ -109,7 +127,13 @@ export default function SyncDataPage() {
   const [loading, setLoading] = useState(false);
   const [searchValue, setSearchValue] = useState('');
   const [keyword, setKeyword] = useState('');
-  const [selectedFields, setSelectedFields] = useState<string[]>([]);
+  const [selectedFields, setSelectedFields] = useState<string[]>(
+    () => getPageListConfig(PAGE_LIST_KEY).searchFieldKeys || [],
+  );
+  const [fieldValues, setFieldValues] = useState<Record<string, string>>(() => {
+    const keys = getPageListConfig(PAGE_LIST_KEY).searchFieldKeys || [];
+    return Object.fromEntries(keys.map((key) => [key, '']));
+  });
   const [reloadKey, setReloadKey] = useState(0);
   const [savingId, setSavingId] = useState<string | null>(null);
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
@@ -177,10 +201,17 @@ export default function SyncDataPage() {
     return () => clearTimeout(timer);
   }, [searchValue, keyword]);
 
-  const displayData = useMemo(
-    () => filterBasicRows(items, searchValue, selectedFields),
-    [items, searchValue, selectedFields],
-  );
+  const displayData = useMemo(() => {
+    if (selectedFields.length > 0) {
+      return filterBasicRowsByFieldValues(
+        items,
+        fieldValues,
+        selectedFields,
+        FILTER_VALUE_LABELS,
+      );
+    }
+    return filterBasicRows(items, searchValue, selectedFields, FILTER_VALUE_LABELS);
+  }, [items, searchValue, selectedFields, fieldValues]);
 
   const handleStatusChange = async (row: SyncDataItem, next: '0' | '1') => {
     const current = normalizeStatus(row.status);
@@ -217,13 +248,13 @@ export default function SyncDataPage() {
     }
   };
 
-  const handleEdit = (record: SyncDataItem) => {
+  const handleEdit = useCallback((record: SyncDataItem) => {
     setEditing(record);
     form.setFieldsValue(record);
     setAddModalOpen(true);
-  };
+  }, [form]);
 
-  const columns: ColumnsType<SyncDataItem> = useMemo(
+  const defaultColumns: ColumnsType<SyncDataItem> = useMemo(
     () => [
       {
         title: <span style={{ whiteSpace: 'nowrap' }}>编号</span>,
@@ -285,8 +316,19 @@ export default function SyncDataPage() {
       { title: <span style={{ whiteSpace: 'nowrap' }}>更新时间</span>, dataIndex: 'updateTime', width: 170 },
       makeEditColumn<SyncDataItem>(handleEdit),
     ],
-    [savingId],
+    [savingId, handleEdit],
   );
+
+  const {
+    columns,
+    components: tableComponents,
+    scrollX,
+    resetColumnSettings,
+  } = useListTableConfig<SyncDataItem>({
+    pageKey: PAGE_LIST_KEY,
+    defaultColumns,
+    minScrollX: 860,
+  });
 
   const isCodeDuplicate = async (code: string, excludeId?: number) => {
     const normalized = String(code || '').trim();
@@ -445,15 +487,20 @@ export default function SyncDataPage() {
                 setReloadKey((k) => k + 1);
               }}
             />
-            <Button
-              icon={<ReloadOutlined />}
-              onClick={() => setReloadKey((k) => k + 1)}
-            >
-              刷新
-            </Button>
             <Button icon={<DeleteOutlined />} danger onClick={handleDelete}>
               删除
             </Button>
+            <Tooltip title="恢复默认列宽与列顺序">
+              <Button
+                icon={<ColumnWidthOutlined />}
+                onClick={() => {
+                  resetColumnSettings();
+                  message.success('已重置列设置');
+                }}
+              >
+                重置列设置
+              </Button>
+            </Tooltip>
           </Space>
           <BasicFuzzyFilter
             fields={FILTER_FIELDS}
@@ -462,19 +509,30 @@ export default function SyncDataPage() {
             selectedFields={selectedFields}
             onSelectedFieldsChange={(next) => {
               setSelectedFields(next);
+              setPageSearchFieldKeys(PAGE_LIST_KEY, next);
               setPageNo(1);
             }}
+            fieldValues={fieldValues}
+            onFieldValuesChange={(next) => {
+              setFieldValues(next);
+              setPageNo(1);
+            }}
+            optionSource={items}
+            valueLabels={FILTER_VALUE_LABELS}
             inputWidth={isMobile ? '100%' : 200}
+            onRefresh={() => setReloadKey((k) => k + 1)}
+            refreshLoading={loading}
           />
         </div>
 
         <Table
           rowKey={(r) => String(r.dataId || r.id)}
           columns={columns}
+          components={tableComponents}
           dataSource={displayData}
           loading={loading}
           size={isMobile ? 'small' : 'middle'}
-          scroll={{ x: 860 }}
+          scroll={{ x: scrollX }}
           rowSelection={{
             selectedRowKeys,
             onChange: setSelectedRowKeys,

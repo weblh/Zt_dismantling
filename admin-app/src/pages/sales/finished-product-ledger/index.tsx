@@ -1,24 +1,84 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Table, Button, Space, Tag, Input, Select, DatePicker, Modal, Form, Radio, InputNumber, message } from 'antd';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Table, Button, Space, Tag, Input, Select, DatePicker, Modal, Form, Radio,
+  InputNumber, message, Tooltip,
+} from 'antd';
 import {
   PlusOutlined, ExportOutlined, DeleteOutlined,
-  HistoryOutlined
+  HistoryOutlined, ColumnWidthOutlined,
 } from '@ant-design/icons';
+import { type ExcelColumn, exportListRows } from '@/utils/excelIo';
 import type { ColumnsType } from 'antd/es/table';
 import { makeEditColumn } from '@/components/TableEditColumn';
 import BusinessJdySyncButtons from '@/components/BusinessJdySyncButtons';
-import BasicFuzzyFilter, { filterBasicRows } from '@/components/BasicFuzzyFilter';
+import BasicFuzzyFilter, {
+  filterBasicRows,
+  filterBasicRowsByFieldValues,
+} from '@/components/BasicFuzzyFilter';
+import EditableCell from '@/components/EditableCell';
 import BizRecordSidePanel from '@/components/BizRecordSidePanel';
 import { getJdyBusinessData, syncJdyFinishedProductLedger } from '@/api/jdy';
 import { appendBizDataLog } from '@/api/bizRecordMeta';
 import { getStoredUser } from '@/config/apps';
 import { formatBizDateTime } from '@/utils/localBizStore';
+import { useListTableConfig, getColumnKey } from '@/hooks/useListTableConfig';
+import { getPageListConfig, setPageSearchFieldKeys } from '@/utils/listUiConfig';
 import dayjs from 'dayjs';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { withMobilePagination } from '@/utils/mobileUi';
 import { resolveNextSalesCode } from '@/utils/salesCode';
 
 const BIZ_KEY = 'finished-product-ledger';
+const PAGE_LIST_KEY = 'sales.finished-product-ledger';
+
+const EXCEL_COLUMNS: ExcelColumn[] = [
+  { key: 'code', title: '编号' },
+  { key: 'deliveryDate', title: '出货日期' },
+  { key: 'syncDate', title: '过磅同步日期' },
+  { key: 'carNo', title: '车号' },
+  { key: 'receiver', title: '收货单位' },
+  { key: 'warehouse', title: '仓库' },
+  { key: 'productName', title: '品名' },
+  { key: 'model', title: '型号' },
+  { key: 'grossWeight', title: '毛重' },
+  { key: 'tareWeight', title: '皮重' },
+  { key: 'netWeight', title: '净重' },
+  { key: 'unitPrice', title: '单价' },
+  { key: 'totalPrice', title: '总价' },
+  { key: 'customer', title: '客户' },
+  { key: 'address', title: '地址' },
+  { key: 'contact', title: '联系方式' },
+  { key: 'paymentStatus', title: '回款情况' },
+  { key: 'submitter', title: '提交人' },
+  { key: 'submitTime', title: '提交时间' },
+  { key: 'updateTime', title: '更新时间' },
+];
+
+
+const INLINE_TEXT_KEYS = new Set([
+  'carNo',
+  'receiver',
+  'warehouse',
+  'model',
+  'contractNo',
+  'customer',
+  'address',
+  'contact',
+  'description',
+]);
+const INLINE_NUMBER_KEYS = new Set([
+  'grossWeight',
+  'tareWeight',
+  'netWeight',
+  'unitPrice',
+  'totalPrice',
+  'outWeight',
+  'actualAmount',
+]);
+const PAYMENT_STATUS_OPTIONS = [
+  { label: '已回款', value: '已回款' },
+  { label: '未回款', value: '未回款' },
+];
 
 const productNameColors: Record<string, string> = {
   撕碎料: 'red',
@@ -32,6 +92,7 @@ const productNameColors: Record<string, string> = {
   其他1: 'geekblue',
   其他3: 'lime',
 };
+const PRODUCT_OPTIONS = Object.keys(productNameColors).map((v) => ({ label: v, value: v }));
 
 interface LedgerItem {
   key: string;
@@ -317,9 +378,29 @@ const FILTER_FIELDS = [
   { key: 'model', label: '型号' },
   { key: 'contractNo', label: '合同编号' },
   { key: 'customer', label: '客户' },
-  { key: 'paymentStatus', label: '回款情况' },
+  {
+    key: 'paymentStatus',
+    label: '回款情况',
+    options: [
+      { label: '已回款', value: '已回款' },
+      { label: '未回款', value: '未回款' },
+    ],
+  },
   { key: 'description', label: '情况说明' },
 ];
+
+const FIELD_LABELS: Record<string, string> = {
+  ...Object.fromEntries(FILTER_FIELDS.map(({ key, label }) => [key, label])),
+  grossWeight: '毛重',
+  tareWeight: '皮重',
+  netWeight: '净重',
+  unitPrice: '单价',
+  totalPrice: '总价',
+  address: '地址',
+  contact: '联系方式',
+  outWeight: '出库吨重',
+  actualAmount: '实际到账金额',
+};
 
 function salesRecordKey(record: Pick<LedgerItem, 'key' | 'dataId' | 'id'> | null | undefined) {
   if (!record) return undefined;
@@ -346,7 +427,13 @@ export default function FinishedProductLedger() {
   const isMobile = useIsMobile();
   const [searchValue, setSearchValue] = useState('');
   const [keyword, setKeyword] = useState('');
-  const [selectedFields, setSelectedFields] = useState<string[]>([]);
+  const [selectedFields, setSelectedFields] = useState<string[]>(
+    () => getPageListConfig(PAGE_LIST_KEY).searchFieldKeys || [],
+  );
+  const [fieldValues, setFieldValues] = useState<Record<string, string>>(() => {
+    const keys = getPageListConfig(PAGE_LIST_KEY).searchFieldKeys || [];
+    return Object.fromEntries(keys.map((key) => [key, '']));
+  });
   const [dataSource, setDataSource] = useState<LedgerItem[]>([]);
   const [total, setTotal] = useState(0);
   const [pageNo, setPageNo] = useState(1);
@@ -397,10 +484,12 @@ export default function FinishedProductLedger() {
     return () => clearTimeout(timer);
   }, [searchValue, keyword]);
 
-  const displayData = useMemo(
-    () => filterBasicRows(dataSource, searchValue, selectedFields),
-    [dataSource, searchValue, selectedFields],
-  );
+  const displayData = useMemo(() => {
+    if (selectedFields.length > 0) {
+      return filterBasicRowsByFieldValues(dataSource, fieldValues, selectedFields);
+    }
+    return filterBasicRows(dataSource, searchValue, selectedFields);
+  }, [dataSource, searchValue, selectedFields, fieldValues]);
 
   const handleAdd = async () => {
     setEditing(null);
@@ -424,7 +513,7 @@ export default function FinishedProductLedger() {
     return d.isValid() ? d : undefined;
   };
 
-  const handleEdit = (record: LedgerItem) => {
+  const handleEdit = useCallback((record: LedgerItem) => {
     setEditing(record);
     setModalOpen(true);
     // destroyOnHidden 下先打开再赋值，避免 Form 未挂载；DatePicker 必须传 dayjs
@@ -435,9 +524,123 @@ export default function FinishedProductLedger() {
         syncDate: toPickerDate(record.syncDate),
       });
     });
-  };
+  }, [form]);
 
-  const columns: ColumnsType<LedgerItem> = [...baseColumns, makeEditColumn<LedgerItem>(handleEdit)];
+  const saveInlineField = useCallback(
+    async (record: LedgerItem, field: string, value: unknown) => {
+      const user = getStoredUser();
+      const now = formatBizDateTime();
+      const operator = user.nickname || user.username || '系统';
+      const prevVal = (record as unknown as Record<string, unknown>)[field];
+      const patch: Partial<LedgerItem> = {
+        [field]: value,
+        updateTime: now,
+      } as Partial<LedgerItem>;
+      if (field === 'productName') {
+        const name = String(value ?? '');
+        patch.productNameColor = productNameColors[name] || 'default';
+      }
+      const saved: LedgerItem = { ...record, ...patch };
+      setDataSource((prev) => prev.map((row) => (row.key === record.key ? saved : row)));
+      message.success({ content: '已保存', duration: 1 });
+      const label = FIELD_LABELS[field] || field;
+      const summary = `${label}：${String(prevVal ?? '') || '空'} → ${String(value ?? '') || '空'}`;
+      const recordKey = salesRecordKey(saved);
+      if (recordKey) {
+        try {
+          await appendBizDataLog(BIZ_KEY, recordKey, {
+            action: '更新',
+            summary,
+            operatorName: operator,
+          });
+          setMetaTick((t) => t + 1);
+        } catch {
+          // 日志失败不阻断
+        }
+      }
+    },
+    [],
+  );
+
+  const defaultColumns: ColumnsType<LedgerItem> = useMemo(() => {
+    const cols = baseColumns.map((col) => {
+      const key = getColumnKey(col);
+      if (key === 'productName') {
+        return {
+          ...col,
+          render: (val: string, record: LedgerItem) => (
+            <EditableCell
+              type="select"
+              value={val}
+              options={PRODUCT_OPTIONS}
+              display={<Tag color={record.productNameColor}>{val}</Tag>}
+              onSave={(next) => saveInlineField(record, key, next)}
+            />
+          ),
+        };
+      }
+      if (key === 'paymentStatus') {
+        return {
+          ...col,
+          render: (val: string, record: LedgerItem) => (
+            <EditableCell
+              type="select"
+              value={val}
+              options={PAYMENT_STATUS_OPTIONS}
+              display={<Tag color={val === '已回款' ? 'green' : 'orange'}>{val}</Tag>}
+              onSave={(next) => saveInlineField(record, key, next)}
+            />
+          ),
+        };
+      }
+      if (INLINE_NUMBER_KEYS.has(key)) {
+        return {
+          ...col,
+          render: (val: number | string, record: LedgerItem) => (
+            <EditableCell
+              type="number"
+              value={val === '' || val == null ? null : Number(val)}
+              precision={2}
+              display={
+                key === 'totalPrice' && typeof val === 'number'
+                  ? <span style={{ color: '#f5222d' }}>{val.toLocaleString()}</span>
+                  : key === 'actualAmount' && typeof val === 'number' && val > 0
+                    ? <span style={{ color: '#52c41a' }}>{val.toLocaleString()}</span>
+                    : renderValue(val)
+              }
+              onSave={(next) => saveInlineField(record, key, next)}
+            />
+          ),
+        };
+      }
+      if (INLINE_TEXT_KEYS.has(key)) {
+        return {
+          ...col,
+          render: (val: unknown, record: LedgerItem) => (
+            <EditableCell
+              type="text"
+              value={val}
+              display={val == null || val === '' ? '' : String(val)}
+              onSave={(next) => saveInlineField(record, key, next)}
+            />
+          ),
+        };
+      }
+      return col;
+    });
+    return [...cols, makeEditColumn<LedgerItem>(handleEdit)];
+  }, [handleEdit, saveInlineField]);
+
+  const {
+    columns,
+    components: tableComponents,
+    scrollX,
+    resetColumnSettings,
+  } = useListTableConfig<LedgerItem>({
+    pageKey: PAGE_LIST_KEY,
+    defaultColumns,
+    minScrollX: 3600,
+  });
 
   const handleModalOk = async (saveDraft: boolean) => {
     try {
@@ -502,6 +705,17 @@ export default function FinishedProductLedger() {
     updateTime: editing?.updateTime || '-',
   };
 
+  
+  const handleExport = () => {
+    exportListRows({
+      allRows: displayData,
+      selectedRowKeys: selectedRowKeys,
+      columns: EXCEL_COLUMNS,
+      fileName: '成品销售台账',
+    });
+  };
+
+
   return (
     <div className="page-container">
       <div
@@ -534,9 +748,24 @@ export default function FinishedProductLedger() {
               setReloadKey((k) => k + 1);
             }}
           />
-          <Button icon={<ExportOutlined />}>导出</Button>
+          <Tooltip title={selectedRowKeys.length ? `导出勾选的 ${selectedRowKeys.length} 条` : '未勾选时导出当前筛选数据'}>
+              <Button icon={<ExportOutlined />} onClick={handleExport}>
+                {selectedRowKeys.length ? `导出(${selectedRowKeys.length})` : '导出'}
+              </Button>
+            </Tooltip>
           <Button icon={<DeleteOutlined />} disabled={selectedRowKeys.length === 0}>删除</Button>
           <Button icon={<HistoryOutlined />}>操作记录</Button>
+          <Tooltip title="恢复默认列宽与列顺序">
+            <Button
+              icon={<ColumnWidthOutlined />}
+              onClick={() => {
+                resetColumnSettings();
+                message.success('已重置列设置');
+              }}
+            >
+              重置列设置
+            </Button>
+          </Tooltip>
         </Space>
         <BasicFuzzyFilter
           fields={FILTER_FIELDS}
@@ -545,16 +774,26 @@ export default function FinishedProductLedger() {
           selectedFields={selectedFields}
           onSelectedFieldsChange={(next) => {
             setSelectedFields(next);
+            setPageSearchFieldKeys(PAGE_LIST_KEY, next);
             setPageNo(1);
           }}
-          inputWidth={isMobile ? '100%' : 200}
-        />
+          fieldValues={fieldValues}
+          onFieldValuesChange={(next) => {
+            setFieldValues(next);
+            setPageNo(1);
+          }}
+          optionSource={dataSource}
+            inputWidth={isMobile ? '100%' : 200}
+            onRefresh={() => setReloadKey((k) => k + 1)}
+            refreshLoading={loading}
+          />
       </div>
 
       <div style={{ padding: 16 }}>
         <Table
           rowKey="key"
           columns={columns}
+          components={tableComponents}
           dataSource={displayData}
           loading={loading}
           rowSelection={{
@@ -574,7 +813,7 @@ export default function FinishedProductLedger() {
           })}
           bordered
           size="middle"
-          scroll={{ x: 3600 }}
+          scroll={{ x: scrollX }}
         />
       </div>
 

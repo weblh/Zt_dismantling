@@ -1,20 +1,30 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Table, Button, Space, Tag, Input, Select, DatePicker, Modal, Form, Radio, Upload, InputNumber, message, Image } from 'antd';
+import {
+  Table, Button, Space, Tag, Input, Select, DatePicker, Modal, Form, Radio, Upload,
+  InputNumber, message, Image, Tooltip,
+} from 'antd';
 import {
   PlusOutlined, ExportOutlined, DeleteOutlined,
-  HistoryOutlined, UploadOutlined
+  HistoryOutlined, UploadOutlined, ColumnWidthOutlined,
 } from '@ant-design/icons';
+import { type ExcelColumn, exportListRows } from '@/utils/excelIo';
 import type { ColumnsType } from 'antd/es/table';
 import { makeEditColumn } from '@/components/TableEditColumn';
 import BusinessJdySyncButtons from '@/components/BusinessJdySyncButtons';
-import BasicFuzzyFilter, { filterBasicRows } from '@/components/BasicFuzzyFilter';
+import BasicFuzzyFilter, {
+  filterBasicRows,
+  filterBasicRowsByFieldValues,
+} from '@/components/BasicFuzzyFilter';
+import EditableCell from '@/components/EditableCell';
 import BizRecordSidePanel from '@/components/BizRecordSidePanel';
 import PartApprovalDetailDrawer from '@/components/PartApprovalDetailDrawer';
 import { getJdyBusinessData, syncJdyPartApproval } from '@/api/jdy';
 import { appendBizDataLog } from '@/api/bizRecordMeta';
 import { getStoredUser } from '@/config/apps';
 import { formatBizDateTime } from '@/utils/localBizStore';
+import { useListTableConfig, getColumnKey } from '@/hooks/useListTableConfig';
+import { getPageListConfig, setPageSearchFieldKeys } from '@/utils/listUiConfig';
 import dayjs from 'dayjs';
 import type { UploadFile, UploadProps } from 'antd/es/upload/interface';
 import { useIsMobile } from '@/hooks/useIsMobile';
@@ -22,6 +32,72 @@ import { withMobilePagination } from '@/utils/mobileUi';
 import { resolveNextSalesCode } from '@/utils/salesCode';
 
 const BIZ_KEY = 'part-approval';
+const PAGE_LIST_KEY = 'sales.part-approval';
+
+const EXCEL_COLUMNS: ExcelColumn[] = [
+  { key: 'code', title: '编号' },
+  { key: 'deliveryDate', title: '出货日期' },
+  { key: 'syncDate', title: '过磅同步日期' },
+  { key: 'carNo', title: '车号' },
+  { key: 'receiver', title: '收货单位' },
+  { key: 'warehouse', title: '仓库' },
+  { key: 'productName', title: '品名' },
+  { key: 'model', title: '型号' },
+  { key: 'grossWeight', title: '毛重' },
+  { key: 'tareWeight', title: '皮重' },
+  { key: 'netWeight', title: '净重' },
+  { key: 'unitPrice', title: '单价' },
+  { key: 'totalPrice', title: '总价' },
+  { key: 'customer', title: '客户' },
+  { key: 'address', title: '地址' },
+  { key: 'contact', title: '联系方式' },
+  { key: 'paymentStatus', title: '回款情况' },
+  { key: 'submitter', title: '提交人' },
+  { key: 'submitTime', title: '提交时间' },
+  { key: 'updateTime', title: '更新时间' },
+];
+
+
+const INLINE_TEXT_KEYS = new Set([
+  'carNo',
+  'receiver',
+  'warehouse',
+  'model',
+  'customer',
+  'address',
+  'contact',
+  'contractNo',
+  'description',
+]);
+const INLINE_NUMBER_KEYS = new Set([
+  'grossWeight',
+  'tareWeight',
+  'netWeight',
+  'unitPrice',
+  'totalPrice',
+  'outWeight',
+  'actualAmount',
+]);
+const PRODUCT_OPTIONS = Object.keys({
+  撕碎料: 1,
+  废钢: 1,
+  底盘料: 1,
+  铜线: 1,
+  组件: 1,
+  塑料: 1,
+  小件: 1,
+  橡胶: 1,
+  其他1: 1,
+  其他2: 1,
+  其他3垃圾: 1,
+  其他4: 1,
+  其他5: 1,
+  其他6: 1,
+}).map((v) => ({ label: v, value: v }));
+const PAYMENT_STATUS_OPTIONS = [
+  { label: '已回款', value: '已回款' },
+  { label: '未回款', value: '未回款' },
+];
 
 interface ApprovalItem {
   key: string;
@@ -250,9 +326,29 @@ const FILTER_FIELDS = [
   { key: 'model', label: '型号' },
   { key: 'contractNo', label: '合同编号' },
   { key: 'customer', label: '客户' },
-  { key: 'paymentStatus', label: '回款情况' },
+  {
+    key: 'paymentStatus',
+    label: '回款情况',
+    options: [
+      { label: '已回款', value: '已回款' },
+      { label: '未回款', value: '未回款' },
+    ],
+  },
   { key: 'description', label: '情况说明' },
 ];
+
+const FIELD_LABELS: Record<string, string> = {
+  ...Object.fromEntries(FILTER_FIELDS.map(({ key, label }) => [key, label])),
+  grossWeight: '毛重',
+  tareWeight: '皮重',
+  netWeight: '净重',
+  unitPrice: '单价',
+  totalPrice: '总价',
+  address: '地址',
+  contact: '联系方式',
+  outWeight: '出库吨重',
+  actualAmount: '实际到账金额',
+};
 
 function salesRecordKey(record: Pick<ApprovalItem, 'key' | 'dataId' | 'id'> | null | undefined) {
   if (!record) return undefined;
@@ -297,7 +393,13 @@ export default function PartApproval() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [searchValue, setSearchValue] = useState('');
   const [keyword, setKeyword] = useState('');
-  const [selectedFields, setSelectedFields] = useState<string[]>([]);
+  const [selectedFields, setSelectedFields] = useState<string[]>(
+    () => getPageListConfig(PAGE_LIST_KEY).searchFieldKeys || [],
+  );
+  const [fieldValues, setFieldValues] = useState<Record<string, string>>(() => {
+    const keys = getPageListConfig(PAGE_LIST_KEY).searchFieldKeys || [];
+    return Object.fromEntries(keys.map((key) => [key, '']));
+  });
   const [dataSource, setDataSource] = useState<ApprovalItem[]>([]);
   const [total, setTotal] = useState(0);
   const [pageNo, setPageNo] = useState(1);
@@ -315,10 +417,10 @@ export default function PartApproval() {
   const [imageFileList, setImageFileList] = useState<UploadFile[]>([]);
   const [attachmentFileList, setAttachmentFileList] = useState<UploadFile[]>([]);
 
-  const openDetail = (record: ApprovalItem) => {
+  const openDetail = useCallback((record: ApprovalItem) => {
     setDetailRecord(record);
     setDetailOpen(true);
-  };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -358,10 +460,12 @@ export default function PartApproval() {
     return () => clearTimeout(timer);
   }, [searchValue, keyword]);
 
-  const displayData = useMemo(
-    () => filterBasicRows(dataSource, searchValue, selectedFields),
-    [dataSource, searchValue, selectedFields],
-  );
+  const displayData = useMemo(() => {
+    if (selectedFields.length > 0) {
+      return filterBasicRowsByFieldValues(dataSource, fieldValues, selectedFields);
+    }
+    return filterBasicRows(dataSource, searchValue, selectedFields);
+  }, [dataSource, searchValue, selectedFields, fieldValues]);
 
   const handleAdd = async () => {
     setEditing(null);
@@ -391,7 +495,7 @@ export default function PartApproval() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 仅响应 create 参数
   }, [searchParams.get('create')]);
 
-  const handleEdit = (record: ApprovalItem) => {
+  const handleEdit = useCallback((record: ApprovalItem) => {
     setEditing(record);
     form.setFieldsValue({
       ...record,
@@ -400,11 +504,48 @@ export default function PartApproval() {
     setImageFileList(urlsToFileList(toUrlList(record.image)));
     setAttachmentFileList(urlsToFileList(toUrlList(record.attachment)));
     setModalOpen(true);
-  };
+  }, [form]);
 
-  const columns: ColumnsType<ApprovalItem> = [
-    ...baseColumns.map((col) => {
-      if ('dataIndex' in col && col.dataIndex === 'code') {
+  const saveInlineField = useCallback(
+    async (record: ApprovalItem, field: string, value: unknown) => {
+      const user = getStoredUser();
+      const now = formatBizDateTime();
+      const operator = user.nickname || user.username || '系统';
+      const prevVal = (record as unknown as Record<string, unknown>)[field];
+      const patch: Partial<ApprovalItem> = {
+        [field]: value,
+        updateTime: now,
+      } as Partial<ApprovalItem>;
+      if (field === 'productName') {
+        const name = String(value ?? '');
+        patch.productNameColor = productColors[name] || 'default';
+      }
+      const saved: ApprovalItem = { ...record, ...patch };
+      setDataSource((prev) => prev.map((row) => (row.key === record.key ? saved : row)));
+      message.success({ content: '已保存', duration: 1 });
+      const label = FIELD_LABELS[field] || field;
+      const summary = `${label}：${String(prevVal ?? '') || '空'} → ${String(value ?? '') || '空'}`;
+      const recordKey = salesRecordKey(saved);
+      if (recordKey) {
+        try {
+          await appendBizDataLog(BIZ_KEY, recordKey, {
+            action: '更新',
+            summary,
+            operatorName: operator,
+          });
+          setMetaTick((t) => t + 1);
+        } catch {
+          // 日志失败不阻断
+        }
+      }
+    },
+    [],
+  );
+
+  const defaultColumns: ColumnsType<ApprovalItem> = useMemo(() => {
+    const cols = baseColumns.map((col) => {
+      const key = getColumnKey(col);
+      if (key === 'code') {
         return {
           ...col,
           render: (val: string, record: ApprovalItem) => (
@@ -417,20 +558,96 @@ export default function PartApproval() {
           ),
         };
       }
+      if (key === 'productName') {
+        return {
+          ...col,
+          render: (val: string, record: ApprovalItem) => (
+            <EditableCell
+              type="select"
+              value={val}
+              options={PRODUCT_OPTIONS}
+              display={<Tag color={record.productNameColor}>{val}</Tag>}
+              onSave={(next) => saveInlineField(record, key, next)}
+            />
+          ),
+        };
+      }
+      if (key === 'paymentStatus') {
+        return {
+          ...col,
+          render: (val: string, record: ApprovalItem) => (
+            <EditableCell
+              type="select"
+              value={val}
+              options={PAYMENT_STATUS_OPTIONS}
+              display={<Tag color={val === '已回款' ? 'green' : 'orange'}>{val}</Tag>}
+              onSave={(next) => saveInlineField(record, key, next)}
+            />
+          ),
+        };
+      }
+      if (INLINE_NUMBER_KEYS.has(key)) {
+        return {
+          ...col,
+          render: (val: number | string, record: ApprovalItem) => (
+            <EditableCell
+              type="number"
+              value={val === '' || val == null ? null : Number(val)}
+              precision={3}
+              display={
+                key === 'totalPrice' && typeof val === 'number' && val
+                  ? <span style={{ color: '#f5222d' }}>{Number(val).toLocaleString()}</span>
+                  : key === 'actualAmount' && typeof val === 'number' && val
+                    ? <span style={{ color: '#52c41a' }}>{Number(val).toLocaleString()}</span>
+                    : formatVal(val)
+              }
+              onSave={(next) => saveInlineField(record, key, next)}
+            />
+          ),
+        };
+      }
+      if (INLINE_TEXT_KEYS.has(key)) {
+        return {
+          ...col,
+          render: (val: unknown, record: ApprovalItem) => (
+            <EditableCell
+              type="text"
+              value={val}
+              display={val == null || val === '' ? '' : String(val)}
+              onSave={(next) => saveInlineField(record, key, next)}
+            />
+          ),
+        };
+      }
       return col;
-    }),
-    {
-      title: '详情',
-      width: 80,
-      fixed: 'right' as const,
-      render: (_: unknown, record: ApprovalItem) => (
-        <Button type="link" size="small" onClick={() => openDetail(record)}>
-          详情
-        </Button>
-      ),
-    },
-    makeEditColumn<ApprovalItem>(handleEdit),
-  ];
+    });
+    return [
+      ...cols,
+      {
+        title: '详情',
+        key: 'detail',
+        width: 80,
+        fixed: 'right' as const,
+        render: (_: unknown, record: ApprovalItem) => (
+          <Button type="link" size="small" onClick={() => openDetail(record)}>
+            详情
+          </Button>
+        ),
+      },
+      makeEditColumn<ApprovalItem>(handleEdit),
+    ];
+  }, [handleEdit, openDetail, saveInlineField]);
+
+  const {
+    columns,
+    components: tableComponents,
+    scrollX,
+    resetColumnSettings,
+  } = useListTableConfig<ApprovalItem>({
+    pageKey: PAGE_LIST_KEY,
+    defaultColumns,
+    minScrollX: 4000,
+  });
 
   const handleModalOk = async (saveDraft: boolean) => {
     try {
@@ -515,6 +732,17 @@ export default function PartApproval() {
     beforeUpload: () => false,
   };
 
+  
+  const handleExport = () => {
+    exportListRows({
+      allRows: displayData,
+      selectedRowKeys: selectedRowKeys,
+      columns: EXCEL_COLUMNS,
+      fileName: '配件销售审批单',
+    });
+  };
+
+
   return (
     <div className="page-container">
       <div
@@ -547,9 +775,24 @@ export default function PartApproval() {
               setReloadKey((k) => k + 1);
             }}
           />
-          <Button icon={<ExportOutlined />}>导出</Button>
+          <Tooltip title={selectedRowKeys.length ? `导出勾选的 ${selectedRowKeys.length} 条` : '未勾选时导出当前筛选数据'}>
+              <Button icon={<ExportOutlined />} onClick={handleExport}>
+                {selectedRowKeys.length ? `导出(${selectedRowKeys.length})` : '导出'}
+              </Button>
+            </Tooltip>
           <Button icon={<DeleteOutlined />} disabled={selectedRowKeys.length === 0}>删除</Button>
           <Button icon={<HistoryOutlined />}>操作记录</Button>
+          <Tooltip title="恢复默认列宽与列顺序">
+            <Button
+              icon={<ColumnWidthOutlined />}
+              onClick={() => {
+                resetColumnSettings();
+                message.success('已重置列设置');
+              }}
+            >
+              重置列设置
+            </Button>
+          </Tooltip>
         </Space>
         <BasicFuzzyFilter
           fields={FILTER_FIELDS}
@@ -558,16 +801,26 @@ export default function PartApproval() {
           selectedFields={selectedFields}
           onSelectedFieldsChange={(next) => {
             setSelectedFields(next);
+            setPageSearchFieldKeys(PAGE_LIST_KEY, next);
             setPageNo(1);
           }}
-          inputWidth={isMobile ? '100%' : 200}
-        />
+          fieldValues={fieldValues}
+          onFieldValuesChange={(next) => {
+            setFieldValues(next);
+            setPageNo(1);
+          }}
+          optionSource={dataSource}
+            inputWidth={isMobile ? '100%' : 200}
+            onRefresh={() => setReloadKey((k) => k + 1)}
+            refreshLoading={loading}
+          />
       </div>
 
       <div style={{ padding: 16 }}>
         <Table
           rowKey="key"
           columns={columns}
+          components={tableComponents}
           dataSource={displayData}
           loading={loading}
           rowSelection={{ selectedRowKeys, onChange: setSelectedRowKeys }}
@@ -584,7 +837,7 @@ export default function PartApproval() {
           })}
           bordered
           size="middle"
-          scroll={{ x: 4000 }}
+          scroll={{ x: scrollX }}
         />
       </div>
 

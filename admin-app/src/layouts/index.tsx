@@ -4,6 +4,7 @@ import { Outlet, useNavigate, useLocation } from 'react-router-dom';
 import { LogoutOutlined, UserOutlined, MenuOutlined } from '@ant-design/icons';
 import type { MenuProps } from 'antd';
 import AppSwitchTabs from '@/components/AppSwitchTabs';
+import IcpBeianLink from '@/components/IcpBeianLink';
 import TagsView from '@/components/TagsView';
 import { getStoredUser } from '@/config/apps';
 import { clearAuth } from '@/utils/authStorage';
@@ -237,6 +238,9 @@ export default function AppLayout() {
               <Outlet />
             </MenuGuard>
           </Content>
+          <footer className="app-icp-footer">
+            <IcpBeianLink />
+          </footer>
         </VisitedViewsProvider>
       </Layout>
     </Layout>

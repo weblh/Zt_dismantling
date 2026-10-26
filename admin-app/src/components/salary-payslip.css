@@ -1,0 +1,187 @@
+.salary-payslip {
+  max-width: 420px;
+  margin: 0 auto;
+  background: #fff;
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: 0 4px 24px rgba(20, 20, 40, 0.08);
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Helvetica Neue', 'Microsoft YaHei',
+    sans-serif;
+}
+
+.salary-payslip--compact {
+  box-shadow: none;
+  border: 1px solid #f0f0f0;
+}
+
+.salary-payslip__banner {
+  position: relative;
+  height: 140px;
+  background: linear-gradient(135deg, #e85a4f 0%, #f08a5a 45%, #f5b56e 100%);
+  overflow: hidden;
+}
+
+.salary-payslip__banner-brand {
+  position: absolute;
+  top: 12px;
+  left: 14px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px 4px 4px;
+  background: rgba(255, 255, 255, 0.92);
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #333;
+}
+
+.salary-payslip__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: linear-gradient(145deg, #f7c948, #f0a020);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.salary-payslip__banner-art {
+  position: absolute;
+  right: -10px;
+  bottom: -20px;
+  width: 180px;
+  height: 160px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 40% 40%, rgba(255, 220, 120, 0.9), transparent 60%),
+    radial-gradient(circle at 70% 60%, rgba(255, 255, 255, 0.35), transparent 55%);
+  opacity: 0.95;
+}
+
+.salary-payslip__banner-art::before {
+  content: '';
+  position: absolute;
+  left: 18px;
+  bottom: 48px;
+  width: 72px;
+  height: 56px;
+  border-radius: 10px;
+  background: linear-gradient(160deg, #c62828, #e53935);
+  box-shadow: 0 8px 16px rgba(120, 20, 20, 0.25);
+}
+
+.salary-payslip__banner-art::after {
+  content: '¥';
+  position: absolute;
+  right: 42px;
+  top: 36px;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: linear-gradient(145deg, #ffe082, #ffb300);
+  color: #c62828;
+  font-size: 22px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 6px 12px rgba(180, 100, 0, 0.3);
+}
+
+.salary-payslip__body {
+  padding: 18px 16px 20px;
+}
+
+.salary-payslip__title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  color: #1f1f1f;
+  line-height: 1.35;
+}
+
+.salary-payslip__hint {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: #8c8c8c;
+  line-height: 1.4;
+}
+
+.salary-payslip__meta {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-top: 16px;
+  padding: 12px;
+  background: #fafafa;
+  border-radius: 10px;
+  font-size: 13px;
+  color: #333;
+}
+
+.salary-payslip__meta-label {
+  display: block;
+  font-size: 12px;
+  color: #8c8c8c;
+  margin-bottom: 2px;
+}
+
+.salary-payslip__net {
+  margin-top: 16px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #fff5f0, #fff);
+  border: 1px solid #ffe0d4;
+  text-align: center;
+}
+
+.salary-payslip__net-label {
+  font-size: 13px;
+  color: #8c8c8c;
+}
+
+.salary-payslip__net-value {
+  margin-top: 4px;
+  font-size: 28px;
+  font-weight: 700;
+  color: #cf1322;
+  letter-spacing: 0.5px;
+}
+
+.salary-payslip__section {
+  margin-top: 18px;
+}
+
+.salary-payslip__section-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #595959;
+  margin-bottom: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid #f0f0f0;
+}
+
+.salary-payslip__row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 7px 0;
+  font-size: 14px;
+  color: #262626;
+}
+
+.salary-payslip__row--em {
+  font-weight: 600;
+  color: #1f1f1f;
+}
+
+.salary-payslip__footer {
+  margin-top: 20px;
+  text-align: center;
+  font-size: 12px;
+  color: #bfbfbf;
+}

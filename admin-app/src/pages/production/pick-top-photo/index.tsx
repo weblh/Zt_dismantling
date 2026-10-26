@@ -1,4 +1,4 @@
-﻿import { useEffect, useMemo, useState } from 'react';
+﻿import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Card,
   Table,
@@ -11,6 +11,7 @@ import {
   Upload,
   Image,
   Input,
+  Tooltip,
 } from 'antd';
 import {
   PlusOutlined,
@@ -19,12 +20,16 @@ import {
   DeleteOutlined,
   PictureOutlined,
   SearchOutlined,
+  ColumnWidthOutlined,
 } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import type { UploadFile, UploadProps } from 'antd';
 import CameraUpload from '@/components/CameraUpload';
 import QrPhotoUpload from '@/components/QrPhotoUpload';
-import BasicFuzzyFilter, { filterBasicRows } from '@/components/BasicFuzzyFilter';
+import BasicFuzzyFilter, {
+  filterBasicRows,
+  filterBasicRowsByFieldValues,
+} from '@/components/BasicFuzzyFilter';
 import BizRecordSidePanel from '@/components/BizRecordSidePanel';
 import BizFormMetaFooter, { bizRecordKey } from '@/components/BizFormMetaFooter';
 import BusinessJdySyncButtons from '@/components/BusinessJdySyncButtons';
@@ -33,16 +38,46 @@ import { useIsMobile } from '@/hooks/useIsMobile';
 import { withMobilePagination } from '@/utils/mobileUi';
 import { getJdyBusinessData, syncJdyPickTopPhoto } from '@/api/jdy';
 import { appendBizDataLog } from '@/api/bizRecordMeta';
+import BizExcelImportModal from '@/components/BizExcelImportModal';
 import {
   addLocalBizRow,
   formatBizDateTime,
   getLocalBizRows,
   mergeLocalRemoteRows,
+  setLocalBizRows,
   upsertLocalBizRow,
 } from '@/utils/localBizStore';
+import {
+  type ExcelColumn,
+  type ImportMode,
+  exportListRows,
+  mergeImportedRows,
+} from '@/utils/excelIo';
 import { getStoredUser } from '@/config/apps';
+import { useListTableConfig } from '@/hooks/useListTableConfig';
+import { getPageListConfig, setPageSearchFieldKeys } from '@/utils/listUiConfig';
 
 const BIZ_KEY = 'pick-top-photo';
+const PAGE_LIST_KEY = 'production.pick-top-photo';
+
+const PICK_TOP_EXCEL_COLUMNS: ExcelColumn[] = [
+  { key: 'entryCode', title: '入场编号' },
+  {
+    key: 'pickTopPhotos',
+    title: '挑顶照片数量',
+    exportValue: (r) => (Array.isArray(r.pickTopPhotos) ? r.pickTopPhotos.length : 0),
+    importParse: () => [],
+  },
+  {
+    key: 'inspectionPhotos',
+    title: '查验照片数量',
+    exportValue: (r) => (Array.isArray(r.inspectionPhotos) ? r.inspectionPhotos.length : 0),
+    importParse: () => [],
+  },
+  { key: 'submitter', title: '提交人' },
+  { key: 'submitTime', title: '提交时间' },
+  { key: 'updateTime', title: '更新时间' },
+];
 
 interface PickTopPhotoItem {
   id: number;
@@ -167,9 +202,16 @@ export default function PickTopPhoto() {
   const [loading, setLoading] = useState(false);
   const [searchValue, setSearchValue] = useState('');
   const [keyword, setKeyword] = useState('');
-  const [selectedFields, setSelectedFields] = useState<string[]>([]);
+  const [selectedFields, setSelectedFields] = useState<string[]>(
+    () => getPageListConfig(PAGE_LIST_KEY).searchFieldKeys || [],
+  );
+  const [fieldValues, setFieldValues] = useState<Record<string, string>>(() => {
+    const keys = getPageListConfig(PAGE_LIST_KEY).searchFieldKeys || [];
+    return Object.fromEntries(keys.map((key) => [key, '']));
+  });
   const [reloadKey, setReloadKey] = useState(0);
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
+  const [importModalOpen, setImportModalOpen] = useState(false);
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [editing, setEditing] = useState<PickTopPhotoItem | null>(null);
   const [metaTick, setMetaTick] = useState(0);
@@ -296,10 +338,12 @@ export default function PickTopPhoto() {
     return () => clearTimeout(timer);
   }, [searchValue, keyword]);
 
-  const displayData = useMemo(
-    () => filterBasicRows(dataSource, searchValue, selectedFields),
-    [dataSource, searchValue, selectedFields],
-  );
+  const displayData = useMemo(() => {
+    if (selectedFields.length > 0) {
+      return filterBasicRowsByFieldValues(dataSource, fieldValues, selectedFields);
+    }
+    return filterBasicRows(dataSource, searchValue, selectedFields);
+  }, [dataSource, searchValue, selectedFields, fieldValues]);
 
   /** 已挑顶入场编号集合（编辑中当前编号除外，仍可选） */
   const collectPickedEntryCodes = async (keepCode?: string) => {
@@ -518,7 +562,7 @@ export default function PickTopPhoto() {
     void loadScrappedEntryOptions();
   };
 
-  const handleEdit = (record: PickTopPhotoItem) => {
+  const handleEdit = useCallback((record: PickTopPhotoItem) => {
     setEditing(record);
     form.setFieldsValue({ entryCode: record.entryCode });
     setPickTopFileList(urlsToFileList(record.pickTopPhotos));
@@ -551,9 +595,9 @@ export default function PickTopPhoto() {
         setEntryOptionsLoading(false);
       }
     })();
-  };
+  }, [form]);
 
-  const columns: ColumnsType<PickTopPhotoItem> = [
+  const defaultColumns: ColumnsType<PickTopPhotoItem> = useMemo(() => [
     {
       title: '入场编号',
       dataIndex: 'entryCode',
@@ -587,7 +631,18 @@ export default function PickTopPhoto() {
     },
     { title: '提交时间', dataIndex: 'submitTime', width: 170 },
     makeEditColumn<PickTopPhotoItem>(handleEdit),
-  ];
+  ], [handleEdit]);
+
+  const {
+    columns,
+    components: tableComponents,
+    scrollX,
+    resetColumnSettings,
+  } = useListTableConfig<PickTopPhotoItem>({
+    pageKey: PAGE_LIST_KEY,
+    defaultColumns,
+    minScrollX: 800,
+  });
 
   const handleAddSubmit = async () => {
     try {
@@ -651,6 +706,45 @@ export default function PickTopPhoto() {
     }
   };
 
+  const handleImportRows = async (rows: Record<string, unknown>[], mode: ImportMode) => {
+    const user = getStoredUser();
+    const now = formatBizDateTime();
+    const operator = user.nickname || user.username || '系统';
+    const existing = getLocalBizRows<PickTopPhotoItem>(BIZ_KEY);
+    const normalized = rows.map((r) => ({
+      entryCode: String(r.entryCode ?? ''),
+      pickTopPhotos: [] as string[],
+      inspectionPhotos: [] as string[],
+      submitter: String(r.submitter ?? '') || operator,
+      submitTime: String(r.submitTime ?? '') || now,
+      updateTime: now,
+    }));
+    if (mode === 'overwrite') {
+      const next = normalized.map((r, i) => ({ ...r, id: Date.now() + i }));
+      setLocalBizRows(BIZ_KEY, next);
+      message.success(`已覆盖导入 ${next.length} 条（图片需另行上传）`);
+    } else {
+      const { next, added, updated } = mergeImportedRows(
+        existing as unknown as Record<string, unknown>[],
+        normalized,
+        mode,
+        ['entryCode'],
+      );
+      const withIds = next.map((r, i) => {
+        if (r.id != null) return r as unknown as PickTopPhotoItem;
+        return { ...r, id: Date.now() + i } as unknown as PickTopPhotoItem;
+      });
+      setLocalBizRows(BIZ_KEY, withIds);
+      message.success(
+        mode === 'update'
+          ? `导入完成：新增 ${added}，更新 ${updated}（图片需另行上传）`
+          : `导入完成：新增 ${added} 条（图片需另行上传）`,
+      );
+    }
+    setPageNo(1);
+    setReloadKey((k) => k + 1);
+  };
+
   const handleDelete = () => {
     if (!selectedRowKeys.length) {
       message.warning('请先选择要删除的数据');
@@ -698,15 +792,38 @@ export default function PickTopPhoto() {
                 setReloadKey((k) => k + 1);
               }}
             />
-            <Button icon={<ImportOutlined />} onClick={() => message.info('导入功能开发中')}>
+            <Button icon={<ImportOutlined />} onClick={() => setImportModalOpen(true)}>
               导入
             </Button>
-            <Button icon={<ExportOutlined />} onClick={() => message.success('导出成功')}>
-              导出
-            </Button>
+            <Tooltip title={selectedRowKeys.length ? `导出勾选的 ${selectedRowKeys.length} 条` : '未勾选时导出当前筛选数据'}>
+              <Button
+                icon={<ExportOutlined />}
+                onClick={() =>
+                  exportListRows({
+                    allRows: displayData,
+                    selectedRowKeys,
+                    columns: PICK_TOP_EXCEL_COLUMNS,
+                    fileName: '挑顶照片',
+                  })
+                }
+              >
+                {selectedRowKeys.length ? `导出(${selectedRowKeys.length})` : '导出'}
+              </Button>
+            </Tooltip>
             <Button icon={<DeleteOutlined />} onClick={handleDelete}>
               删除
             </Button>
+            <Tooltip title="恢复默认列宽与列顺序">
+              <Button
+                icon={<ColumnWidthOutlined />}
+                onClick={() => {
+                  resetColumnSettings();
+                  message.success('已重置列设置');
+                }}
+              >
+                重置列设置
+              </Button>
+            </Tooltip>
           </Space>
           <BasicFuzzyFilter
             fields={FILTER_FIELDS}
@@ -715,9 +832,18 @@ export default function PickTopPhoto() {
             selectedFields={selectedFields}
             onSelectedFieldsChange={(next) => {
               setSelectedFields(next);
+              setPageSearchFieldKeys(PAGE_LIST_KEY, next);
               setPageNo(1);
             }}
+            fieldValues={fieldValues}
+            onFieldValuesChange={(next) => {
+              setFieldValues(next);
+              setPageNo(1);
+            }}
+            optionSource={dataSource}
             inputWidth={isMobile ? '100%' : 200}
+            onRefresh={() => setReloadKey((k) => k + 1)}
+            refreshLoading={loading}
           />
         </div>
 
@@ -725,9 +851,10 @@ export default function PickTopPhoto() {
           <Table
             rowKey="id"
             columns={columns}
+            components={tableComponents}
             dataSource={displayData}
             loading={loading}
-            scroll={{ x: 800 }}
+            scroll={{ x: scrollX }}
             rowSelection={{ selectedRowKeys, onChange: setSelectedRowKeys }}
             pagination={withMobilePagination(isMobile, {
               current: pageNo,
@@ -1009,6 +1136,15 @@ export default function PickTopPhoto() {
           scroll={{ x: 680 }}
         />
       </Modal>
+
+      <BizExcelImportModal
+        open={importModalOpen}
+        onCancel={() => setImportModalOpen(false)}
+        columns={PICK_TOP_EXCEL_COLUMNS}
+        fileName="挑顶照片"
+        matchKeys={['entryCode']}
+        onImport={handleImportRows}
+      />
     </div>
   );
 }
