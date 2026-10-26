@@ -43,7 +43,10 @@ public class WebConfig implements WebMvcConfigurer {
                         // 扫码上传：手机端无登录态
                         "/api/open/qr-photo/**",
                         "/api/open/qr-photo/*",
-                        "/api/open/qr-photo/*/**"
+                        "/api/open/qr-photo/*/**",
+                        // 钉钉工资条通知入口（无需登录，再跳 H5）
+                        "/api/open/salary-payslip",
+                        "/api/open/salary-payslip/**"
                 );
     }
 

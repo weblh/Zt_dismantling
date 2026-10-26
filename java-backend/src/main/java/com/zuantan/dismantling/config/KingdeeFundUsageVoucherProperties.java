@@ -28,9 +28,18 @@ public class KingdeeFundUsageVoucherProperties {
     private String transferDebitAccount = "1002.14";
     /** 配件收入贷方科目（收单归集） */
     private String partIncomeCreditAccount = "6001.02";
-    /** 车辆残值费借方科目，写入转字凭证 */
+    /** 车辆残值费借方科目，写入转字凭证（该科目启用数量金额核算，须带单位） */
     private String residualFeeDebitAccount = "1403.03.01";
     private String residualFeeVoucherGroup = "转";
+    /**
+     * 残值费借方计量单位编码。
+     * 金蝶历史转字借 1403.03.01 均用 T（名称「吨」）；同名还有 ton/001，勿按名称盲查。
+     */
+    private String residualFeeUnitNumber = "T";
+    /** 残值费借方计量单位名称；仅在 unitNumber 为空时用于 BD_UNIT 查询 */
+    private String residualFeeUnitName = "吨";
+    /** 残值费数量；银行流水无吨位时默认 0，仅满足科目必录 */
+    private String residualFeeQty = "0";
 
     private Map<String, String> transferBankDebitAccountMap = new LinkedHashMap<>();
 
@@ -185,6 +194,30 @@ public class KingdeeFundUsageVoucherProperties {
 
     public void setResidualFeeVoucherGroup(String residualFeeVoucherGroup) {
         this.residualFeeVoucherGroup = residualFeeVoucherGroup;
+    }
+
+    public String getResidualFeeUnitNumber() {
+        return residualFeeUnitNumber;
+    }
+
+    public void setResidualFeeUnitNumber(String residualFeeUnitNumber) {
+        this.residualFeeUnitNumber = residualFeeUnitNumber;
+    }
+
+    public String getResidualFeeUnitName() {
+        return residualFeeUnitName;
+    }
+
+    public void setResidualFeeUnitName(String residualFeeUnitName) {
+        this.residualFeeUnitName = residualFeeUnitName;
+    }
+
+    public String getResidualFeeQty() {
+        return residualFeeQty;
+    }
+
+    public void setResidualFeeQty(String residualFeeQty) {
+        this.residualFeeQty = residualFeeQty;
     }
 
     public Map<String, String> getTransferBankDebitAccountMap() {

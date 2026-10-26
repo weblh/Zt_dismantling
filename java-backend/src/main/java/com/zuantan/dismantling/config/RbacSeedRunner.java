@@ -46,6 +46,7 @@ public class RbacSeedRunner implements ApplicationRunner {
             log.info("RBAC 默认菜单与角色权限已初始化");
         } else {
             ensureSystemMenus();
+            ensureInquiryMenus();
         }
     }
 
@@ -53,6 +54,12 @@ public class RbacSeedRunner implements ApplicationRunner {
         ensureRole(AppPermissionUtil.ROLE_SUPER_ADMIN, "超级管理员", "拥有全部菜单与权限");
         ensureRole(AppPermissionUtil.ROLE_USER, "普通用户", "默认业务菜单");
         ensureRole(AppPermissionUtil.ROLE_INSPECTOR, "查验员", "偏生产/查验相关菜单");
+        // 付款申请审批岗位（与 biz_process_assignee 角色码一致；人员绑定由 DatabaseMigrationRunner 挂超管）
+        ensureRole("FINANCE", "财务审核", "付款申请财务审核岗");
+        ensureRole("CFO", "财务总监", "付款申请财务总监岗");
+        ensureRole("VICE_GM", "副总经理", "付款申请副总经理岗");
+        ensureRole("GM", "总经理", "付款申请总经理岗");
+        ensureRole("GC_GM", "共成总经理", "付款申请共成总经理岗");
     }
 
     private void ensureRole(String code, String name, String remark) {
@@ -83,8 +90,10 @@ public class RbacSeedRunner implements ApplicationRunner {
         allMenuIds.add(business);
         allMenuIds.add(menu(business, "业务收货", "/business/receipt", "ShoppingFilled", "M", 1));
         allMenuIds.add(menu(business, "异地车固照片", "/business/vehicle-photo", "PictureOutlined", "M", 2));
-        allMenuIds.add(menu(business, "业务结账", "/business/settlement", "FileTextOutlined", "M", 3));
-        allMenuIds.add(menu(business, "业务结账付款申请", "/business/payment-application", "PayCircleOutlined", "M", 4));
+        allMenuIds.add(menu(business, "大板车业务结账", "/business/flatbed-settlement", "CarOutlined", "M", 3));
+        allMenuIds.add(menu(business, "散户业务结账", "/business/settlement", "FileTextOutlined", "M", 4));
+        allMenuIds.add(menu(business, "大板车业务结账付款申请", "/business/flatbed-payment-application", "PayCircleOutlined", "M", 5));
+        allMenuIds.add(menu(business, "业务结账付款申请", "/business/payment-application", "PayCircleOutlined", "M", 6));
 
         Long production = menu(0L, "生产", "production", "DatabaseOutlined", "D", order++);
         allMenuIds.add(production);
@@ -105,6 +114,10 @@ public class RbacSeedRunner implements ApplicationRunner {
         allMenuIds.add(menu(sales, "成品销售统计", "/sales/finished-product-statistics", "BarChartOutlined", "M", 5));
         allMenuIds.add(menu(sales, "配件销售统计", "/sales/part-statistics", "BarChartOutlined", "M", 6));
 
+        Long inquiry = menu(0L, "询价", "inquiry", "MailOutlined", "D", order++);
+        allMenuIds.add(inquiry);
+        allMenuIds.add(menu(inquiry, "询价列表", "/inquiry/list", "UnorderedListOutlined", "M", 1));
+
         Long procedures = menu(0L, "手续", "procedures", "FileTextOutlined", "D", order++);
         allMenuIds.add(procedures);
         allMenuIds.add(menu(procedures, "回收证明", "recycle-certificate", "FileTextOutlined", "M", 1));
@@ -113,7 +126,8 @@ public class RbacSeedRunner implements ApplicationRunner {
         // 财务、基础、钉钉置于最底部，紧挨系统管理上方（基础在钉钉正上方）
         Long finance = menu(0L, "财务", "finance", "AccountBookOutlined", "D", order++);
         allMenuIds.add(finance);
-        Long kingdee = menu(finance, "金蝶", "kingdee", "AccountBookOutlined", "D", 1);
+        allMenuIds.add(menu(finance, "工资明细", "/finance/salary-details", "PayCircleOutlined", "M", 1));
+        Long kingdee = menu(finance, "金蝶", "kingdee", "AccountBookOutlined", "D", 2);
         allMenuIds.add(kingdee);
         allMenuIds.add(menu(kingdee, "账套配置", "/kingdee/account", "SettingOutlined", "M", 1));
         allMenuIds.add(menu(kingdee, "供应商", "/kingdee/supplier", "ShopOutlined", "M", 2));
@@ -144,7 +158,6 @@ public class RbacSeedRunner implements ApplicationRunner {
         systemMenuIds.add(menu(system, "角色权限", "/system/roles", "SafetyCertificateOutlined", "M", 3));
         systemMenuIds.add(menu(system, "菜单管理", "/system/menus", "AppstoreOutlined", "M", 4));
         systemMenuIds.add(menu(system, "字典管理", "/system/dicts", "TagOutlined", "M", 5));
-        systemMenuIds.add(menu(system, "官网询价", "/system/website-inquiry", "MailOutlined", "M", 6));
         allMenuIds.addAll(systemMenuIds);
 
         // USER / INSPECTOR：全部业务菜单（不含系统管理）；超管不靠关联表
@@ -177,15 +190,80 @@ public class RbacSeedRunner implements ApplicationRunner {
         ensureChild(system.getId(), "角色权限", "/system/roles", "SafetyCertificateOutlined", 3);
         ensureChild(system.getId(), "菜单管理", "/system/menus", "AppstoreOutlined", 4);
         ensureChild(system.getId(), "字典管理", "/system/dicts", "TagOutlined", 5);
-        ensureChild(system.getId(), "官网询价", "/system/website-inquiry", "MailOutlined", 6);
+    }
+
+    /** 已有菜单库时，补齐「询价」目录与列表页，并授权普通角色 */
+    private void ensureInquiryMenus() {
+        SysMenu inquiry = menuMapper.selectOne(new LambdaQueryWrapper<SysMenu>()
+                .eq(SysMenu::getPath, "inquiry")
+                .eq(SysMenu::getParentId, 0L)
+                .last("LIMIT 1"));
+        if (inquiry == null) {
+            // 插在销售之后、手续之前
+            Integer salesSort = null;
+            SysMenu sales = menuMapper.selectOne(new LambdaQueryWrapper<SysMenu>()
+                    .eq(SysMenu::getPath, "sales")
+                    .eq(SysMenu::getParentId, 0L)
+                    .last("LIMIT 1"));
+            if (sales != null) {
+                salesSort = sales.getSortOrder();
+            }
+            int sort = salesSort != null ? salesSort + 1 : 50;
+            Long inquiryId = menu(0L, "询价", "inquiry", "MailOutlined", "D", sort);
+            inquiry = menuMapper.selectById(inquiryId);
+        }
+        if (inquiry == null) {
+            return;
+        }
+        Long listId = ensureChildReturnId(inquiry.getId(), "询价列表", "/inquiry/list", "UnorderedListOutlined", 1);
+        bindMenuToBusinessRoles(inquiry.getId());
+        if (listId != null) {
+            bindMenuToBusinessRoles(listId);
+        }
+        // 隐藏旧「系统管理 → 官网询价」
+        SysMenu legacy = menuMapper.selectOne(new LambdaQueryWrapper<SysMenu>()
+                .eq(SysMenu::getPath, "/system/website-inquiry").last("LIMIT 1"));
+        if (legacy != null && (legacy.getVisible() == null || legacy.getVisible() == 1)) {
+            legacy.setVisible(0);
+            legacy.setUpdatedAt(LocalDateTime.now());
+            menuMapper.updateById(legacy);
+        }
     }
 
     private void ensureChild(Long parentId, String name, String path, String icon, int sort) {
-        Long count = menuMapper.selectCount(new LambdaQueryWrapper<SysMenu>().eq(SysMenu::getPath, path));
-        if (count != null && count > 0) {
+        ensureChildReturnId(parentId, name, path, icon, sort);
+    }
+
+    private Long ensureChildReturnId(Long parentId, String name, String path, String icon, int sort) {
+        SysMenu existing = menuMapper.selectOne(new LambdaQueryWrapper<SysMenu>()
+                .eq(SysMenu::getPath, path).last("LIMIT 1"));
+        if (existing != null) {
+            return existing.getId();
+        }
+        return menu(parentId, name, path, icon, "M", sort);
+    }
+
+    private void bindMenuToBusinessRoles(Long menuId) {
+        if (menuId == null) {
             return;
         }
-        menu(parentId, name, path, icon, "M", sort);
+        for (String roleCode : new String[]{AppPermissionUtil.ROLE_USER, AppPermissionUtil.ROLE_INSPECTOR}) {
+            SysRole role = roleMapper.selectOne(new LambdaQueryWrapper<SysRole>()
+                    .eq(SysRole::getCode, roleCode).last("LIMIT 1"));
+            if (role == null) {
+                continue;
+            }
+            Long bound = roleMenuMapper.selectCount(new LambdaQueryWrapper<SysRoleMenu>()
+                    .eq(SysRoleMenu::getRoleId, role.getId())
+                    .eq(SysRoleMenu::getMenuId, menuId));
+            if (bound != null && bound > 0) {
+                continue;
+            }
+            SysRoleMenu rm = new SysRoleMenu();
+            rm.setRoleId(role.getId());
+            rm.setMenuId(menuId);
+            roleMenuMapper.insert(rm);
+        }
     }
 
     private void bindMenus(String roleCode, List<Long> menuIds) {

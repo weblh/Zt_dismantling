@@ -1,0 +1,279 @@
+﻿{
+    "result":  {
+                   "creatorUserId":  "bpms_system",
+                   "gmtModified":  "2026-06-26T10:07Z",
+                   "formUuid":  "FORM-117C13E9-0CF8-4108-A309-9B0471E21A98",
+                   "ownerIdType":  "orgId",
+                   "formCode":  "PROC-7CE13F4F-CCE0-4D21-9288-907C82977140",
+                   "icon":  "https://img.alicdn.com/imgextra/i1/O1CN01AvRkiO1QaNoev0iPa_!!6000000001992-0-tps-480-480.jpg",
+                   "memo":  "",
+                   "engineType":  0,
+                   "gmtCreate":  "2024-02-03T14:35Z",
+                   "schemaContent":  {
+                                         "icon":  "biz#green",
+                                         "title":  "资金使用申请（工商银行）",
+                                         "items":  [
+                                                       {
+                                                           "componentName":  "DDSelectField",
+                                                           "props":  {
+                                                                         "staffStatusEnabled":  false,
+                                                                         "holidayOptions":  [
+
+                                                                                            ],
+                                                                         "options":  [
+                                                                                         "{\"value\":\"业务科\",\"key\":\"option_0\"}",
+                                                                                         "{\"value\":\"手续科\",\"key\":\"option_1\"}",
+                                                                                         "{\"value\":\"生产部\",\"key\":\"option_2\"}",
+                                                                                         "{\"extension\":{\"image\":\"\"},\"value\":\"行政科\",\"key\":\"option_11BJ3ZZ9G7Y80\"}",
+                                                                                         "{\"extension\":{\"image\":\"\"},\"value\":\"财务部\",\"key\":\"option_19226Y2VUE800\"}",
+                                                                                         "{\"extension\":{\"image\":\"\"},\"value\":\"销售科\",\"key\":\"option_1QIY4BENLGQO0\"}"
+                                                                                     ],
+                                                                         "bizAlias":  "",
+                                                                         "id":  "DDSelectField_AHM93E8EP400",
+                                                                         "label":  "部门",
+                                                                         "placeholder":  "请选择",
+                                                                         "required":  true,
+                                                                         "push":  {
+
+                                                                                  },
+                                                                         "fieldsInfo":  "[]",
+                                                                         "behaviorLinkage":  [
+
+                                                                                             ]
+                                                                     }
+                                                       },
+                                                       {
+                                                           "componentName":  "DDSelectField",
+                                                           "props":  {
+                                                                         "staffStatusEnabled":  false,
+                                                                         "holidayOptions":  [
+
+                                                                                            ],
+                                                                         "options":  [
+                                                                                         "{\"value\":\"采购材料\",\"key\":\"option_0\"}",
+                                                                                         "{\"value\":\"运费付款\",\"key\":\"option_1\"}",
+                                                                                         "{\"value\":\"制造工费付款\",\"key\":\"option_2\"}",
+                                                                                         "{\"extension\":{\"image\":\"\"},\"value\":\"个人借款\",\"key\":\"option_1DQMFIODE9R40\"}",
+                                                                                         "{\"extension\":{\"image\":\"\"},\"value\":\"缴纳税费\",\"key\":\"option_13WXNN9GVNR40\"}",
+                                                                                         "{\"extension\":{\"image\":\"\"},\"value\":\"采购固定资产\",\"key\":\"option_6I5M9SQNZ8W0\"}",
+                                                                                         "{\"value\":\"修理费备品备件\",\"key\":\"option_RNMOQWT85CG0\"}",
+                                                                                         "{\"value\":\"倒户\",\"key\":\"option_1EY53BZY18CG0\"}",
+                                                                                         "{\"extension\":{\"image\":\"\"},\"value\":\"其他付款\",\"key\":\"option_JK2F9AQJ4WW0\"}"
+                                                                                     ],
+                                                                         "bizAlias":  "",
+                                                                         "id":  "DDSelectField_Q11ZC4D61HS0",
+                                                                         "label":  "付款类型",
+                                                                         "placeholder":  "请选择",
+                                                                         "required":  true,
+                                                                         "push":  {
+
+                                                                                  },
+                                                                         "fieldsInfo":  "[]",
+                                                                         "behaviorLinkage":  [
+
+                                                                                             ]
+                                                                     }
+                                                       },
+                                                       {
+                                                           "componentName":  "TextField",
+                                                           "props":  {
+                                                                         "staffStatusEnabled":  false,
+                                                                         "holidayOptions":  [
+
+                                                                                            ],
+                                                                         "bizAlias":  "",
+                                                                         "id":  "TextField_1D9H9B9VZTK00",
+                                                                         "label":  "付款事由",
+                                                                         "placeholder":  "请输入",
+                                                                         "required":  true,
+                                                                         "push":  {
+
+                                                                                  }
+                                                                     }
+                                                       },
+                                                       {
+                                                           "children":  [
+                                                                            {
+                                                                                "componentName":  "DDSelectField",
+                                                                                "props":  {
+                                                                                              "options":  [
+                                                                                                              "{\"value\":\"采购材料\",\"key\":\"option_0\"}",
+                                                                                                              "{\"value\":\"运费付款\",\"key\":\"option_1\"}",
+                                                                                                              "{\"value\":\"制造工费付款\",\"key\":\"option_2\"}",
+                                                                                                              "{\"extension\":{\"image\":\"\"},\"value\":\"个人借款\",\"key\":\"option_1DQMFIODE9R40\"}",
+                                                                                                              "{\"extension\":{\"image\":\"\"},\"value\":\"缴纳税费\",\"key\":\"option_13WXNN9GVNR40\"}",
+                                                                                                              "{\"extension\":{\"image\":\"\"},\"value\":\"采购固定资产\",\"key\":\"option_6I5M9SQNZ8W0\"}",
+                                                                                                              "{\"value\":\"修理费备品备件\",\"key\":\"option_A06N6D4E80C0\"}",
+                                                                                                              "{\"value\":\"倒户\",\"key\":\"option_169BNZ3CU94W0\"}",
+                                                                                                              "{\"extension\":{\"image\":\"\"},\"value\":\"其他付款\",\"key\":\"option_JK2F9AQJ4WW0\"}"
+                                                                                                          ],
+                                                                                              "bizAlias":  "",
+                                                                                              "id":  "DDSelectField_1I5WHD53UXSW0",
+                                                                                              "label":  "付款类型",
+                                                                                              "required":  true
+                                                                                          }
+                                                                            },
+                                                                            {
+                                                                                "componentName":  "TextField",
+                                                                                "props":  {
+                                                                                              "bizAlias":  "",
+                                                                                              "id":  "TextField_23RV6U2642800",
+                                                                                              "label":  "付款事由",
+                                                                                              "required":  true
+                                                                                          }
+                                                                            },
+                                                                            {
+                                                                                "componentName":  "DDSelectField",
+                                                                                "props":  {
+                                                                                              "options":  [
+                                                                                                              "{\"value\":\"现金\",\"key\":\"option_0\"}",
+                                                                                                              "{\"value\":\"电汇\",\"key\":\"option_1\"}",
+                                                                                                              "{\"value\":\"承兑\",\"key\":\"option_2\"}"
+                                                                                                          ],
+                                                                                              "bizAlias":  "",
+                                                                                              "id":  "DDSelectField_17TT1MT0QV7G0",
+                                                                                              "label":  "付款方式",
+                                                                                              "required":  true
+                                                                                          }
+                                                                            },
+                                                                            {
+                                                                                "componentName":  "MoneyField",
+                                                                                "props":  {
+                                                                                              "bizAlias":  "",
+                                                                                              "id":  "MoneyField_IQGQXB4R2JK0",
+                                                                                              "label":  "金额（元）",
+                                                                                              "required":  true
+                                                                                          }
+                                                                            },
+                                                                            {
+                                                                                "componentName":  "TextField",
+                                                                                "props":  {
+                                                                                              "bizAlias":  "",
+                                                                                              "id":  "TextField_QRJ7M8EA4WW0",
+                                                                                              "label":  "收款单位",
+                                                                                              "required":  true
+                                                                                          }
+                                                                            },
+                                                                            {
+                                                                                "componentName":  "TextField",
+                                                                                "props":  {
+                                                                                              "bizAlias":  "",
+                                                                                              "id":  "TextField_8VR8VLVU8RW0",
+                                                                                              "label":  "收款账号",
+                                                                                              "required":  true
+                                                                                          }
+                                                                            },
+                                                                            {
+                                                                                "componentName":  "TextField",
+                                                                                "props":  {
+                                                                                              "bizAlias":  "",
+                                                                                              "id":  "TextField_1SUIOR2UUKZK0",
+                                                                                              "label":  "开户行",
+                                                                                              "required":  true
+                                                                                          }
+                                                                            },
+                                                                            {
+                                                                                "componentName":  "TextField",
+                                                                                "props":  {
+                                                                                              "bizAlias":  "",
+                                                                                              "id":  "TextField_16PA3R2PQZI80",
+                                                                                              "label":  "银行行号",
+                                                                                              "required":  false
+                                                                                          }
+                                                                            }
+                                                                        ],
+                                                           "componentName":  "TableField",
+                                                           "props":  {
+                                                                         "staffStatusEnabled":  false,
+                                                                         "holidayOptions":  [
+
+                                                                                            ],
+                                                                         "id":  "TableField_HNWLOP86PCO0",
+                                                                         "label":  "表格",
+                                                                         "push":  {
+
+                                                                                  },
+                                                                         "actionName":  "添加"
+                                                                     }
+                                                       },
+                                                       {
+                                                           "componentName":  "CalculateField",
+                                                           "props":  {
+                                                                         "staffStatusEnabled":  false,
+                                                                         "holidayOptions":  [
+
+                                                                                            ],
+                                                                         "notUpper":  "0",
+                                                                         "formula":  "[{\"id\":\"MoneyField_IQGQXB4R2JK0\"}]",
+                                                                         "bizAlias":  "",
+                                                                         "id":  "CalculateField_KO22DLH1B7K0",
+                                                                         "label":  "总金额",
+                                                                         "placeholder":  "自动计算数值",
+                                                                         "required":  true,
+                                                                         "push":  {
+
+                                                                                  }
+                                                                     }
+                                                       },
+                                                       {
+                                                           "componentName":  "RelateField",
+                                                           "props":  {
+                                                                         "staffStatusEnabled":  false,
+                                                                         "holidayOptions":  [
+
+                                                                                            ],
+                                                                         "notPrint":  "1",
+                                                                         "bizAlias":  "",
+                                                                         "id":  "RelateField_SNF6PW8Y8680",
+                                                                         "label":  "关联审批单",
+                                                                         "placeholder":  "关联合同等审批单",
+                                                                         "required":  false,
+                                                                         "push":  {
+
+                                                                                  }
+                                                                     }
+                                                       },
+                                                       {
+                                                           "componentName":  "DDPhotoField",
+                                                           "props":  {
+                                                                         "staffStatusEnabled":  false,
+                                                                         "holidayOptions":  [
+
+                                                                                            ],
+                                                                         "id":  "DDPhotoField_209U9I2DHD8G0",
+                                                                         "label":  "图片",
+                                                                         "required":  false,
+                                                                         "push":  {
+
+                                                                                  }
+                                                                     }
+                                                       },
+                                                       {
+                                                           "componentName":  "DDAttachment",
+                                                           "props":  {
+                                                                         "staffStatusEnabled":  false,
+                                                                         "holidayOptions":  [
+
+                                                                                            ],
+                                                                         "id":  "DDAttachment_N2A1MQ7XRJK0",
+                                                                         "label":  "附件",
+                                                                         "required":  false,
+                                                                         "push":  {
+
+                                                                                  }
+                                                                     }
+                                                       }
+                                                   ]
+                                     },
+                   "appUuid":  "dingcb1f88f31ec617c6f5bf40eda33b7ba0",
+                   "appType":  0,
+                   "visibleRange":  "PRIVATE",
+                   "listOrder":  51,
+                   "name":  "资金使用申请（工商银行）",
+                   "customSetting":  {
+                                         "sourceFormCode":  "PROC-9F744F2C-0D31-4326-B99F-C6674CD348B2",
+                                         "sourceOrgId":  412864199
+                                     },
+                   "status":  "PUBLISHED"
+               }
+}

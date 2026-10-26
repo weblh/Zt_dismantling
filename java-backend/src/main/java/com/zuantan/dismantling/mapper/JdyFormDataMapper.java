@@ -18,8 +18,7 @@ public interface JdyFormDataMapper extends BaseMapper<JdyFormData> {
                                  @Param("endDate") String endDate);
 
     @Select("SELECT COUNT(*) FROM jdy_form_data WHERE entry_id = #{entryId} "
-            + "AND COALESCE(submit_date, DATE(SUBSTRING(jdy_create_time, 1, 10))) >= #{startDate} "
-            + "AND COALESCE(submit_date, DATE(SUBSTRING(jdy_create_time, 1, 10))) < #{endDate}")
+            + "AND submit_date >= #{startDate} AND submit_date < #{endDate}")
     long countByEntryIdBizDateRange(@Param("entryId") String entryId,
                                     @Param("startDate") String startDate,
                                     @Param("endDate") String endDate);
@@ -28,8 +27,7 @@ public interface JdyFormDataMapper extends BaseMapper<JdyFormData> {
     long countByAppIdAndEntryId(@Param("appId") String appId, @Param("entryId") String entryId);
 
     @Select("SELECT COUNT(*) FROM jdy_form_data WHERE app_id = #{appId} AND entry_id = #{entryId} "
-            + "AND COALESCE(submit_date, DATE(SUBSTRING(jdy_create_time, 1, 10))) >= #{startDate} "
-            + "AND COALESCE(submit_date, DATE(SUBSTRING(jdy_create_time, 1, 10))) < #{endDate}")
+            + "AND submit_date >= #{startDate} AND submit_date < #{endDate}")
     long countByAppIdAndEntryIdBizDateRange(@Param("appId") String appId,
                                             @Param("entryId") String entryId,
                                             @Param("startDate") String startDate,

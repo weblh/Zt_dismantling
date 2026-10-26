@@ -165,7 +165,15 @@ public class DingTalkOrgSyncService {
             if (existing.getId() == null) {
                 deptMapper.insert(existing);
             } else {
-                deptMapper.updateById(existing);
+                // 不覆盖人工设置的部门负责人 leader_user_id
+                deptMapper.update(null, new LambdaUpdateWrapper<SysDept>()
+                        .eq(SysDept::getId, existing.getId())
+                        .set(SysDept::getName, existing.getName())
+                        .set(SysDept::getDingtalkParentId, existing.getDingtalkParentId())
+                        .set(SysDept::getSortOrder, existing.getSortOrder())
+                        .set(SysDept::getStatus, existing.getStatus())
+                        .set(SysDept::getSyncedAt, existing.getSyncedAt())
+                        .set(SysDept::getUpdatedAt, existing.getUpdatedAt()));
             }
             dingToLocalId.put(dingId, existing.getId());
             upserted++;

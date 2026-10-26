@@ -965,6 +965,15 @@ public class KingdeeVoucherQueryService {
         return null;
     }
 
+    /** 计量单位（BD_UNIT），按名称匹配编码，供数量金额核算科目写入凭证。 */
+    public String findUnitNumberByName(String kingdeeUrl, String sessionId, String unitName) {
+        if (unitName == null || unitName.trim().isEmpty()) {
+            return null;
+        }
+        String number = findBaseDataNumberByName(kingdeeUrl, sessionId, "BD_UNIT", unitName.trim());
+        return number != null && !number.trim().isEmpty() ? number.trim() : null;
+    }
+
     private List<String> buildBankNameCandidates(String bankName) {
         LinkedHashSet<String> candidates = new LinkedHashSet<>();
         String trimmed = bankName.trim();

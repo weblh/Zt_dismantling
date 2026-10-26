@@ -40,6 +40,9 @@ public final class JdyBusinessForms {
         entries.put("comprehensive-disassembly", "662df8672ff334b695e36ea7");
         entries.put("settlement", "663b3f2ee0b00783765247b2");
         entries.put("payment-application", "66f8e827c75fa95816c2bef3");
+        // 本系统本地业务（无简道云表）：占位 entryId，仅用于 jdy_form_data 分区
+        entries.put("flatbed-settlement", "local-flatbed-settlement");
+        entries.put("flatbed-payment-application", "local-flatbed-payment-application");
         entries.put("weighing-sync", "66a20b980183b692cab589c9");
         entries.put("payee-info", "672f20b05a9cca282dabcf68");
         entries.put("supplier", "6617543cbad6f2f89103bc62");
@@ -653,33 +656,52 @@ public final class JdyBusinessForms {
     private static Map<String, String> recycleCertificateFields() {
         Map<String, String> m = new LinkedHashMap<>();
         m.put("编号", "no");
+        m.put("number", "no");
         m.put("销户/议价", "closeOrNegotiate");
+        m.put("procurement_type", "closeOrNegotiate");
         m.put("过磅日期", "weighDate");
+        m.put("eighing_date", "weighDate");
         m.put("车牌号", "plateNo");
+        m.put("car_number", "plateNo");
         m.put("回车日期", "returnDate");
+        m.put("return_date", "returnDate");
         m.put("车辆类型", "vehicleType");
+        m.put("car_type", "vehicleType");
         m.put("车辆型号", "vehicleModel");
+        m.put("vehicle_type", "vehicleModel");
         m.put("供应商", "supplier");
         m.put("业务员", "salesperson");
         m.put("回车地", "returnPlace");
+        m.put("return_address", "returnPlace");
         m.put("吨位", "tonnage");
         m.put("压扁", "flatten");
+        m.put("_widget_1718854113794", "flatten");
         m.put("营运", "operation");
+        m.put("_widget_1718854113796", "operation");
         m.put("B 级", "bLevel");
         m.put("B级", "bLevel");
+        m.put("_widget_1718854113798", "bLevel");
         m.put("铁", "iron");
         m.put("铝", "aluminum");
+        m.put("aluminium", "aluminum");
         m.put("三元", "ternary");
+        m.put("sanyuan", "ternary");
         m.put("电瓶", "battery");
         m.put("备注", "remark");
         m.put("注销单", "cancelForm");
+        m.put("_widget_1742794706692", "cancelForm");
         m.put("注销单备注", "cancelFormRemark");
+        m.put("_widget_1744944791609", "cancelFormRemark");
         m.put("移交手续", "handover");
+        m.put("_widget_1742794706694", "handover");
         m.put("移交手续备注", "handoverRemark");
+        m.put("_widget_1744944791610", "handoverRemark");
         m.put("回收证明", "recycleCert");
         m.put("回收证明状态", "recycleCert");
+        m.put("_widget_1742794706726", "recycleCert");
         m.put("回收证明编号", "recycleCertNo");
         m.put("回收证明备注", "recycleCertNo");
+        m.put("_widget_1744944791611", "recycleCertNo");
         return withSys(m);
     }
 

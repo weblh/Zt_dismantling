@@ -1,5 +1,5 @@
 /** 后端 API 根路径，开发/生产由 .env 注入 */
-export const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'https://www.zszy.cc/zt_dismantling/api').replace(/\/$/, '')
+export const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'https://hxgc.cc/api').replace(/\/$/, '')
 
 /** 腾讯云 COS 文件/图片根地址 */
 export const COS_BASE_URL = (

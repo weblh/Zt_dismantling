@@ -173,6 +173,15 @@ public class DatabaseMigrationRunner implements CommandLineRunner {
                         "INDEX idx_sys_role_menu_role (role_id)" +
                         ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
 
+        createTableIfMissing("sys_user_menu",
+                "CREATE TABLE sys_user_menu (" +
+                        "id BIGINT AUTO_INCREMENT PRIMARY KEY, " +
+                        "user_id BIGINT NOT NULL, " +
+                        "menu_id BIGINT NOT NULL, " +
+                        "UNIQUE KEY uk_sys_user_menu (user_id, menu_id), " +
+                        "INDEX idx_sys_user_menu_user (user_id)" +
+                        ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+
         // 简道云镜像表仍被业务收货/过磅/议价等使用，启动时确保存在（勿再 DROP）
         ensureJdyMirrorTables();
 
@@ -287,9 +296,94 @@ public class DatabaseMigrationRunner implements CommandLineRunner {
                         "INDEX idx_biz_data_log (biz_key, record_key)" +
                         ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
 
+        addColumnIfMissing("sys_dept", "leader_user_id", "BIGINT NULL");
+
+        createTableIfMissing("sys_user_role",
+                "CREATE TABLE sys_user_role (" +
+                        "id BIGINT AUTO_INCREMENT PRIMARY KEY, " +
+                        "user_id BIGINT NOT NULL, " +
+                        "role_id BIGINT NOT NULL, " +
+                        "created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, " +
+                        "UNIQUE KEY uk_sys_user_role (user_id, role_id), " +
+                        "INDEX idx_sys_user_role_role (role_id)" +
+                        ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+
+        createTableIfMissing("biz_process_assignee",
+                "CREATE TABLE biz_process_assignee (" +
+                        "id BIGINT AUTO_INCREMENT PRIMARY KEY, " +
+                        "biz_key VARCHAR(128) NOT NULL, " +
+                        "node_key VARCHAR(64) NOT NULL, " +
+                        "branch VARCHAR(32) DEFAULT 'main', " +
+                        "resolve_type VARCHAR(32) NOT NULL, " +
+                        "resolve_value VARCHAR(128), " +
+                        "sort_order INT DEFAULT 0, " +
+                        "created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, " +
+                        "UNIQUE KEY uk_biz_process_assignee (biz_key, node_key, branch, resolve_type, resolve_value), " +
+                        "INDEX idx_biz_process_assignee_biz (biz_key)" +
+                        ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+
+        createTableIfMissing("biz_process_task",
+                "CREATE TABLE biz_process_task (" +
+                        "id BIGINT AUTO_INCREMENT PRIMARY KEY, " +
+                        "biz_key VARCHAR(128) NOT NULL, " +
+                        "record_key VARCHAR(128) NOT NULL, " +
+                        "node_key VARCHAR(64) NOT NULL, " +
+                        "node_name VARCHAR(128), " +
+                        "branch VARCHAR(32) DEFAULT 'main', " +
+                        "assignee_user_id BIGINT, " +
+                        "assignee_name VARCHAR(128), " +
+                        "status VARCHAR(32) DEFAULT 'pending', " +
+                        "action VARCHAR(64), " +
+                        "remark VARCHAR(512), " +
+                        "acted_at TIMESTAMP NULL, " +
+                        "created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, " +
+                        "INDEX idx_biz_process_task_assignee (assignee_user_id, status), " +
+                        "INDEX idx_biz_process_task_record (biz_key, record_key)" +
+                        ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+
         seedPaymentApplicationProcessNodes();
+        seedPaymentApplicationOaBranchNodes();
         seedFinishedProductApprovalProcessNodes();
         seedPartApprovalProcessNodes();
+        seedPaymentApprovalRolesAndAssignees();
+        seedPaymentApplicationCcAssignees();
+
+        createTableIfMissing("biz_oa_instance",
+                "CREATE TABLE biz_oa_instance (" +
+                        "id BIGINT AUTO_INCREMENT PRIMARY KEY, " +
+                        "biz_key VARCHAR(64) NOT NULL, " +
+                        "record_key VARCHAR(128) NOT NULL, " +
+                        "process_instance_id VARCHAR(128) NOT NULL, " +
+                        "process_code VARCHAR(128), " +
+                        "phase VARCHAR(64), " +
+                        "form_title VARCHAR(256), " +
+                        "approval_result VARCHAR(64), " +
+                        "approval_url VARCHAR(1024), " +
+                        "approval_snapshot LONGTEXT, " +
+                        "created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, " +
+                        "updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, " +
+                        "UNIQUE KEY uk_biz_oa_instance (process_instance_id), " +
+                        "INDEX idx_biz_oa_record (biz_key, record_key)" +
+                        ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+
+        createTableIfMissing("dingtalk_oa_field_mapping",
+                "CREATE TABLE dingtalk_oa_field_mapping (" +
+                        "id BIGINT AUTO_INCREMENT PRIMARY KEY, " +
+                        "form_id VARCHAR(128) NOT NULL, " +
+                        "oa_field_name VARCHAR(128) NOT NULL, " +
+                        "biz_field_key VARCHAR(128), " +
+                        "biz_field_label VARCHAR(128), " +
+                        "biz_source VARCHAR(64), " +
+                        "transform_hint VARCHAR(256), " +
+                        "sort_order INT DEFAULT 0, " +
+                        "remark VARCHAR(512), " +
+                        "created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, " +
+                        "updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, " +
+                        "UNIQUE KEY uk_dingtalk_oa_field (form_id, oa_field_name), " +
+                        "INDEX idx_dingtalk_oa_field_form (form_id)" +
+                        ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        seedDingtalkOaFieldMappings();
+        removeRetiredFundUsageOtherForm();
 
         createTableIfMissing("sys_dict_type",
                 "CREATE TABLE sys_dict_type (" +
@@ -429,8 +523,64 @@ public class DatabaseMigrationRunner implements CommandLineRunner {
                         "INDEX idx_retail_transfer_exist (kingdee_exist_status)" +
                         ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
 
+        createTableIfMissing("salary_detail",
+                "CREATE TABLE salary_detail (" +
+                        "id BIGINT AUTO_INCREMENT PRIMARY KEY, " +
+                        "period_year_month VARCHAR(16) NOT NULL, " +
+                        "period_label VARCHAR(32), " +
+                        "month_label VARCHAR(32), " +
+                        "department VARCHAR(128), " +
+                        "position VARCHAR(128), " +
+                        "employee_name VARCHAR(128) NOT NULL, " +
+                        "base_salary DECIMAL(18, 2), " +
+                        "should_attend DECIMAL(18, 2), " +
+                        "public_holiday_days DECIMAL(18, 2), " +
+                        "actual_attend DECIMAL(18, 2), " +
+                        "full_attendance_bonus DECIMAL(18, 2), " +
+                        "overtime_performance DECIMAL(18, 2), " +
+                        "dismantling_piecework DECIMAL(18, 2), " +
+                        "adjustment DECIMAL(18, 2), " +
+                        "seniority DECIMAL(18, 2), " +
+                        "oil_meal_subsidy DECIMAL(18, 2), " +
+                        "reward DECIMAL(18, 2), " +
+                        "performance_salary DECIMAL(18, 2), " +
+                        "gross_salary DECIMAL(18, 2), " +
+                        "company_injury DECIMAL(18, 2), " +
+                        "company_pension DECIMAL(18, 2), " +
+                        "company_medical DECIMAL(18, 2), " +
+                        "company_housing_fund DECIMAL(18, 2), " +
+                        "company_unemployment DECIMAL(18, 2), " +
+                        "company_insurance_subtotal DECIMAL(18, 2), " +
+                        "personal_pension DECIMAL(18, 2), " +
+                        "personal_medical DECIMAL(18, 2), " +
+                        "personal_housing_fund DECIMAL(18, 2), " +
+                        "personal_unemployment DECIMAL(18, 2), " +
+                        "personal_insurance_subtotal DECIMAL(18, 2), " +
+                        "insurance_total DECIMAL(18, 2), " +
+                        "late_early_deduction DECIMAL(18, 2), " +
+                        "assessment_deduction DECIMAL(18, 2), " +
+                        "loan DECIMAL(18, 2), " +
+                        "tax_social_makeup DECIMAL(18, 2), " +
+                        "net_salary DECIMAL(18, 2), " +
+                        "fingerprint VARCHAR(256) NOT NULL, " +
+                        "source_file VARCHAR(512), " +
+                        "matched_user_id BIGINT, " +
+                        "dingtalk_userid VARCHAR(64), " +
+                        "notify_status INT DEFAULT 0, " +
+                        "notify_at TIMESTAMP NULL, " +
+                        "notify_error VARCHAR(512), " +
+                        "created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, " +
+                        "updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, " +
+                        "UNIQUE KEY uk_salary_detail_fp (fingerprint), " +
+                        "INDEX idx_salary_period (period_year_month), " +
+                        "INDEX idx_salary_name (employee_name), " +
+                        "INDEX idx_salary_user (matched_user_id), " +
+                        "INDEX idx_salary_notify (notify_status)" +
+                        ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+
         migrateKingdeeWriteMenusToBankStatement();
         migrateRetailTransferMenu();
+        migrateFlatbedRetailBusinessMenus();
         reorderFinanceDingtalkBeforeSystem();
 
         removeDisplayDashboardMenus();
@@ -450,6 +600,220 @@ public class DatabaseMigrationRunner implements CommandLineRunner {
         dropRetiredPlatformSatellites();
         dropFlowableTables();
         ensureWorkbenchMenu();
+        ensureInquiryMenu();
+        ensureSalaryDetailMenu();
+    }
+
+    /** 顶层目录「询价」+ 子页「询价列表」，授权 USER/INSPECTOR，并隐藏旧系统管理入口 */
+    /**
+     * 财务 → 工资明细；绑定 FINANCE / SUPER_ADMIN，并为昵称「康小娟」补用户级菜单。
+     */
+    private void ensureSalaryDetailMenu() {
+        try {
+            Integer menuTable = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM information_schema.TABLES " +
+                            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sys_menu'",
+                    Integer.class);
+            if (menuTable == null || menuTable == 0) {
+                return;
+            }
+            Long financeId = null;
+            try {
+                financeId = jdbcTemplate.queryForObject(
+                        "SELECT id FROM sys_menu WHERE path = 'finance' AND parent_id = 0 ORDER BY id LIMIT 1",
+                        Long.class);
+            } catch (Exception ignored) {
+                // ignore
+            }
+            if (financeId == null) {
+                return;
+            }
+            Long menuId;
+            Integer exists = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM sys_menu WHERE path = '/finance/salary-details'",
+                    Integer.class);
+            if (exists == null || exists == 0) {
+                jdbcTemplate.update(
+                        "INSERT INTO sys_menu (parent_id, name, path, icon, menu_type, sort_order, visible, status) " +
+                                "VALUES (?, '工资明细', '/finance/salary-details', 'PayCircleOutlined', 'M', 2, 1, 1)",
+                        financeId);
+                menuId = jdbcTemplate.queryForObject(
+                        "SELECT id FROM sys_menu WHERE path = '/finance/salary-details' ORDER BY id DESC LIMIT 1",
+                        Long.class);
+                log.info("数据库迁移: 已添加工资明细菜单");
+            } else {
+                menuId = jdbcTemplate.queryForObject(
+                        "SELECT id FROM sys_menu WHERE path = '/finance/salary-details' ORDER BY id LIMIT 1",
+                        Long.class);
+            }
+            if (menuId == null) {
+                return;
+            }
+            List<Long> roleIds = jdbcTemplate.query(
+                    "SELECT id FROM sys_role WHERE code IN ('SUPER_ADMIN','FINANCE','CFO')",
+                    (rs, rowNum) -> rs.getLong("id"));
+            for (Long roleId : roleIds) {
+                Integer bound = jdbcTemplate.queryForObject(
+                        "SELECT COUNT(*) FROM sys_role_menu WHERE role_id = ? AND menu_id = ?",
+                        Integer.class, roleId, menuId);
+                if (bound == null || bound == 0) {
+                    jdbcTemplate.update(
+                            "INSERT INTO sys_role_menu (role_id, menu_id) VALUES (?, ?)",
+                            roleId, menuId);
+                }
+            }
+            // 康小娟：用户级菜单（有 sys_user_menu 时优先于角色）
+            List<Long> userIds = jdbcTemplate.query(
+                    "SELECT id FROM sys_user WHERE nickname LIKE '%康小娟%' AND (status IS NULL OR status = 1)",
+                    (rs, rowNum) -> rs.getLong("id"));
+            for (Long userId : userIds) {
+                // 若该用户尚无任何 user_menu，先不强制写（避免覆盖角色权限策略）；
+                // 仅追加本菜单；若用户已有 user_menu 记录则一并写入。
+                Integer userMenuCount = jdbcTemplate.queryForObject(
+                        "SELECT COUNT(*) FROM sys_user_menu WHERE user_id = ?",
+                        Integer.class, userId);
+                if (userMenuCount != null && userMenuCount > 0) {
+                    Integer bound = jdbcTemplate.queryForObject(
+                            "SELECT COUNT(*) FROM sys_user_menu WHERE user_id = ? AND menu_id = ?",
+                            Integer.class, userId, menuId);
+                    if (bound == null || bound == 0) {
+                        jdbcTemplate.update(
+                                "INSERT INTO sys_user_menu (user_id, menu_id) VALUES (?, ?)",
+                                userId, menuId);
+                    }
+                } else {
+                    // 无用户级菜单时，把其角色改为 FINANCE（若当前为普通 USER），以便看到财务工资明细
+                    try {
+                        jdbcTemplate.update(
+                                "UPDATE sys_user SET role = 'FINANCE' WHERE id = ? AND (role IS NULL OR role = '' OR role = 'USER')",
+                                userId);
+                    } catch (Exception ignored) {
+                        // ignore
+                    }
+                    Integer bound = jdbcTemplate.queryForObject(
+                            "SELECT COUNT(*) FROM sys_user_menu WHERE user_id = ? AND menu_id = ?",
+                            Integer.class, userId, menuId);
+                    if (bound == null || bound == 0) {
+                        jdbcTemplate.update(
+                                "INSERT INTO sys_user_menu (user_id, menu_id) VALUES (?, ?)",
+                                userId, menuId);
+                    }
+                    // 同时补 home/workbench，避免仅有单菜单无法进后台
+                    for (String path : new String[]{"/home", "/workbench"}) {
+                        Long mid = null;
+                        try {
+                            mid = jdbcTemplate.queryForObject(
+                                    "SELECT id FROM sys_menu WHERE path = ? ORDER BY id LIMIT 1",
+                                    Long.class, path);
+                        } catch (Exception ignored) {
+                            // ignore
+                        }
+                        if (mid == null) {
+                            continue;
+                        }
+                        Integer b = jdbcTemplate.queryForObject(
+                                "SELECT COUNT(*) FROM sys_user_menu WHERE user_id = ? AND menu_id = ?",
+                                Integer.class, userId, mid);
+                        if (b == null || b == 0) {
+                            jdbcTemplate.update(
+                                    "INSERT INTO sys_user_menu (user_id, menu_id) VALUES (?, ?)",
+                                    userId, mid);
+                        }
+                    }
+                }
+            }
+            if (!userIds.isEmpty()) {
+                log.info("数据库迁移: 已为康小娟等 {} 人确保工资明细权限", userIds.size());
+            }
+        } catch (Exception e) {
+            log.warn("补齐工资明细菜单跳过/失败: {}", e.getMessage());
+        }
+    }
+
+    private void ensureInquiryMenu() {
+        try {
+            Integer menuTable = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM information_schema.TABLES " +
+                            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sys_menu'",
+                    Integer.class);
+            if (menuTable == null || menuTable == 0) {
+                return;
+            }
+            Long parentId;
+            Integer parentExists = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM sys_menu WHERE path = 'inquiry' AND parent_id = 0",
+                    Integer.class);
+            if (parentExists == null || parentExists == 0) {
+                Integer salesSort = null;
+                try {
+                    salesSort = jdbcTemplate.queryForObject(
+                            "SELECT sort_order FROM sys_menu WHERE path = 'sales' AND parent_id = 0 ORDER BY id LIMIT 1",
+                            Integer.class);
+                } catch (Exception ignored) {
+                    // ignore
+                }
+                int sort = salesSort != null ? salesSort + 1 : 50;
+                jdbcTemplate.update(
+                        "INSERT INTO sys_menu (parent_id, name, path, icon, menu_type, sort_order, visible, status) " +
+                                "VALUES (0, '询价', 'inquiry', 'MailOutlined', 'D', ?, 1, 1)",
+                        sort);
+                parentId = jdbcTemplate.queryForObject(
+                        "SELECT id FROM sys_menu WHERE path = 'inquiry' AND parent_id = 0 ORDER BY id DESC LIMIT 1",
+                        Long.class);
+            } else {
+                parentId = jdbcTemplate.queryForObject(
+                        "SELECT id FROM sys_menu WHERE path = 'inquiry' AND parent_id = 0 ORDER BY id LIMIT 1",
+                        Long.class);
+            }
+            if (parentId == null) {
+                return;
+            }
+            Long listId;
+            Integer listExists = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM sys_menu WHERE path = '/inquiry/list'",
+                    Integer.class);
+            if (listExists == null || listExists == 0) {
+                jdbcTemplate.update(
+                        "INSERT INTO sys_menu (parent_id, name, path, icon, menu_type, sort_order, visible, status) " +
+                                "VALUES (?, '询价列表', '/inquiry/list', 'UnorderedListOutlined', 'M', 1, 1, 1)",
+                        parentId);
+                listId = jdbcTemplate.queryForObject(
+                        "SELECT id FROM sys_menu WHERE path = '/inquiry/list' ORDER BY id DESC LIMIT 1",
+                        Long.class);
+            } else {
+                listId = jdbcTemplate.queryForObject(
+                        "SELECT id FROM sys_menu WHERE path = '/inquiry/list' ORDER BY id LIMIT 1",
+                        Long.class);
+            }
+            bindMenuToBusinessRolesJdbc(parentId);
+            bindMenuToBusinessRolesJdbc(listId);
+            int hidden = jdbcTemplate.update(
+                    "UPDATE sys_menu SET visible = 0 WHERE path = '/system/website-inquiry' AND (visible IS NULL OR visible = 1)");
+            if (listId != null || hidden > 0) {
+                log.info("数据库迁移: 已确保询价菜单（隐藏旧入口 {} 条）", hidden);
+            }
+        } catch (Exception e) {
+            log.warn("补齐询价菜单跳过/失败: {}", e.getMessage());
+        }
+    }
+
+    private void bindMenuToBusinessRolesJdbc(Long menuId) {
+        if (menuId == null) {
+            return;
+        }
+        List<Long> roleIds = jdbcTemplate.query(
+                "SELECT id FROM sys_role WHERE code IN ('USER','INSPECTOR')",
+                (rs, rowNum) -> rs.getLong("id"));
+        for (Long roleId : roleIds) {
+            Integer bound = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM sys_role_menu WHERE role_id = ? AND menu_id = ?",
+                    Integer.class, roleId, menuId);
+            if (bound == null || bound == 0) {
+                jdbcTemplate.update(
+                        "INSERT INTO sys_role_menu (role_id, menu_id) VALUES (?, ?)",
+                        roleId, menuId);
+            }
+        }
     }
 
     /** 顶层菜单「工作台」：审批待办 / 发起流程入口，紧挨华成攒碳大屏。 */
@@ -638,6 +1002,112 @@ public class DatabaseMigrationRunner implements CommandLineRunner {
             log.info("数据库迁移: 已添加银行流水菜单");
         } catch (Exception e) {
             log.warn("迁移写入金蝶菜单跳过/失败: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * 业务菜单：大板车结账 / 散户结账改名 / 大板车付款申请。
+     * 顺序：收货 → 异地照片 → 大板结账 → 散户结账 → 大板付款 → 散户付款。
+     * 权限：菜单对全部角色开放；有用户级菜单覆盖的账号也一并补上。
+     */
+    private void migrateFlatbedRetailBusinessMenus() {
+        try {
+            Integer menuTable = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM information_schema.TABLES "
+                            + "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sys_menu'",
+                    Integer.class);
+            if (menuTable == null || menuTable == 0) {
+                return;
+            }
+            Long businessId = null;
+            try {
+                businessId = jdbcTemplate.queryForObject(
+                        "SELECT id FROM sys_menu WHERE (path = 'business' OR name = '业务') AND parent_id = 0 "
+                                + "ORDER BY id LIMIT 1",
+                        Long.class);
+            } catch (Exception ignored) {
+                // ignore
+            }
+            if (businessId == null) {
+                return;
+            }
+            jdbcTemplate.update(
+                    "UPDATE sys_menu SET name = '散户业务结账', sort_order = 4 "
+                            + "WHERE path = '/business/settlement' AND parent_id = ?",
+                    businessId);
+            jdbcTemplate.update(
+                    "UPDATE sys_menu SET sort_order = 6 WHERE path = '/business/payment-application' AND parent_id = ?",
+                    businessId);
+            Long flatbedSettlementId = ensureBusinessChildMenu(
+                    businessId, "/business/flatbed-settlement", "大板车业务结账", "CarOutlined", 3);
+            Long flatbedPaymentId = ensureBusinessChildMenu(businessId, "/business/flatbed-payment-application",
+                    "大板车业务结账付款申请", "PayCircleOutlined", 5);
+            grantMenuToAllRolesAndUserOverrides(flatbedSettlementId);
+            grantMenuToAllRolesAndUserOverrides(flatbedPaymentId);
+            // 业务父菜单也确保各角色可见，避免子菜单有权限但目录被滤掉
+            grantMenuToAllRolesAndUserOverrides(businessId);
+            log.info("数据库迁移: 已调整大板/散户结账与付款菜单，并开放全部角色/用户级权限");
+        } catch (Exception e) {
+            log.warn("迁移大板/散户业务菜单跳过/失败: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * 确保业务子菜单存在并返回 id。已存在时也会纠正名称/排序/可见性，不再提前 return 跳过授权。
+     */
+    private Long ensureBusinessChildMenu(Long parentId, String path, String name, String icon, int sortOrder) {
+        Integer exists = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM sys_menu WHERE path = ?", Integer.class, path);
+        if (exists != null && exists > 0) {
+            jdbcTemplate.update(
+                    "UPDATE sys_menu SET name = ?, sort_order = ?, parent_id = ?, icon = ?, "
+                            + "visible = 1, status = 1 WHERE path = ?",
+                    name, sortOrder, parentId, icon, path);
+        } else {
+            jdbcTemplate.update(
+                    "INSERT INTO sys_menu (parent_id, name, path, icon, menu_type, sort_order, visible, status) "
+                            + "VALUES (?,?,?,?, 'M', ?, 1, 1)",
+                    parentId, name, path, icon, sortOrder);
+        }
+        return jdbcTemplate.queryForObject(
+                "SELECT id FROM sys_menu WHERE path = ? ORDER BY id LIMIT 1", Long.class, path);
+    }
+
+    /** 菜单授权给全部角色；并对已有 sys_user_menu 覆盖的用户补上该菜单。 */
+    private void grantMenuToAllRolesAndUserOverrides(Long menuId) {
+        if (menuId == null) {
+            return;
+        }
+        List<Long> roleIds = jdbcTemplate.query(
+                "SELECT id FROM sys_role",
+                (rs, rowNum) -> rs.getLong("id"));
+        for (Long roleId : roleIds) {
+            Integer bound = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM sys_role_menu WHERE role_id = ? AND menu_id = ?",
+                    Integer.class, roleId, menuId);
+            if (bound == null || bound == 0) {
+                jdbcTemplate.update(
+                        "INSERT INTO sys_role_menu (role_id, menu_id) VALUES (?, ?)", roleId, menuId);
+            }
+        }
+        Integer userMenuTable = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM information_schema.TABLES "
+                        + "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sys_user_menu'",
+                Integer.class);
+        if (userMenuTable == null || userMenuTable == 0) {
+            return;
+        }
+        List<Long> userIds = jdbcTemplate.query(
+                "SELECT DISTINCT user_id FROM sys_user_menu",
+                (rs, rowNum) -> rs.getLong("user_id"));
+        for (Long userId : userIds) {
+            Integer bound = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM sys_user_menu WHERE user_id = ? AND menu_id = ?",
+                    Integer.class, userId, menuId);
+            if (bound == null || bound == 0) {
+                jdbcTemplate.update(
+                        "INSERT INTO sys_user_menu (user_id, menu_id) VALUES (?, ?)", userId, menuId);
+            }
         }
     }
 
@@ -1687,12 +2157,25 @@ public class DatabaseMigrationRunner implements CommandLineRunner {
         ensureDashboardQueryIndexes();
     }
 
-    /** 大屏按 entry + 提交日聚合的索引，避免全表扫描。 */
+    /** 大屏按 entry + 提交日聚合的索引，避免全表扫描；并回填空 submit_date 以便走索引。 */
     private void ensureDashboardQueryIndexes() {
         createIndexIfMissing("jdy_form_data", "idx_jdy_form_data_entry_submit",
                 "CREATE INDEX idx_jdy_form_data_entry_submit ON jdy_form_data (entry_id, submit_date)");
         createIndexIfMissing("jdy_pricing_form_data", "idx_jdy_pricing_form_data_entry_submit",
                 "CREATE INDEX idx_jdy_pricing_form_data_entry_submit ON jdy_pricing_form_data (entry_id, submit_date)");
+        backfillSubmitDateIfMissing("jdy_form_data");
+        backfillSubmitDateIfMissing("jdy_pricing_form_data");
+    }
+
+    private void backfillSubmitDateIfMissing(String table) {
+        try {
+            jdbcTemplate.update(
+                    "UPDATE " + table + " SET submit_date = LEFT(jdy_create_time, 10) "
+                            + "WHERE (submit_date IS NULL OR submit_date = '') "
+                            + "AND jdy_create_time IS NOT NULL AND CHAR_LENGTH(jdy_create_time) >= 10");
+        } catch (Exception ignored) {
+            // 回填失败不影响启动；大屏查询仍可按 submit_date 过滤已有数据
+        }
     }
 
     /**
@@ -2007,6 +2490,78 @@ public class DatabaseMigrationRunner implements CommandLineRunner {
         log.info("数据库迁移: 表 {} 已创建", table);
     }
 
+    /**
+     * 付款申请审批角色 + 节点审批人映射；并将 SUPER_ADMIN 用户挂到审批角色便于联调。
+     */
+    private void seedPaymentApprovalRolesAndAssignees() {
+        try {
+            Object[][] roles = {
+                    {"FINANCE", "财务审核", "付款申请财务审核岗"},
+                    {"CFO", "财务总监", "付款申请财务总监岗"},
+                    {"VICE_GM", "副总经理", "付款申请副总经理岗"},
+                    {"GM", "总经理", "付款申请总经理岗"},
+                    {"GC_GM", "共成总经理", "付款申请共成总经理岗"},
+                    {"SALESMAN", "业务员", "大板/散户付款发起岗"},
+            };
+            for (Object[] r : roles) {
+                Integer exists = jdbcTemplate.queryForObject(
+                        "SELECT COUNT(*) FROM sys_role WHERE code = ?", Integer.class, r[0]);
+                if (exists == null || exists == 0) {
+                    jdbcTemplate.update(
+                            "INSERT INTO sys_role (code, name, remark, status) VALUES (?,?,?,1)",
+                            r[0], r[1], r[2]);
+                }
+            }
+
+            Integer assigneeCount = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM biz_process_assignee WHERE biz_key = 'payment-application'",
+                    Integer.class);
+            if (assigneeCount == null || assigneeCount == 0) {
+                Object[][] assignees = {
+                        {"finance_audit", "main", "role_code", "FINANCE", 1},
+                        {"cfo", "main", "role_code", "CFO", 1},
+                        {"vice_gm", "main", "role_code", "VICE_GM", 1},
+                        {"gm", "main", "role_code", "GM", 1},
+                        {"gc_gm", "main", "role_code", "GC_GM", 1},
+                        {"upload_receipt", "main", "role_code", "FINANCE", 1},
+                        {"finance_audit_short", "short", "role_code", "FINANCE", 1},
+                };
+                for (Object[] a : assignees) {
+                    jdbcTemplate.update(
+                            "INSERT INTO biz_process_assignee (biz_key, node_key, branch, resolve_type, resolve_value, sort_order) "
+                                    + "VALUES ('payment-application',?,?,?,?,?)",
+                            a[0], a[1], a[2], a[3], a[4]);
+                }
+                log.info("数据库迁移: 已种子化付款申请节点审批人映射");
+            }
+
+            // 联调：所有 SUPER_ADMIN 用户挂上审批角色（已有则跳过）
+            List<Long> adminIds = jdbcTemplate.query(
+                    "SELECT id FROM sys_user WHERE role = 'SUPER_ADMIN' AND (status IS NULL OR status = 1)",
+                    (rs, i) -> rs.getLong(1));
+            List<Long> roleIds = jdbcTemplate.query(
+                    "SELECT id FROM sys_role WHERE code IN ('FINANCE','CFO','VICE_GM','GM','GC_GM')",
+                    (rs, i) -> rs.getLong(1));
+            for (Long userId : adminIds) {
+                for (Long roleId : roleIds) {
+                    Integer bound = jdbcTemplate.queryForObject(
+                            "SELECT COUNT(*) FROM sys_user_role WHERE user_id = ? AND role_id = ?",
+                            Integer.class, userId, roleId);
+                    if (bound == null || bound == 0) {
+                        jdbcTemplate.update(
+                                "INSERT INTO sys_user_role (user_id, role_id) VALUES (?,?)",
+                                userId, roleId);
+                    }
+                }
+            }
+            if (!adminIds.isEmpty() && !roleIds.isEmpty()) {
+                log.info("数据库迁移: 已为 {} 个超管挂载付款审批角色", adminIds.size());
+            }
+        } catch (Exception e) {
+            log.warn("种子化付款审批角色/映射跳过/失败: {}", e.getMessage());
+        }
+    }
+
     /** 业务结账付款申请流程节点（对齐简道云 V3：主链审批 + 短链抄送）。 */
     private void seedPaymentApplicationProcessNodes() {
         try {
@@ -2030,6 +2585,9 @@ public class DatabaseMigrationRunner implements CommandLineRunner {
                     {"finance_audit_short", "财务审核", "approve", 2, "short", "短链财务审核"},
                     {"cc_short", "抄送节点", "cc", 3, "short", "抄送（钉钉通知）"},
                     {"end_short", "流程结束", "end", 4, "short", "流程结束"},
+                    {"start", "流程发起节点", "start", 1, "oa", "提交付款申请（≥1万走钉钉OA）"},
+                    {"oa_submit", "钉钉OA资金付款申请", "oa", 2, "oa", "发起钉钉资金付款申请审批"},
+                    {"end_oa", "流程结束", "end", 3, "oa", "钉钉OA审批结束后同步"},
             };
             for (Object[] n : nodes) {
                 jdbcTemplate.update(
@@ -2040,6 +2598,56 @@ public class DatabaseMigrationRunner implements CommandLineRunner {
             log.info("数据库迁移: 已种子化业务结账付款申请流程节点");
         } catch (Exception e) {
             log.warn("种子化付款申请流程节点跳过/失败: {}", e.getMessage());
+        }
+    }
+
+    /** 已有环境补齐 oa 分支节点（金额≥1万走钉钉资金付款申请）。 */
+    private void seedPaymentApplicationOaBranchNodes() {
+        try {
+            Integer exists = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM biz_process_node WHERE biz_key = 'payment-application' AND branch = 'oa'",
+                    Integer.class);
+            if (exists != null && exists > 0) {
+                return;
+            }
+            Object[][] nodes = {
+                    {"start", "流程发起节点", "start", 1, "oa", "提交付款申请（≥1万走钉钉OA）"},
+                    {"oa_submit", "钉钉OA资金付款申请", "oa", 2, "oa", "发起钉钉资金付款申请审批"},
+                    {"end_oa", "流程结束", "end", 3, "oa", "钉钉OA审批结束后同步"},
+            };
+            for (Object[] n : nodes) {
+                jdbcTemplate.update(
+                        "INSERT INTO biz_process_node (biz_key, node_key, node_name, node_type, sort_order, branch, description) " +
+                                "VALUES ('payment-application',?,?,?,?,?,?)",
+                        n[0], n[1], n[2], n[3], n[4], n[5]);
+            }
+            log.info("数据库迁移: 已补齐付款申请 oa 分支节点");
+        } catch (Exception e) {
+            log.warn("补齐付款申请 oa 分支跳过/失败: {}", e.getMessage());
+        }
+    }
+
+    /** 抄送节点默认挂财务角色，便于发钉钉通知。 */
+    private void seedPaymentApplicationCcAssignees() {
+        try {
+            Object[][] rows = {
+                    {"cc", "main", "role_code", "FINANCE", 1},
+                    {"cc_short", "short", "role_code", "FINANCE", 1},
+            };
+            for (Object[] a : rows) {
+                Integer exists = jdbcTemplate.queryForObject(
+                        "SELECT COUNT(*) FROM biz_process_assignee WHERE biz_key = 'payment-application' "
+                                + "AND node_key = ? AND branch = ? AND resolve_type = ? AND resolve_value = ?",
+                        Integer.class, a[0], a[1], a[2], a[3]);
+                if (exists == null || exists == 0) {
+                    jdbcTemplate.update(
+                            "INSERT INTO biz_process_assignee (biz_key, node_key, branch, resolve_type, resolve_value, sort_order) "
+                                    + "VALUES ('payment-application',?,?,?,?,?)",
+                            a[0], a[1], a[2], a[3], a[4]);
+                }
+            }
+        } catch (Exception e) {
+            log.warn("种子化付款申请抄送人跳过/失败: {}", e.getMessage());
         }
     }
 
@@ -2086,6 +2694,107 @@ public class DatabaseMigrationRunner implements CommandLineRunner {
         } catch (Exception e) {
             log.warn("种子化{}流程节点跳过/失败: {}", label, e.getMessage());
         }
+    }
+
+    /**
+     * 钉钉 OA 表单字段映射（业务结账付款申请 → 钉钉控件）。
+     * 仅存映射预览/出站填表用，不改动业务列表字段定义。
+     */
+    private void seedDingtalkOaFieldMappings() {
+        try {
+            // 资金使用申请（工商银行）
+            seedOaMappingsForForm(
+                    "PROC-7CE13F4F-CCE0-4D21-9288-907C82977140",
+                    "payment-application",
+                    fundUsagePaymentMappings());
+            // 散户收车付款申请（晋商银行）
+            seedOaMappingsForForm(
+                    "PROC-161C48B1-8511-4A5C-BE6D-C0A27A0AAF10",
+                    "payment-application",
+                    retailVehiclePaymentMappings());
+        } catch (Exception e) {
+            log.warn("种子化钉钉OA字段映射跳过/失败: {}", e.getMessage());
+        }
+    }
+
+    /** 下线「资金使用申请（其他）」：删表单配置与字段映射。 */
+    private void removeRetiredFundUsageOtherForm() {
+        final String formId = "PROC-33C01114-1CDE-48C4-84E6-FD5A1D5386CD";
+        try {
+            Integer mappingTable = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM information_schema.TABLES "
+                            + "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'dingtalk_oa_field_mapping'",
+                    Integer.class);
+            if (mappingTable != null && mappingTable > 0) {
+                int mappings = jdbcTemplate.update(
+                        "DELETE FROM dingtalk_oa_field_mapping WHERE form_id = ?", formId);
+                if (mappings > 0) {
+                    log.info("数据库迁移: 已删除资金使用申请（其他）字段映射 {} 条", mappings);
+                }
+            }
+            Integer formTable = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM information_schema.TABLES "
+                            + "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'dingtalk_form_config'",
+                    Integer.class);
+            if (formTable != null && formTable > 0) {
+                int forms = jdbcTemplate.update(
+                        "DELETE FROM dingtalk_form_config WHERE form_id = ?", formId);
+                if (forms > 0) {
+                    log.info("数据库迁移: 已删除资金使用申请（其他）表单配置");
+                }
+            }
+        } catch (Exception e) {
+            log.warn("清理资金使用申请（其他）跳过/失败: {}", e.getMessage());
+        }
+    }
+
+    private Object[][] fundUsagePaymentMappings() {
+        return new Object[][]{
+                {"部门", "department", "部门", null, "申请人部门"},
+                {"付款事由", "paymentReason", "付款事由", "空则拼「业务结账付款申请 + 日期」", null},
+                {"总金额", "totalAmount", "合计金额(小写)", null, "与合计金额同值"},
+                {"合计金额", "totalAmount", "合计金额(小写)", null, null},
+                {"付款类型", "paymentMethod", "付款方式", "cash→现金；transfer/bank→转账", null},
+                {"收款单位", "payeeName1", "收款单位1", null, null},
+                {"收款账号", "bankAccount1", "银行账号1", "优先 bankAccount1，否则 payeeAccount1", null},
+                {"开户行", "bankName1", "开户行1", null, null},
+        };
+    }
+
+    private Object[][] retailVehiclePaymentMappings() {
+        return new Object[][]{
+                {"部门", "department", "部门", null, "散户收车付款申请"},
+                {"付款事由", "paymentReason", "付款事由", "空则拼业务结账日期说明", null},
+                {"付款金额", "totalAmount", "合计金额(小写)", null, null},
+                {"总金额", "totalAmount", "合计金额(小写)", null, "兼容控件名"},
+                {"合计金额", "totalAmount", "合计金额(小写)", null, null},
+                {"付款方式", "paymentMethod", "付款方式", "cash→现金；transfer/bank→转账", null},
+                {"付款类型", "paymentMethod", "付款方式", null, "兼容控件名"},
+                {"收款单位", "payeeName1", "收款单位1", null, null},
+                {"收款人", "payeeName1", "收款单位1", null, "兼容控件名"},
+                {"收款账号", "bankAccount1", "银行账号1", "优先 bankAccount1，否则 payeeAccount1", null},
+                {"开户行", "bankName1", "开户行1", null, null},
+                {"车辆数量", "vehicleCount", "车辆数量", null, "明细汇总"},
+                {"总吨位", "totalTonnage", "总吨位", null, "明细汇总"},
+        };
+    }
+
+    private void seedOaMappingsForForm(String formId, String bizSource, Object[][] rows) {
+        Integer exists = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM dingtalk_oa_field_mapping WHERE form_id = ?",
+                Integer.class, formId);
+        if (exists != null && exists > 0) {
+            return;
+        }
+        int order = 1;
+        for (Object[] r : rows) {
+            jdbcTemplate.update(
+                    "INSERT INTO dingtalk_oa_field_mapping "
+                            + "(form_id, oa_field_name, biz_field_key, biz_field_label, biz_source, "
+                            + "transform_hint, sort_order, remark) VALUES (?,?,?,?,?,?,?,?)",
+                    formId, r[0], r[1], r[2], bizSource, r[3], order++, r[4]);
+        }
+        log.info("数据库迁移: 已种子化钉钉OA字段映射 formId={}, count={}", formId, rows.length);
     }
 
 }

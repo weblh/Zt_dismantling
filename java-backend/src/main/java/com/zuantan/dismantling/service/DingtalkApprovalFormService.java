@@ -75,6 +75,7 @@ public class DingtalkApprovalFormService {
     private final DingtalkFormConfigService formConfigService;
     private final ExpenseReimbursementService expenseReimbursementService;
     private final FundUsageApplicationService fundUsageApplicationService;
+    private final BizOaInstanceService bizOaInstanceService;
 
     public DingtalkApprovalFormService(DingtalkApprovalFormMapper approvalFormMapper,
                                        DingtalkEventMapper eventMapper,
@@ -85,7 +86,8 @@ public class DingtalkApprovalFormService {
                                        DingtalkApiService dingtalkApiService,
                                        DingtalkFormConfigService formConfigService,
                                        ExpenseReimbursementService expenseReimbursementService,
-                                       FundUsageApplicationService fundUsageApplicationService) {
+                                       FundUsageApplicationService fundUsageApplicationService,
+                                       BizOaInstanceService bizOaInstanceService) {
         this.approvalFormMapper = approvalFormMapper;
         this.eventMapper = eventMapper;
         this.fundUsageApplicationMapper = fundUsageApplicationMapper;
@@ -96,6 +98,7 @@ public class DingtalkApprovalFormService {
         this.formConfigService = formConfigService;
         this.expenseReimbursementService = expenseReimbursementService;
         this.fundUsageApplicationService = fundUsageApplicationService;
+        this.bizOaInstanceService = bizOaInstanceService;
     }
 
 
@@ -398,6 +401,13 @@ public class DingtalkApprovalFormService {
             fundUsageApplicationService.saveFromApprovalForm(record);
 
             expenseReimbursementService.saveFromApprovalForm(record);
+
+            // 回写本系统大板/散户付款等业务单据 + 审批快照（补拉完整详情）
+            try {
+                bizOaInstanceService.refreshFromDingTalk(processInstanceId);
+            } catch (Exception cbErr) {
+                log.warn("业务OA回写跳过: processInstanceId={}, err={}", processInstanceId, cbErr.getMessage());
+            }
 
         } catch (Exception e) {
 

@@ -11,8 +11,7 @@ public interface JdyPricingFormDataMapper extends BaseMapper<JdyPricingFormData>
     long countByEntryId(@Param("entryId") String entryId);
 
     @Select("SELECT COUNT(*) FROM jdy_pricing_form_data WHERE entry_id = #{entryId} "
-            + "AND COALESCE(submit_date, DATE(SUBSTRING(jdy_create_time, 1, 10))) >= #{startDate} "
-            + "AND COALESCE(submit_date, DATE(SUBSTRING(jdy_create_time, 1, 10))) < #{endDate}")
+            + "AND submit_date >= #{startDate} AND submit_date < #{endDate}")
     long countByEntryIdBizDateRange(@Param("entryId") String entryId,
                                     @Param("startDate") String startDate,
                                     @Param("endDate") String endDate);

@@ -3,14 +3,15 @@ package com.zuantan.dismantling.config;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
 
+/**
+ * 钉钉审批定时补同步配置（dingtalk.approval.scheduled.*）。
+ */
 @Component
 @ConfigurationProperties(prefix = "dingtalk.approval.scheduled")
 public class DingtalkApprovalScheduledProperties {
 
     private boolean enabled = true;
-    /** 每天 16:30 执行 */
     private String cron = "0 30 16 * * ?";
-    /** 补同步最近 N 天内的钉钉事件 */
     private int recentDays = 2;
 
     public boolean isEnabled() {

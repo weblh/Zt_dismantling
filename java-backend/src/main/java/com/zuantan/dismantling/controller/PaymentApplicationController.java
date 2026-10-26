@@ -24,7 +24,49 @@ public class PaymentApplicationController {
     public Result<Map<String, Object>> submit(@RequestBody Map<String, Object> body, HttpServletRequest request) {
         try {
             String operator = resolveOperator(body, request);
-            return Result.success(paymentApplicationService.submitToJdy(body, operator));
+            Long userId = resolveUserId(request);
+            return Result.success(paymentApplicationService.submitToJdy(body, operator, userId));
+        } catch (RuntimeException e) {
+            return Result.error(e.getMessage());
+        }
+    }
+
+    /** 审批通过并推进下一节点。 */
+    @PostMapping("/{recordKey}/approve")
+    public Result<Map<String, Object>> approve(@PathVariable String recordKey,
+                                               @RequestBody(required = false) Map<String, String> body,
+                                               HttpServletRequest request) {
+        try {
+            Long userId = requireUserId(request);
+            String operator = resolveOperator(body, request);
+            String remark = body == null ? null : body.get("remark");
+            return Result.success(paymentApplicationService.approve(recordKey, userId, operator, remark));
+        } catch (RuntimeException e) {
+            return Result.error(e.getMessage());
+        }
+    }
+
+    /** 审批驳回。 */
+    @PostMapping("/{recordKey}/reject")
+    public Result<Map<String, Object>> reject(@PathVariable String recordKey,
+                                              @RequestBody(required = false) Map<String, String> body,
+                                              HttpServletRequest request) {
+        try {
+            Long userId = requireUserId(request);
+            String operator = resolveOperator(body, request);
+            String remark = body == null ? null : body.get("remark");
+            return Result.success(paymentApplicationService.reject(recordKey, userId, operator, remark));
+        } catch (RuntimeException e) {
+            return Result.error(e.getMessage());
+        }
+    }
+
+    /** 当前登录用户的付款申请待办。 */
+    @GetMapping("/my-todos")
+    public Result<List<Map<String, Object>>> myTodos(HttpServletRequest request) {
+        try {
+            Long userId = requireUserId(request);
+            return Result.success(paymentApplicationService.listMyTodos(userId));
         } catch (RuntimeException e) {
             return Result.error(e.getMessage());
         }
@@ -48,6 +90,12 @@ public class PaymentApplicationController {
         return Result.success(paymentApplicationService.listDataLogs(recordKey));
     }
 
+    /** 钉钉 OA 审批详情快照（散户 ≥1 万 OA 路径）。 */
+    @GetMapping("/{recordKey}/oa-detail")
+    public Result<Map<String, Object>> oaDetail(@PathVariable String recordKey) {
+        return Result.success(paymentApplicationService.oaDetail(recordKey));
+    }
+
     /** 评论列表。 */
     @GetMapping("/{recordKey}/comments")
     public Result<List<Map<String, Object>>> comments(@PathVariable String recordKey) {
@@ -69,6 +117,29 @@ public class PaymentApplicationController {
         } catch (RuntimeException e) {
             return Result.error(e.getMessage());
         }
+    }
+
+    private Long requireUserId(HttpServletRequest request) {
+        Long userId = resolveUserId(request);
+        if (userId == null) {
+            throw new RuntimeException("未登录或无法识别用户");
+        }
+        return userId;
+    }
+
+    private Long resolveUserId(HttpServletRequest request) {
+        Object attr = request.getAttribute("userId");
+        if (attr instanceof Number) {
+            return ((Number) attr).longValue();
+        }
+        if (attr != null) {
+            try {
+                return Long.parseLong(String.valueOf(attr));
+            } catch (NumberFormatException ignored) {
+                return null;
+            }
+        }
+        return null;
     }
 
     private String resolveOperator(Map<?, ?> body, HttpServletRequest request) {

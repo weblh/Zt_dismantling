@@ -43,6 +43,8 @@ dingtalk:
     client-secret: ${DINGTALK_CLIENT_SECRET:8iTpaPtWH0cGFFCOyTYl1KnvtqzuV124swwJL10cCHSeCaNPkgpt_54fYXzsEne8}
     auto-start: true
   corp-id: ${DINGTALK_CORP_ID:${JDY_CORP_ID:dingcb1f88f31ec617c6f5bf40eda33b7ba0}}
+  # 工作通知 AgentId（企业内部应用）；未配则回退简道云 agent-id
+  agent-id: ${DINGTALK_AGENT_ID:${JDY_AGENT_ID:4699470741}}
   login:
     # 钉钉开放平台「登录与分享」回调地址，需与开放平台配置一致
     redirect-uri: ${DINGTALK_LOGIN_REDIRECT:http://localhost:5173/login}
@@ -52,6 +54,12 @@ dingtalk:
       enabled: true
       cron: "0 30 16 * * ?"
       recent-days: 2
+  # 散户付款申请：≥阈值走晋商「散户收车付款申请」；大板链路固定工商「资金使用申请」
+  payment:
+    oa-amount-threshold: ${DINGTALK_PAYMENT_OA_THRESHOLD:10000}
+  notify:
+    # 工作通知仅发给该公司及子部门下已同步用户
+    company-name: ${DINGTALK_NOTIFY_COMPANY:山西华成攒碳循环科技有限公司}
 
 # 地磅「上报程序」入库（替换简道云开放接口目标）
 # Authorization: Bearer {inbound-api-key}
@@ -131,6 +139,10 @@ kingdee:
       part-income-credit-account: 6001.02
       residual-fee-debit-account: 1403.03.01
       residual-fee-voucher-group: 转
+      # 与金蝶历史转字借 1403.03.01 一致：单位编码 T（吨）；勿用 ton/001
+      residual-fee-unit-number: T
+      residual-fee-unit-name: 吨
+      residual-fee-qty: "0"
       transfer-bank-debit-account-map:
         "[晋商]": "1002.14"
       currency-id: PRE001

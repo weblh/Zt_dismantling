@@ -21,6 +21,8 @@ public class SysDept {
     private Integer sortOrder;
     /** 1 启用 0 停用（同步时钉钉已删则置 0） */
     private Integer status;
+    /** 部门负责人（本地 sys_user.id） */
+    private Long leaderUserId;
     private LocalDateTime syncedAt;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
@@ -79,6 +81,14 @@ public class SysDept {
 
     public void setStatus(Integer status) {
         this.status = status;
+    }
+
+    public Long getLeaderUserId() {
+        return leaderUserId;
+    }
+
+    public void setLeaderUserId(Long leaderUserId) {
+        this.leaderUserId = leaderUserId;
     }
 
     public LocalDateTime getSyncedAt() {

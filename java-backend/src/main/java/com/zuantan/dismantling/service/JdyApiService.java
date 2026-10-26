@@ -192,6 +192,59 @@ public class JdyApiService {
         return post("/app/entry/widget/list", body);
     }
 
+    /** 列出企业通讯录角色（自建 + 集成）。 */
+    public List<JSONObject> listAllCorpRoles() throws IOException {
+        List<JSONObject> all = new ArrayList<>();
+        int skip = 0;
+        int limit = 100;
+        while (true) {
+            JSONObject body = new JSONObject();
+            body.put("skip", skip);
+            body.put("limit", limit);
+            body.put("has_internal", true);
+            body.put("has_sync", true);
+            JSONObject resp = post("/corp/role/list", body);
+            JSONArray roles = resp.getJSONArray("roles");
+            if (roles == null || roles.isEmpty()) {
+                break;
+            }
+            for (int i = 0; i < roles.size(); i++) {
+                all.add(roles.getJSONObject(i));
+            }
+            if (roles.size() < limit) {
+                break;
+            }
+            skip += roles.size();
+        }
+        return all;
+    }
+
+    /** 列出角色下成员。 */
+    public List<JSONObject> listCorpRoleUsers(long roleNo) throws IOException {
+        List<JSONObject> all = new ArrayList<>();
+        int skip = 0;
+        int limit = 100;
+        while (true) {
+            JSONObject body = new JSONObject();
+            body.put("role_no", roleNo);
+            body.put("skip", skip);
+            body.put("limit", limit);
+            JSONObject resp = post("/corp/role/user/list", body);
+            JSONArray users = resp.getJSONArray("users");
+            if (users == null || users.isEmpty()) {
+                break;
+            }
+            for (int i = 0; i < users.size(); i++) {
+                all.add(users.getJSONObject(i));
+            }
+            if (users.size() < limit) {
+                break;
+            }
+            skip += users.size();
+        }
+        return all;
+    }
+
     /**
      * 本系统禁止向简道云写入/回写数据（只允许拉取同步）。
      */

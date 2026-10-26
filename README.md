@@ -57,23 +57,23 @@ npm run dev
 
 ## 钉钉登录配置
 
-**线上登录地址：** [https://www.zszy.cc/zt_dismantling/login](https://www.zszy.cc/zt_dismantling/login)
+**线上登录地址：** [https://hxgc.cc/login](https://hxgc.cc/login)
 
 1. 开放平台应用使用现有 Client ID / Secret（见 `dingtalk.stream`）
 2. 开通扫码登录，**回调地址必须与线上一致**：
-   - 生产：`https://www.zszy.cc/zt_dismantling/login`
+   - 生产：`https://hxgc.cc/login`
    - 本地：`http://localhost:5173/login`
-3. 工作台应用首页改为：`https://www.zszy.cc/zt_dismantling/`（勿再指向简道云）
+3. 工作台应用首页改为：`https://hxgc.cc/`（勿再指向简道云）
 4. 生产配置见 `deploy/package/backend/application-prod.yml`（`dingtalk.login.redirect-uri`）
 
 ```bash
 DINGTALK_CLIENT_ID=...
 DINGTALK_CLIENT_SECRET=...
 DINGTALK_CORP_ID=dingcb1f88f31ec617c6f5bf40eda33b7ba0
-DINGTALK_LOGIN_REDIRECT=https://www.zszy.cc/zt_dismantling/login
+DINGTALK_LOGIN_REDIRECT=https://hxgc.cc/login
 ```
 
-Nginx 已将 `/zt_dismantling/` 指向静态站、`/zt_dismantling/api/` 反代后端 `5000`。
+Nginx：`hxgc.cc` 根路径指向静态站，`/api/` 反代后端。
 
 ## 切流停费（M5）
 

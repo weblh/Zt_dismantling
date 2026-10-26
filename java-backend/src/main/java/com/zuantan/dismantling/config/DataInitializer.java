@@ -22,7 +22,8 @@ public class DataInitializer implements CommandLineRunner {
     private static final Logger log = LoggerFactory.getLogger(DataInitializer.class);
 
     private static final String DEFAULT_FORM_ID = "PROC-0489BF13-C81F-475C-A9AD-5DA75723C2BD";
-    private static final String FUND_USAGE_FORM_ID = "PROC-7CE13F4F-CCE0-4D21-9288-907C82977140";
+    private static final String FUND_USAGE_ICBC_FORM_ID = "PROC-7CE13F4F-CCE0-4D21-9288-907C82977140";
+    private static final String RETAIL_VEHICLE_PAYMENT_FORM_ID = "PROC-161C48B1-8511-4A5C-BE6D-C0A27A0AAF10";
     private static final String HUB_PHONE_ADMIN = "19803477000";
     private static final String HUB_PHONE_ADMIN_LEGACY = "15635707707";
     private static final String HUB_EMAIL_ADMIN = "hub-dashboard@zszy.cc";
@@ -97,7 +98,8 @@ public class DataInitializer implements CommandLineRunner {
             log.info("默认表单配置已创建: formId={}", DEFAULT_FORM_ID);
         }
 
-        ensureFormConfig(FUND_USAGE_FORM_ID, "资金使用申请（工商银行）", "钉钉资金使用申请审批表单");
+        ensureFormConfig(FUND_USAGE_ICBC_FORM_ID, "资金使用申请（工商银行）", "钉钉资金使用申请审批表单（工商银行）");
+        ensureFormConfig(RETAIL_VEHICLE_PAYMENT_FORM_ID, "散户收车付款申请（晋商银行）", "钉钉散户收车付款申请审批表单（晋商银行）");
 
         if (autoStart) {
             try {

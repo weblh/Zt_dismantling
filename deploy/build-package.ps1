@@ -6,16 +6,14 @@ $PackageRoot = Join-Path $DeployRoot "package"
 
 Write-Host "==> Project root: $Root"
 
-# 1. Build frontend (paths aligned with nginx conf: /zt_dismantling/)
-$BasePath = '/zt_dismantling/'
-$BaseRoot = $BasePath.TrimEnd('/')
-$env:VITE_BASE = $BasePath
-$env:VITE_API_BASE_URL = "$BaseRoot/api"
-$env:VITE_APP_RECEIPT_URL = $BaseRoot
-$env:VITE_APP_PRICING_URL = "$BaseRoot/pricing"
-$env:VITE_APP_INSPECTION_URL = "$BaseRoot/inspection"
+# 1. Build frontend（hxgc.cc 根路径，打开域名即可访问）
+$env:VITE_BASE = '/'
+$env:VITE_API_BASE_URL = '/api'
+$env:VITE_APP_RECEIPT_URL = '/'
+$env:VITE_APP_PRICING_URL = '/pricing'
+$env:VITE_APP_INSPECTION_URL = '/inspection'
 
-Write-Host "`n==> Building frontend (base=$BasePath)..."
+Write-Host "`n==> Building frontend (base=/)..."
 Push-Location (Join-Path $Root "admin-app")
 try {
   npm run build

@@ -8,8 +8,9 @@ export interface AppEntry {
 
 function resolveUrl(envValue: string | undefined, fallback: string) {
   const value = (envValue || "").trim();
-  if (value) return value.replace(/\/$/, "");
-  return fallback.replace(/\/$/, "");
+  if (!value) return fallback.replace(/\/$/, "") || "/";
+  if (value === "/") return "/";
+  return value.replace(/\/$/, "");
 }
 
 export const APP_ENTRIES: AppEntry[] = [

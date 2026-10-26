@@ -3,6 +3,7 @@ package com.zuantan.dismantling.service;
 import cn.hutool.crypto.digest.BCrypt;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.zuantan.dismantling.dto.LoginResponse;
+import com.zuantan.dismantling.dto.PermissionSyncResult;
 import com.zuantan.dismantling.dto.UserCreateRequest;
 import com.zuantan.dismantling.dto.UserUpdateRequest;
 import com.zuantan.dismantling.entity.SysUser;
@@ -24,15 +25,23 @@ public class UserService {
     private final AuthService authService;
     private final DeptService deptService;
     private final RoleService roleService;
+    private final PermissionSyncService permissionSyncService;
 
     public UserService(SysUserMapper userMapper,
                        AuthService authService,
                        @Lazy DeptService deptService,
-                       @Lazy RoleService roleService) {
+                       @Lazy RoleService roleService,
+                       @Lazy PermissionSyncService permissionSyncService) {
         this.userMapper = userMapper;
         this.authService = authService;
         this.deptService = deptService;
         this.roleService = roleService;
+        this.permissionSyncService = permissionSyncService;
+    }
+
+    /** 钉钉同步组织人员 + 按简道云表单/角色赋本系统菜单 */
+    public PermissionSyncResult syncPermissionsFromDingTalkAndJdy(Long operatorId, boolean syncUsers) {
+        return permissionSyncService.syncAll(operatorId, syncUsers);
     }
 
     public List<LoginResponse.UserInfo> listUsers(Long operatorId) {

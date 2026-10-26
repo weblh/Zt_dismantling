@@ -292,7 +292,9 @@ public class BankStatementKingdeeVoucherService {
             if (!StringUtils.hasText(debitAccount)) {
                 throw new RuntimeException("未配置残值费科目");
             }
-            entries.add(buildPlainDebitEntry(explanation, amountText, debitAccount.trim()));
+            // 1403.03.01 启用数量金额核算，单位不能为空
+            String unitNumber = resolveResidualFeeUnitNumber(kingdeeUrl, sessionId);
+            entries.add(buildResidualFeeDebitEntry(explanation, amountText, debitAccount.trim(), unitNumber));
             entries.add(buildBankCreditEntry(explanation, amountText,
                     creditBank.accountCode, creditBank.bankNumber));
             return entries;
@@ -717,6 +719,32 @@ public class BankStatementKingdeeVoucherService {
         entry.put("FDEBIT", amountText);
         entry.put("FCREDIT", 0);
         return entry;
+    }
+
+    private JSONObject buildResidualFeeDebitEntry(String explanation, String amountText,
+                                                  String accountCode, String unitNumber) {
+        JSONObject entry = buildBaseEntry(explanation, accountCode);
+        entry.put("FDEBIT", amountText);
+        entry.put("FCREDIT", 0);
+        entry.put("FUnitId", buildNumberObject(unitNumber));
+        String qty = fundUsageProperties.getResidualFeeQty();
+        if (StringUtils.hasText(qty)) {
+            entry.put("FQty", qty.trim());
+        }
+        return entry;
+    }
+
+    private String resolveResidualFeeUnitNumber(String kingdeeUrl, String sessionId) {
+        if (StringUtils.hasText(fundUsageProperties.getResidualFeeUnitNumber())) {
+            return fundUsageProperties.getResidualFeeUnitNumber().trim();
+        }
+        String unitName = defaultIfBlank(fundUsageProperties.getResidualFeeUnitName(), "吨");
+        String queried = kingdeeVoucherQueryService.findUnitNumberByName(kingdeeUrl, sessionId, unitName);
+        if (!StringUtils.hasText(queried)) {
+            throw new RuntimeException("未在金蝶计量单位中找到「" + unitName
+                    + "」，请配置 kingdee.voucher.fund-usage.residual-fee-unit-number");
+        }
+        return queried.trim();
     }
 
     private JSONObject buildPlainCreditEntry(String explanation, String amountText, String accountCode) {

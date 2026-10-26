@@ -21,6 +21,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
@@ -74,7 +75,9 @@ public class JdyDashboardService {
     private final JdyMirrorStoreService jdyMirrorStoreService;
     private final JdbcTemplate jdbcTemplate;
 
-    private static final long DASHBOARD_CACHE_TTL_MS = 120_000L;
+    /** 有日期范围时缓存 3 分钟；「全部」全表聚合更重，缓存 10 分钟 */
+    private static final long DASHBOARD_CACHE_TTL_MS = 180_000L;
+    private static final long DASHBOARD_CACHE_TTL_ALL_MS = 600_000L;
     private final ConcurrentHashMap<String, CachedDashboard> dashboardCache = new ConcurrentHashMap<>();
     /** 单次请求内复用已加载的业务行，避免重复全表扫描 */
     private final ThreadLocal<Map<String, List<Map<String, Object>>>> requestRowCache = new ThreadLocal<>();
@@ -130,7 +133,7 @@ public class JdyDashboardService {
             result.put("dataSource", "local");
             result.put("sources", sources);
             result.put("jdyStatus", liteLocalStatus(estimateLocalDataCount()));
-            putCachedDashboard(cacheKey, result);
+            putCachedDashboard(cacheKey, result, range.start == null);
             return result;
         } finally {
             requestRowCache.remove();
@@ -182,26 +185,6 @@ public class JdyDashboardService {
         LocalDate monthStart = today.withDayOfMonth(1);
         LocalDate monthEnd = monthStart.plusMonths(1);
 
-        CountWithSources receiptCs = countBizDetailed("receipt", range.start, range.endExclusive);
-        CountWithSources inboundCs = countBizDetailed("scrapped-vehicle", range.start, range.endExclusive);
-        CountWithSources disassemblyCs = countBizDetailed("disassembly", range.start, range.endExclusive);
-        long totalReceipt = receiptCs.total;
-        long totalInbound = inboundCs.total;
-        long totalDisassembly = disassemblyCs.total;
-        double totalTonnage = sumTonnage(range.start, range.endExclusive);
-        AmountWithSources salesCs = sumLedgerAmountDetailed(range.start, range.endExclusive);
-        double totalSales = salesCs.total;
-
-        // 放油 / 拆解 / 综合拆解：与顶部筛选区间一致
-        CountWithSources oilCs = countBizDetailed("pick-top-photo", range.start, range.endExclusive);
-        CountWithSources stageDisassemblyCs = countBizDetailed("disassembly", range.start, range.endExclusive);
-        CountWithSources comprehensiveCs = countBizDetailed("comprehensive-disassembly", range.start, range.endExclusive);
-
-        double calendarMonthSales = sumSalesLineAmount("finished", monthStart, monthEnd);
-        double yearSales = range.start == null
-                ? totalSales
-                : sumSalesLineAmount("finished", yearStart, yearEnd);
-
         // 对比口径：主值=筛选区间；次值=本年（全部时次值也用全部）
         // 筛选为「今年」时主值改用自然月，便于本月/本年对照
         LocalDate compareStart = range.start == null ? null : yearStart;
@@ -209,16 +192,60 @@ public class JdyDashboardService {
         boolean yearView = isCalendarYearRange(range, yearStart, yearEnd);
         LocalDate primaryStart = yearView ? monthStart : range.start;
         LocalDate primaryEnd = yearView ? monthEnd : range.endExclusive;
+
+        // 独立聚合并行执行，缩短首屏等待（拆解只计一次）
+        CompletableFuture<CountWithSources> receiptF =
+                CompletableFuture.supplyAsync(() -> countBizDetailed("receipt", range.start, range.endExclusive));
+        CompletableFuture<CountWithSources> inboundF =
+                CompletableFuture.supplyAsync(() -> countBizDetailed("scrapped-vehicle", range.start, range.endExclusive));
+        CompletableFuture<CountWithSources> disassemblyF =
+                CompletableFuture.supplyAsync(() -> countBizDetailed("disassembly", range.start, range.endExclusive));
+        CompletableFuture<CountWithSources> oilF =
+                CompletableFuture.supplyAsync(() -> countBizDetailed("pick-top-photo", range.start, range.endExclusive));
+        CompletableFuture<CountWithSources> comprehensiveF =
+                CompletableFuture.supplyAsync(() -> countBizDetailed("comprehensive-disassembly", range.start, range.endExclusive));
+        CompletableFuture<Double> tonnageF =
+                CompletableFuture.supplyAsync(() -> sumTonnage(range.start, range.endExclusive));
+        CompletableFuture<AmountWithSources> salesF =
+                CompletableFuture.supplyAsync(() -> sumLedgerAmountDetailed(range.start, range.endExclusive));
+        CompletableFuture<Double> monthSalesF =
+                CompletableFuture.supplyAsync(() -> sumSalesLineAmount("finished", monthStart, monthEnd));
+        CompletableFuture<List<Map<String, Object>>> productionTrendF =
+                CompletableFuture.supplyAsync(() -> buildProductionTrendFast(range, 8));
+        CompletableFuture<List<Map<String, Object>>> salesTrendF =
+                CompletableFuture.supplyAsync(() -> buildSalesTrendFast(range, 8));
+        CompletableFuture<List<Map<String, Object>>> staffMonthF =
+                CompletableFuture.supplyAsync(() -> buildStaffRanking(monthStart, monthEnd));
+        CompletableFuture<List<Map<String, Object>>> staffYearF =
+                CompletableFuture.supplyAsync(() -> buildStaffRanking(
+                        compareStart == null ? null : yearStart,
+                        compareEnd == null ? null : yearEnd));
+        CompletableFuture<Map<String, Object>> partStatsF =
+                CompletableFuture.supplyAsync(() -> buildPartSalesStats(
+                        compareStart, compareEnd, primaryStart, primaryEnd));
+
+        CountWithSources receiptCs = receiptF.join();
+        CountWithSources inboundCs = inboundF.join();
+        CountWithSources disassemblyCs = disassemblyF.join();
+        CountWithSources oilCs = oilF.join();
+        CountWithSources comprehensiveCs = comprehensiveF.join();
+        double totalTonnage = tonnageF.join();
+        AmountWithSources salesCs = salesF.join();
+        double totalSales = salesCs.total;
+        double calendarMonthSales = monthSalesF.join();
+        double yearSales = range.start == null
+                ? totalSales
+                : (yearView ? totalSales : sumSalesLineAmount("finished", yearStart, yearEnd));
         double monthSales = yearView ? calendarMonthSales : totalSales;
 
         List<Map<String, Object>> kpiCards = new ArrayList<>();
-        kpiCards.add(kpiWithSources("入库车辆", totalInbound, "辆",
+        kpiCards.add(kpiWithSources("入库车辆", inboundCs.total, "辆",
                 range.label + " · 过磅 " + round1(totalTonnage) + " 吨",
                 "#00b894", "scrapped-vehicle", inboundCs.bySource));
-        kpiCards.add(kpiWithSources("收货车辆", totalReceipt, "辆",
+        kpiCards.add(kpiWithSources("收货车辆", receiptCs.total, "辆",
                 range.label,
                 "#00d9ff", "receipt", receiptCs.bySource));
-        kpiCards.add(kpiWithSources("拆解车辆", totalDisassembly, "辆",
+        kpiCards.add(kpiWithSources("拆解车辆", disassemblyCs.total, "辆",
                 range.label,
                 "#6c5ce7", "disassembly", disassemblyCs.bySource));
         Map<String, Object> salesKpi = kpiWithSources("销售金额", roundWan(totalSales), "万元",
@@ -230,25 +257,24 @@ public class JdyDashboardService {
         kpiCards.add(kpiWithSources("放油", oilCs.total, "辆",
                 range.label,
                 "#4ea1e8", "pick-top-photo", oilCs.bySource));
-        kpiCards.add(kpiWithSources("拆解", stageDisassemblyCs.total, "辆",
+        kpiCards.add(kpiWithSources("拆解", disassemblyCs.total, "辆",
                 range.label,
-                "#6ec6ff", "disassembly", stageDisassemblyCs.bySource));
+                "#6ec6ff", "disassembly", disassemblyCs.bySource));
         kpiCards.add(kpiWithSources("综合拆解", comprehensiveCs.total, "辆",
                 range.label,
                 "#9ec0e6", "comprehensive-disassembly", comprehensiveCs.bySource));
 
-        List<Map<String, Object>> productionTrend = buildProductionTrendFast(range, 8);
+        List<Map<String, Object>> productionTrend = productionTrendF.join();
         Map<String, Object> productionSummary = buildProductionSummaryLite(productionTrend, totalTonnage);
-        List<Map<String, Object>> staffRankingMonth = buildStaffRanking(monthStart, monthEnd);
-        List<Map<String, Object>> staffRankingYear = buildStaffRanking(
-                compareStart == null ? null : yearStart,
-                compareEnd == null ? null : yearEnd);
-        Map<String, Object> sourcePeriodStats = buildSourcePeriodStats(
-                compareStart, compareEnd, primaryStart, primaryEnd);
+        List<Map<String, Object>> staffRankingMonth = staffMonthF.join();
+        List<Map<String, Object>> staffRankingYear = staffYearF.join();
+        // 「今年」视图：区间合计即本年，复用 KPI 计数，避免再扫一遍
+        Map<String, Object> sourcePeriodStats = yearView
+                ? buildSourcePeriodStatsReuse(receiptCs, inboundCs, primaryStart, primaryEnd)
+                : buildSourcePeriodStats(compareStart, compareEnd, primaryStart, primaryEnd);
         Map<String, Object> salesSummary = buildSalesSummaryLite(monthSales, yearSales, primaryStart, primaryEnd,
                 compareStart, compareEnd, salesCs.bySource);
-        Map<String, Object> partStats = buildPartSalesStats(
-                compareStart, compareEnd, primaryStart, primaryEnd);
+        Map<String, Object> partStats = partStatsF.join();
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("kpiCards", kpiCards);
@@ -261,7 +287,7 @@ public class JdyDashboardService {
         result.put("sourcePeriodStats", sourcePeriodStats);
         result.put("salesSummary", salesSummary);
         result.put("partStats", partStats);
-        result.put("salesTrend", buildSalesTrendFast(range, 8));
+        result.put("salesTrend", salesTrendF.join());
         result.put("activities", new ArrayList<>());
         result.put("year", y);
         result.put("rangeLabel", range.label);
@@ -271,7 +297,7 @@ public class JdyDashboardService {
         long localRows = estimateLocalDataCount();
         result.put("localDataCount", localRows);
         result.put("jdyStatus", liteLocalStatus(localRows));
-        putCachedDashboard(cacheKey, result);
+        putCachedDashboard(cacheKey, result, range.start == null);
         return result;
     }
 
@@ -449,11 +475,10 @@ public class JdyDashboardService {
         if (!StringUtils.hasText(entryId)) {
             return map;
         }
-        String sql = "SELECT DATE_FORMAT(COALESCE(submit_date, DATE(SUBSTRING(jdy_create_time,1,10))),'%Y-%m') AS ym, "
-                + "COUNT(*) AS cnt FROM jdy_form_data WHERE entry_id = ? "
-                + "AND COALESCE(submit_date, DATE(SUBSTRING(jdy_create_time,1,10))) >= ? "
-                + "AND COALESCE(submit_date, DATE(SUBSTRING(jdy_create_time,1,10))) < ? "
-                + "GROUP BY DATE_FORMAT(COALESCE(submit_date, DATE(SUBSTRING(jdy_create_time,1,10))),'%Y-%m')";
+        // 使用 submit_date 走 (entry_id, submit_date) 索引，避免 COALESCE 表达式扫表
+        String sql = "SELECT LEFT(submit_date, 7) AS ym, COUNT(*) AS cnt FROM jdy_form_data "
+                + "WHERE entry_id = ? AND submit_date >= ? AND submit_date < ? "
+                + "GROUP BY LEFT(submit_date, 7)";
         for (Map<String, Object> row : jdbcTemplate.queryForList(sql, entryId,
                 DATE_FMT.format(start), DATE_FMT.format(endExclusive))) {
             map.put(String.valueOf(row.get("ym")), ((Number) row.get("cnt")).longValue());
@@ -467,12 +492,10 @@ public class JdyDashboardService {
         if (!StringUtils.hasText(entryId)) {
             return map;
         }
-        String sql = "SELECT DATE_FORMAT(COALESCE(submit_date, DATE(SUBSTRING(jdy_create_time,1,10))),'%Y-%m') AS ym, "
+        String sql = "SELECT LEFT(submit_date, 7) AS ym, "
                 + "COALESCE(SUM(CAST(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(raw_data,'$.tonnage')),'') AS DECIMAL(18,4))),0) AS w "
-                + "FROM jdy_form_data WHERE entry_id = ? "
-                + "AND COALESCE(submit_date, DATE(SUBSTRING(jdy_create_time,1,10))) >= ? "
-                + "AND COALESCE(submit_date, DATE(SUBSTRING(jdy_create_time,1,10))) < ? "
-                + "GROUP BY DATE_FORMAT(COALESCE(submit_date, DATE(SUBSTRING(jdy_create_time,1,10))),'%Y-%m')";
+                + "FROM jdy_form_data WHERE entry_id = ? AND submit_date >= ? AND submit_date < ? "
+                + "GROUP BY LEFT(submit_date, 7)";
         for (Map<String, Object> row : jdbcTemplate.queryForList(sql, entryId,
                 DATE_FMT.format(start), DATE_FMT.format(endExclusive))) {
             map.put(String.valueOf(row.get("ym")), toDouble(row.get("w")));
@@ -499,7 +522,25 @@ public class JdyDashboardService {
     }
 
     private void putCachedDashboard(String key, Map<String, Object> payload) {
-        dashboardCache.put(key, new CachedDashboard(payload, System.currentTimeMillis() + DASHBOARD_CACHE_TTL_MS));
+        putCachedDashboard(key, payload, false);
+    }
+
+    private void putCachedDashboard(String key, Map<String, Object> payload, boolean allRange) {
+        long ttl = allRange ? DASHBOARD_CACHE_TTL_ALL_MS : DASHBOARD_CACHE_TTL_MS;
+        dashboardCache.put(key, new CachedDashboard(payload, System.currentTimeMillis() + ttl));
+    }
+
+    /**
+     * 日期条件走 submit_date 列，命中 (entry_id, submit_date) 索引。
+     * submit_date 为 YYYY-MM-DD 字符串，可直接按字典序比较。
+     */
+    private void appendSubmitDateRange(StringBuilder sql, List<Object> args, LocalDate start, LocalDate end) {
+        if (start == null || end == null) {
+            return;
+        }
+        sql.append(" AND submit_date >= ? AND submit_date < ?");
+        args.add(DATE_FMT.format(start));
+        args.add(DATE_FMT.format(end));
     }
 
     private static final class CachedDashboard {
@@ -512,6 +553,9 @@ public class JdyDashboardService {
         }
     }
 
+    /**
+     * 解析大屏时间范围。默认（无参数）= 自然年「今年」，仅 start/end 为 all 时查全量。
+     */
     private DateRange resolveDashboardRange(Integer year, String startDate, String endDate) {
         if ("all".equalsIgnoreCase(trimToEmpty(startDate))
                 || "all".equalsIgnoreCase(trimToEmpty(endDate))) {
@@ -526,10 +570,11 @@ public class JdyDashboardService {
                 return new DateRange(start, endExclusive, endInclusive.getYear(), formatRangeLabel(start, endInclusive));
             }
         }
+        // 默认最多查今年，避免无筛选时扫历史全表
         int y = year == null ? LocalDate.now(ZONE).getYear() : year;
         LocalDate yearStart = LocalDate.of(y, 1, 1);
         LocalDate yearEnd = yearStart.plusYears(1);
-        return new DateRange(yearStart, yearEnd, y, y + "年");
+        return new DateRange(yearStart, yearEnd, y, "今年");
     }
 
     private static String trimToEmpty(String value) {
@@ -624,12 +669,7 @@ public class JdyDashboardService {
             sql.append(" AND app_id = ?");
             args.add(appId);
         }
-        if (start != null && end != null) {
-            sql.append(" AND COALESCE(submit_date, DATE(SUBSTRING(jdy_create_time, 1, 10))) >= ?");
-            sql.append(" AND COALESCE(submit_date, DATE(SUBSTRING(jdy_create_time, 1, 10))) < ?");
-            args.add(DATE_FMT.format(start));
-            args.add(DATE_FMT.format(end));
-        }
+        appendSubmitDateRange(sql, args, start, end);
         Long value = jdbcTemplate.queryForObject(sql.toString(), Long.class, args.toArray());
         return value == null ? 0L : value;
     }
@@ -663,12 +703,7 @@ public class JdyDashboardService {
                         + "FROM jdy_form_data WHERE entry_id = ?");
         List<Object> args = new ArrayList<>();
         args.add(entryId);
-        if (start != null && end != null) {
-            sql.append(" AND COALESCE(submit_date, DATE(SUBSTRING(jdy_create_time, 1, 10))) >= ?");
-            sql.append(" AND COALESCE(submit_date, DATE(SUBSTRING(jdy_create_time, 1, 10))) < ?");
-            args.add(DATE_FMT.format(start));
-            args.add(DATE_FMT.format(end));
-        }
+        appendSubmitDateRange(sql, args, start, end);
         Double value = jdbcTemplate.queryForObject(sql.toString(), Double.class, args.toArray());
         return value == null ? 0 : value;
     }
@@ -683,12 +718,7 @@ public class JdyDashboardService {
                         + "FROM jdy_form_data WHERE entry_id = ?");
         List<Object> args = new ArrayList<>();
         args.add(entryId);
-        if (start != null && end != null) {
-            sql.append(" AND COALESCE(submit_date, DATE(SUBSTRING(jdy_create_time, 1, 10))) >= ?");
-            sql.append(" AND COALESCE(submit_date, DATE(SUBSTRING(jdy_create_time, 1, 10))) < ?");
-            args.add(DATE_FMT.format(start));
-            args.add(DATE_FMT.format(end));
-        }
+        appendSubmitDateRange(sql, args, start, end);
         Double value = jdbcTemplate.queryForObject(sql.toString(), Double.class, args.toArray());
         return value == null ? 0 : value;
     }
@@ -866,12 +896,23 @@ public class JdyDashboardService {
         return sumLedgerAmountDetailed(start, end).total;
     }
 
-    /** 成品销售：走 v_sales_line（与成品销售统计页同源）。 */
+    /** 成品销售：走 v_sales_line（与成品销售统计页同源）。按 app_id 一次 GROUP BY，避免 N+1。 */
     private AmountWithSources sumLedgerAmountDetailed(LocalDate start, LocalDate end) {
+        StringBuilder sql = new StringBuilder(
+                "SELECT app_id, COALESCE(SUM(total_price),0) AS amount FROM v_sales_line WHERE sales_type = 'finished'");
+        List<Object> args = new ArrayList<>();
+        appendSalesBizDate(sql, args, start, end);
+        sql.append(" GROUP BY app_id");
+        Map<String, Double> byApp = new HashMap<>();
+        double total = 0;
+        for (Map<String, Object> row : jdbcTemplate.queryForList(sql.toString(), args.toArray())) {
+            double amount = toDouble(row.get("amount"));
+            byApp.put(String.valueOf(row.get("app_id")), amount);
+            total += amount;
+        }
         List<Map<String, Object>> bySource = new ArrayList<>();
-        double total = sumSalesLineAmount("finished", start, end);
         for (JdyBusinessForms.AppSource source : JdyBusinessForms.dashboardSources()) {
-            double sum = sumSalesLineAmountByApp("finished", source.getAppId(), start, end);
+            double sum = byApp.getOrDefault(source.getAppId(), 0.0);
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("source", source.getLabel());
             item.put("code", source.getCode());
@@ -936,6 +977,18 @@ public class JdyDashboardService {
         CountWithSources inboundYear = countBizDetailed("scrapped-vehicle", yearStart, yearEnd);
         CountWithSources inboundMonth = countBizDetailed("scrapped-vehicle", monthStart, monthEnd);
 
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("receipt", periodBySource(receiptYear, receiptMonth));
+        result.put("inbound", periodBySource(inboundYear, inboundMonth));
+        return result;
+    }
+
+    /** 「今年」视图复用 KPI 本年计数，只补查本月。 */
+    private Map<String, Object> buildSourcePeriodStatsReuse(CountWithSources receiptYear,
+                                                            CountWithSources inboundYear,
+                                                            LocalDate monthStart, LocalDate monthEnd) {
+        CountWithSources receiptMonth = countBizDetailed("receipt", monthStart, monthEnd);
+        CountWithSources inboundMonth = countBizDetailed("scrapped-vehicle", monthStart, monthEnd);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("receipt", periodBySource(receiptYear, receiptMonth));
         result.put("inbound", periodBySource(inboundYear, inboundMonth));
@@ -1404,12 +1457,7 @@ public class JdyDashboardService {
                         + "AND JSON_UNQUOTE(JSON_EXTRACT(raw_data,'$.salesperson')) NOT IN ('','null')");
         List<Object> args = new ArrayList<>();
         args.add(entryId);
-        if (start != null && end != null) {
-            sql.append(" AND COALESCE(submit_date, DATE(SUBSTRING(jdy_create_time, 1, 10))) >= ?");
-            sql.append(" AND COALESCE(submit_date, DATE(SUBSTRING(jdy_create_time, 1, 10))) < ?");
-            args.add(DATE_FMT.format(start));
-            args.add(DATE_FMT.format(end));
-        }
+        appendSubmitDateRange(sql, args, start, end);
         sql.append(" GROUP BY TRIM(JSON_UNQUOTE(JSON_EXTRACT(raw_data,'$.salesperson'))) "
                 + "ORDER BY cnt DESC LIMIT 6");
         List<Map<String, Object>> rows = jdbcTemplate.queryForList(sql.toString(), args.toArray());

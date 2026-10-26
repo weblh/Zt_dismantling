@@ -8,9 +8,11 @@ import com.zuantan.dismantling.entity.SysMenu;
 import com.zuantan.dismantling.entity.SysRole;
 import com.zuantan.dismantling.entity.SysRoleMenu;
 import com.zuantan.dismantling.entity.SysUser;
+import com.zuantan.dismantling.entity.SysUserMenu;
 import com.zuantan.dismantling.mapper.SysMenuMapper;
 import com.zuantan.dismantling.mapper.SysRoleMapper;
 import com.zuantan.dismantling.mapper.SysRoleMenuMapper;
+import com.zuantan.dismantling.mapper.SysUserMenuMapper;
 import com.zuantan.dismantling.util.AppPermissionUtil;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
@@ -30,15 +32,18 @@ public class MenuService {
     private final SysMenuMapper menuMapper;
     private final SysRoleMapper roleMapper;
     private final SysRoleMenuMapper roleMenuMapper;
+    private final SysUserMenuMapper userMenuMapper;
     private final AuthService authService;
 
     public MenuService(SysMenuMapper menuMapper,
                        SysRoleMapper roleMapper,
                        SysRoleMenuMapper roleMenuMapper,
+                       SysUserMenuMapper userMenuMapper,
                        AuthService authService) {
         this.menuMapper = menuMapper;
         this.roleMapper = roleMapper;
         this.roleMenuMapper = roleMenuMapper;
+        this.userMenuMapper = userMenuMapper;
         this.authService = authService;
     }
 
@@ -53,7 +58,7 @@ public class MenuService {
         return buildTree(menuMapper.selectList(q));
     }
 
-    /** 当前登录用户可见菜单树（超管全部；其他角色按 sys_role_menu） */
+    /** 当前登录用户可见菜单树（超管全部；有 sys_user_menu 则按用户；否则按角色 sys_role_menu） */
     public List<MenuVO> listMyMenus(Long userId) {
         ensureDictMenu();
         SysUser user = authService.requireUser(userId);
@@ -63,7 +68,7 @@ public class MenuService {
                     .filter(m -> m != null)
                     .collect(Collectors.toList());
         }
-        Set<Long> allowed = resolveMenuIdsByRoleCode(user.getRole());
+        Set<Long> allowed = resolveMenuIdsForUser(user);
         if (allowed.isEmpty()) {
             return new ArrayList<>();
         }
@@ -88,6 +93,22 @@ public class MenuService {
                 .map(this::filterVisible)
                 .filter(m -> m != null)
                 .collect(Collectors.toList());
+    }
+
+    /** 用户级菜单优先；无记录时回退角色菜单。 */
+    public Set<Long> resolveMenuIdsForUser(SysUser user) {
+        if (user == null || user.getId() == null) {
+            return new HashSet<>();
+        }
+        Set<Long> userMenus = userMenuMapper.selectList(new LambdaQueryWrapper<SysUserMenu>()
+                        .eq(SysUserMenu::getUserId, user.getId()))
+                .stream()
+                .map(SysUserMenu::getMenuId)
+                .collect(Collectors.toSet());
+        if (!userMenus.isEmpty()) {
+            return userMenus;
+        }
+        return resolveMenuIdsByRoleCode(user.getRole());
     }
 
     /** 路由守卫：allowed + 全库受保护 path */
@@ -126,6 +147,7 @@ public class MenuService {
             throw new RuntimeException("请先删除子菜单");
         }
         roleMenuMapper.delete(new LambdaQueryWrapper<SysRoleMenu>().eq(SysRoleMenu::getMenuId, id));
+        userMenuMapper.delete(new LambdaQueryWrapper<SysUserMenu>().eq(SysUserMenu::getMenuId, id));
         menuMapper.deleteById(id);
     }
 

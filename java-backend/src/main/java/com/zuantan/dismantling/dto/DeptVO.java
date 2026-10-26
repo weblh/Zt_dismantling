@@ -12,6 +12,7 @@ public class DeptVO {
     private Long dingtalkParentId;
     private Integer sortOrder;
     private Integer status;
+    private Long leaderUserId;
     private List<DeptVO> children = new ArrayList<>();
 
     /** Select 选项：value 用部门名称（兼容业务表单） */
@@ -108,6 +109,14 @@ public class DeptVO {
 
     public void setStatus(Integer status) {
         this.status = status;
+    }
+
+    public Long getLeaderUserId() {
+        return leaderUserId;
+    }
+
+    public void setLeaderUserId(Long leaderUserId) {
+        this.leaderUserId = leaderUserId;
     }
 
     public List<DeptVO> getChildren() {

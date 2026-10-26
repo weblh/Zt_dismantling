@@ -124,6 +124,9 @@ kingdee:
       part-income-credit-account: 6001.02
       residual-fee-debit-account: 1403.03.01
       residual-fee-voucher-group: 转
+      residual-fee-unit-number: T
+      residual-fee-unit-name: 吨
+      residual-fee-qty: "0"
       transfer-bank-debit-account-map:
         "[晋商]": "1002.14"
       currency-id: PRE001

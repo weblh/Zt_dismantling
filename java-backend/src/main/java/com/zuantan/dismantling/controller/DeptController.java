@@ -5,7 +5,9 @@ import com.zuantan.dismantling.dto.DeptVO;
 import com.zuantan.dismantling.dto.OrgSyncResult;
 import com.zuantan.dismantling.service.DeptService;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -47,6 +49,21 @@ public class DeptController {
         try {
             Long userId = (Long) request.getAttribute("userId");
             return Result.success(deptService.syncFromDingTalk(userId, syncUsers));
+        } catch (RuntimeException e) {
+            return Result.error(e.getMessage());
+        }
+    }
+
+    /** 设置部门负责人（超管）。传 leaderUserId 为空则清空。 */
+    @PutMapping("/{deptId}/leader")
+    public Result<Void> setLeader(
+            @PathVariable Long deptId,
+            @RequestParam(required = false) Long leaderUserId,
+            HttpServletRequest request) {
+        try {
+            Long userId = (Long) request.getAttribute("userId");
+            deptService.setLeader(userId, deptId, leaderUserId);
+            return Result.success(null);
         } catch (RuntimeException e) {
             return Result.error(e.getMessage());
         }

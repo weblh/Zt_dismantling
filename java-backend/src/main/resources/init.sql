@@ -48,7 +48,10 @@ INSERT IGNORE INTO dingtalk_form_config (form_id, form_name, status, description
 VALUES ('PROC-0489BF13-C81F-475C-A9AD-5DA75723C2BD', '费用报销流程（工商银行）', 1, '钉钉费用报销审批表单');
 
 INSERT IGNORE INTO dingtalk_form_config (form_id, form_name, status, description)
-VALUES ('PROC-7CE13F4F-CCE0-4D21-9288-907C82977140', '资金使用申请（工商银行）', 1, '钉钉资金使用申请审批表单');
+VALUES ('PROC-7CE13F4F-CCE0-4D21-9288-907C82977140', '资金使用申请（工商银行）', 1, '钉钉资金使用申请审批表单（工商银行）');
+
+INSERT IGNORE INTO dingtalk_form_config (form_id, form_name, status, description)
+VALUES ('PROC-161C48B1-8511-4A5C-BE6D-C0A27A0AAF10', '散户收车付款申请（晋商银行）', 1, '钉钉散户收车付款申请审批表单（晋商银行）');
 
 CREATE TABLE IF NOT EXISTS dingtalk_approval_form (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,

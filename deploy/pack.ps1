@@ -1,13 +1,13 @@
 <#
 .SYNOPSIS
-  Build three frontends + backend and publish into apps/zt_dismantling
+  Build three frontends + backend and publish for hxgc.cc root deploy
 .DESCRIPTION
-  Default target: D:\E\nginx-1.26.3\nginx-1.26.3\apps\zt_dismantling
-  Layout:
-    apps/zt_dismantling/                 ← 收车 admin-app (base=/zt_dismantling/)
-    apps/zt_dismantling/pricing/         ← 收货议价 pricing-app
-    apps/zt_dismantling/inspection/      ← 安环巡检 inspection-app
-    apps/zt_dismantling/app/             ← jar + yml (denied by nginx)
+  Default target: D:\E\nginx-1.26.3\nginx-1.26.3\apps\hxgc
+  Layout (base=/):
+    apps/hxgc/                 ← 收车 admin-app
+    apps/hxgc/pricing/         ← 收货议价 pricing-app
+    apps/hxgc/inspection/      ← 安环巡检 inspection-app
+    apps/hxgc/app/             ← jar + yml (denied by nginx)
 .EXAMPLE
   .\deploy\pack.ps1
 .EXAMPLE
@@ -15,7 +15,7 @@
 #>
 param(
   [string]$TargetDir = '',
-  [string]$BasePath = '/zt_dismantling/',
+  [string]$BasePath = '/',
   [int]$BackendPort = 5000,
   [switch]$SkipBackend,
   [switch]$SkipFrontend
@@ -24,7 +24,7 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $Root = Split-Path -Parent $PSScriptRoot
-$DefaultTarget = 'D:\E\nginx-1.26.3\nginx-1.26.3\apps\zt_dismantling'
+$DefaultTarget = 'D:\E\nginx-1.26.3\nginx-1.26.3\apps\hxgc'
 if (-not $TargetDir) { $TargetDir = $DefaultTarget }
 
 $AppDir = Join-Path $TargetDir 'app'
@@ -33,10 +33,10 @@ $Backend = Join-Path $Root 'java-backend'
 $ProdYmlSrc = Join-Path $PSScriptRoot 'package\backend\application-prod.yml'
 
 $BaseRoot = $BasePath.TrimEnd('/')
-$ApiBase = "$BaseRoot/api"
-$ReceiptUrl = $BaseRoot
-$PricingUrl = "$BaseRoot/pricing"
-$InspectionUrl = "$BaseRoot/inspection"
+$ApiBase = if ($BaseRoot) { "$BaseRoot/api" } else { '/api' }
+$ReceiptUrl = if ($BaseRoot) { $BaseRoot } else { '/' }
+$PricingUrl = if ($BaseRoot) { "$BaseRoot/pricing" } else { '/pricing' }
+$InspectionUrl = if ($BaseRoot) { "$BaseRoot/inspection" } else { '/inspection' }
 
 $Frontends = @(
   @{
@@ -104,8 +104,13 @@ function Build-FrontendApp {
   $distIndex = Join-Path $App.Dir 'dist\index.html'
   $indexHtml = Get-Content $distIndex -Raw -ErrorAction Stop
   $baseTrim = $App.Base.TrimEnd('/')
-  if ($baseTrim -and $indexHtml -notmatch [regex]::Escape("$baseTrim/assets/")) {
-    throw "$($App.Name) build missing base path '$($App.Base)' in index.html"
+  # 根路径 base=/ 时资源为 /assets/；子路径时校验 base 前缀
+  if ($baseTrim) {
+    if ($indexHtml -notmatch [regex]::Escape("$baseTrim/assets/")) {
+      throw "$($App.Name) build missing base path '$($App.Base)' in index.html"
+    }
+  } elseif ($indexHtml -notmatch '/assets/') {
+    throw "$($App.Name) build missing /assets/ in index.html (root deploy)"
   }
 }
 
@@ -232,13 +237,14 @@ pause
 Set-Content -Path (Join-Path $TargetDir 'start-backend.bat') -Value $StartBat -Encoding ASCII
 
 Write-Host 'Done.' -ForegroundColor Green
-Write-Host "  收车:     https://www.zszy.cc$ReceiptUrl/login"
-Write-Host "  收货议价: https://www.zszy.cc$PricingUrl/login"
-Write-Host "  安环巡检: https://www.zszy.cc$InspectionUrl/login"
-Write-Host "  API:      https://www.zszy.cc$ApiBase/* -> 127.0.0.1:$BackendPort/api/*"
+$ReceiptPath = if ($ReceiptUrl -eq '/') { '/login' } else { "$ReceiptUrl/login" }
+Write-Host "  收车:     https://hxgc.cc$ReceiptPath"
+Write-Host "  收货议价: https://hxgc.cc$PricingUrl/login"
+Write-Host "  安环巡检: https://hxgc.cc$InspectionUrl/login"
+Write-Host "  API:      https://hxgc.cc$ApiBase/* -> 127.0.0.1:$BackendPort/api/*"
 Write-Host '  Service:  ZtDismantlingService'
-Write-Host '    install: apps\zt_dismantling\zt-dismantling-service.exe install'
+Write-Host '    install: apps\hxgc\zt-dismantling-service.exe install'
 Write-Host '    start:   net start ZtDismantlingService'
 Write-Host '    stop:    net stop ZtDismantlingService'
-Write-Host '    restart: apps\zt_dismantling\zt-dismantling-service.exe restart'
+Write-Host '    restart: apps\hxgc\zt-dismantling-service.exe restart'
 Write-Host '  Nginx:    nginx -s reload'

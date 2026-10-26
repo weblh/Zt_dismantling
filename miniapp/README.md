@@ -103,7 +103,7 @@ miniapp/
 ### 前端 API 地址
 
 - 开发：`.env.development` → `VITE_API_BASE_URL=http://localhost:8084/api`
-- 生产：`.env.production` → `VITE_API_BASE_URL=https://www.zszy.cc/zt_dismantling/api`
+- 生产：`.env.production` → `VITE_API_BASE_URL=https://hxgc.cc/api`
 
 ### 微信小程序 AppId
 

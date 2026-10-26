@@ -237,7 +237,10 @@ public class JdyBusinessDataService {
         int safeSize = Math.min(Math.max(pageSize, 1), 100);
         String entryId = requireEntryId(bizKey);
         Map<String, String> fieldMap = JdyBusinessForms.fieldMapOf(bizKey);
-        Map<String, String> labelToWidget = buildLabelToWidget(entryId);
+        // 回收证明控件名为英文别名（number/car_number 等），与本地字段名不一致；schema 缺失或同名标签覆盖时会整列空白
+        Map<String, String> labelToWidget = "recycle-certificate".equals(bizKey)
+                ? recycleCertificateWidgetMap()
+                : buildLabelToWidget(entryId);
 
         LambdaQueryWrapper<JdyFormData> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(JdyFormData::getEntryId, entryId);
@@ -546,9 +549,16 @@ public class JdyBusinessDataService {
         String mapped = mapFlowState(status);
         item.put("processStatus", mapped);
         if (!StringUtils.hasText(stringify(item.get("currentNode")))) {
-            item.put("currentNode", "completed".equals(mapped) ? "流程结束" : "财务审核");
+            if ("completed".equals(mapped)) {
+                item.put("currentNode", "流程结束");
+            } else if ("rejected".equals(mapped)) {
+                item.put("currentNode", "已驳回");
+            } else {
+                item.put("currentNode", "财务审核");
+            }
         }
-        if ("completed".equals(mapped) && !StringUtils.hasText(stringify(item.get("currentHandler")))) {
+        if (("completed".equals(mapped) || "rejected".equals(mapped))
+                && !StringUtils.hasText(stringify(item.get("currentHandler")))) {
             item.put("currentHandler", "");
         }
     }
@@ -566,6 +576,10 @@ public class JdyBusinessDataService {
                 || "ended".equalsIgnoreCase(text) || "completed".equalsIgnoreCase(text)
                 || "finish".equalsIgnoreCase(text) || "finished".equalsIgnoreCase(text)) {
             return "completed";
+        }
+        if (text.contains("否决") || text.contains("驳回")
+                || "rejected".equalsIgnoreCase(text) || "reject".equalsIgnoreCase(text)) {
+            return "rejected";
         }
         if ("0".equals(text) || "进行中".equals(text) || "处理中".equals(text)
                 || "processing".equalsIgnoreCase(text) || "in_progress".equalsIgnoreCase(text)) {
@@ -931,6 +945,23 @@ public class JdyBusinessDataService {
         map.put("电瓶", "battery");
         map.put("轮胎", "_widget_1753845474778");
         map.put("备注", "remark");
+        return map;
+    }
+
+    /**
+     * 手续-回收证明：与过磅验车共用英文控件别名；另有注销单/移交/回收证明等手续字段。
+     * 两个「回收证明」同名：单选状态 / 备注文本，需分开映射。
+     */
+    private Map<String, String> recycleCertificateWidgetMap() {
+        Map<String, String> map = new LinkedHashMap<>(weighingInspectionWidgetMap());
+        map.put("注销单", "_widget_1742794706692");
+        map.put("注销单备注", "_widget_1744944791609");
+        map.put("移交手续", "_widget_1742794706694");
+        map.put("移交手续备注", "_widget_1744944791610");
+        map.put("回收证明", "_widget_1742794706726");
+        map.put("回收证明状态", "_widget_1742794706726");
+        map.put("回收证明编号", "_widget_1744944791611");
+        map.put("回收证明备注", "_widget_1744944791611");
         return map;
     }
 
