@@ -662,6 +662,40 @@ public class KingdeeVoucherQueryService {
         }
     }
 
+    public String findVoucherGroupNameByNumber(String kingdeeUrl, String sessionId, String groupNumber) {
+        if (groupNumber == null || groupNumber.trim().isEmpty()) {
+            return null;
+        }
+        try {
+            JSONObject data = new JSONObject();
+            data.put("FormId", "BD_VOUCHERGROUP");
+            data.put("FieldKeys", "FNumber,FName");
+            data.put("FilterString", "FNumber = '" + escapeFilterValue(groupNumber.trim()) + "'");
+            data.put("Limit", 1);
+            data.put("StartRow", 0);
+            data.put("TopRowCount", 0);
+            JSONObject requestBody = new JSONObject();
+            requestBody.put("data", data);
+            String responseBody = executePostRequest(
+                    kingdeeUrl + EXECUTE_BILL_QUERY_PATH, sessionId, requestBody.toJSONString());
+            if (isErrorResponse(responseBody)) {
+                return null;
+            }
+            JSONArray outerArray = JSON.parseArray(responseBody);
+            if (outerArray == null || outerArray.isEmpty()) {
+                return null;
+            }
+            Object firstElement = outerArray.get(0);
+            if (firstElement instanceof JSONArray) {
+                JSONArray row = (JSONArray) firstElement;
+                return row.size() > 1 ? row.getString(1) : null;
+            }
+            return null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     public boolean isDataConflictError(String message) {
         if (message == null || message.trim().isEmpty()) {
             return false;

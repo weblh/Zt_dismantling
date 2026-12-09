@@ -136,7 +136,7 @@ export default function H5FinishedProductLedgerPage() {
 
   return (
     <div className="h5-page h5-page--with-fab">
-      <div className="h5-tip">成品销售台账。手机可查、可同步、可快速建单；复杂字段可回电脑端补全。</div>
+      <div className="h5-tip">成品销售台账与电脑端共用同一数据。手机可查、可建单；「同步」仅拉取简道云；复杂字段可回电脑端补全。</div>
       <H5ListToolbar
         placeholder="搜索编号 / 车号 / 客户 / 品名"
         searchValue={list.searchValue}

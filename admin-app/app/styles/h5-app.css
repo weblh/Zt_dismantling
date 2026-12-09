@@ -86,6 +86,12 @@ html.is-h5 body {
   justify-content: flex-end;
 }
 
+/* 右侧收车 / 议价切换按钮，宽度随内容自适应 */
+.h5-header-side--apps {
+  width: auto;
+  max-width: 45%;
+}
+
 .h5-content {
   flex: 1;
   min-height: 0;
@@ -680,4 +686,14 @@ html.is-h5 body {
 .h5-mine__icp a {
   color: var(--h5-color-text-secondary);
   font-size: 12px;
+}
+
+.h5-mine__icp .beian-links {
+  width: 100%;
+}
+
+.h5-mine__icp .beian-links__mps img {
+  display: block;
+  width: 16px;
+  height: 16px;
 }

@@ -150,6 +150,13 @@ export interface DigitalDashboardData {
   staffRanking: StaffRankingItem[];
   staffRankingMonth?: StaffRankingItem[];
   staffRankingYear?: StaffRankingItem[];
+  /** 本月无数据回退最近月时的说明，如「2026年10月（本月本地暂无，已用最近月份）」 */
+  staffRankingMonthHint?: string;
+  /** 业务员收车排行（过磅查验.业务员） */
+  salespersonRanking?: StaffRankingItem[];
+  salespersonRankingMonth?: StaffRankingItem[];
+  salespersonRankingYear?: StaffRankingItem[];
+  salespersonRankingMonthHint?: string;
   negotiationStats?: NegotiationStats;
   sourcePeriodStats?: SourcePeriodStats;
   salesSummary?: SalesSummary;
@@ -194,6 +201,8 @@ export interface DashboardQueryParams {
   year?: number;
   startDate?: string;
   endDate?: string;
+  /** all=合屏；receipt=仅收车；pricing=仅议价 */
+  source?: 'all' | 'receipt' | 'pricing';
 }
 
 export function getDigitalDashboard(params?: DashboardQueryParams) {
@@ -211,5 +220,20 @@ export function getBusinessOverview(params?: DashboardQueryParams) {
     method: 'get',
     params,
     timeout: 180000,
+  });
+}
+
+/** 华成攒碳合屏：手动把议价库 jdy_pricing_form_data 同步到收车库 */
+export function syncPricingMirror() {
+  return request<{
+    ok?: boolean;
+    message?: string;
+    upserted?: number;
+    deletedOrphans?: number;
+    remoteRows?: number;
+  }>({
+    url: '/jdy/dashboard/sync-pricing-mirror',
+    method: 'post',
+    timeout: 300000,
   });
 }

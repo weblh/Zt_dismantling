@@ -2,16 +2,19 @@ import {
   HomeOutlined,
   AppstoreOutlined,
   ToolOutlined,
+  MessageOutlined,
   UserOutlined,
 } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import { H5_TAB_PATHS, type H5TabKey } from '@app/config/portals';
+import { isBargainApp } from '@/config/apps';
 import { withH5Prefix } from '@/utils/h5Path';
 
-const TABS: { key: H5TabKey; label: string; icon: typeof HomeOutlined }[] = [
+const ALL_TABS: { key: H5TabKey; label: string; icon: typeof HomeOutlined }[] = [
   { key: 'home', label: '首页', icon: HomeOutlined },
   { key: 'biz', label: '业务', icon: AppstoreOutlined },
   { key: 'prod', label: '生产', icon: ToolOutlined },
+  { key: 'chat', label: '聊天', icon: MessageOutlined },
   { key: 'mine', label: '我的', icon: UserOutlined },
 ];
 
@@ -21,10 +24,11 @@ type Props = {
 
 export default function H5TabBar({ active }: Props) {
   const navigate = useNavigate();
+  const tabs = isBargainApp() ? ALL_TABS.filter((t) => t.key !== 'chat') : ALL_TABS;
 
   return (
     <nav className="h5-tabbar" aria-label="底部导航">
-      {TABS.map((tab) => {
+      {tabs.map((tab) => {
         const Icon = tab.icon;
         const isActive = active === tab.key;
         return (

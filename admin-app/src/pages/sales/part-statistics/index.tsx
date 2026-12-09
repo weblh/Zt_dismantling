@@ -76,6 +76,7 @@ interface StatCardProps {
   columns: ColumnsType<StatsItem>;
   tableComponents: NonNullable<TableProps<StatsItem>['components']>;
   scrollX: number;
+  sticky?: TableProps<StatsItem>['sticky'];
 }
 
 const StatCard: React.FC<StatCardProps & { compact?: boolean }> = ({
@@ -85,6 +86,7 @@ const StatCard: React.FC<StatCardProps & { compact?: boolean }> = ({
   columns,
   tableComponents,
   scrollX,
+  sticky,
 }) => {
   const summary = calculateSummary(data);
   const hasData = data.length > 0;
@@ -104,6 +106,7 @@ const StatCard: React.FC<StatCardProps & { compact?: boolean }> = ({
         bordered
         size="small"
         scroll={{ x: scrollX }}
+        sticky={sticky}
         locale={{ emptyText: '暂无数据' }}
         footer={hasData ? () => (
           <div style={{ display: 'flex', justifyContent: 'flex-end', fontWeight: 600 }}>
@@ -186,8 +189,11 @@ export default function PartStatistics() {
     columns,
     components: tableComponents,
     scrollX,
+    sticky,
     resetColumnSettings,
-  } = useListTableConfig<StatsItem>({
+    columnVisibilityButton,
+    applyHeaderSort,
+    } = useListTableConfig<StatsItem>({
     pageKey: PAGE_LIST_KEY,
     defaultColumns,
     minScrollX: 800,
@@ -261,6 +267,7 @@ export default function PartStatistics() {
               重置列设置
             </Button>
           </Tooltip>
+          {columnVisibilityButton}
         </Space>
         <Space wrap>
           <Form form={form} layout="inline">
@@ -315,9 +322,9 @@ export default function PartStatistics() {
             />
           )}
           <div style={{ display: 'flex', flexWrap: 'wrap' }}>
-            <StatCard title="本日销售统计" data={todayRows} columns={columns} tableComponents={tableComponents} scrollX={scrollX} compact={isMobile} />
-            <StatCard title="本月销售统计" data={monthRows} columns={columns} tableComponents={tableComponents} scrollX={scrollX} compact={isMobile} />
-            <StatCard title="本年销售统计" data={yearRows} columns={columns} tableComponents={tableComponents} scrollX={scrollX} compact={isMobile} />
+            <StatCard title="本日销售统计" data={applyHeaderSort(todayRows)} columns={columns} tableComponents={tableComponents} scrollX={scrollX} sticky={sticky} compact={isMobile} />
+            <StatCard title="本月销售统计" data={applyHeaderSort(monthRows)} columns={columns} tableComponents={tableComponents} scrollX={scrollX} sticky={sticky} compact={isMobile} />
+            <StatCard title="本年销售统计" data={applyHeaderSort(yearRows)} columns={columns} tableComponents={tableComponents} scrollX={scrollX} sticky={sticky} compact={isMobile} />
           </div>
         </div>
       </Spin>

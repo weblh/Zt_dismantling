@@ -84,8 +84,10 @@ function isSettled(row: LinkedBizRow) {
 }
 
 function hasUnitPrice(row: LinkedBizRow) {
-  const n = Number(String(row.unitPrice ?? '').replace(/,/g, '').trim());
-  return Number.isFinite(n) && n > 0;
+  // 已填单价即可（含 0）；空/未划价排除
+  if (row.unitPrice == null || row.unitPrice === '') return false;
+  const n = Number(String(row.unitPrice).replace(/,/g, '').trim());
+  return Number.isFinite(n);
 }
 
 async function loadSource(
@@ -342,7 +344,9 @@ function BizLinkSourceTable({
     components: tableComponents,
     scrollX,
     resetColumnSettings,
-  } = useListTableConfig<LinkedBizRow>({
+    columnVisibilityButton,
+    applyHeaderSort,
+    } = useListTableConfig<LinkedBizRow>({
     pageKey: `biz-link.${sourceKey}`,
     defaultColumns,
     minScrollX: 1200,
@@ -364,17 +368,18 @@ function BizLinkSourceTable({
           </Button>
         </Tooltip>
       </div>
-      <Table
+      {columnVisibilityButton}
+          <Table
         rowKey="id"
         size="small"
         loading={loading}
-        dataSource={dataSource}
+        dataSource={applyHeaderSort(dataSource)}
         columns={columns}
         components={tableComponents}
         locale={{
           emptyText:
             settlementStatusFilter === 'unsettled' && requireUnitPrice
-              ? '暂无可选数据：需未结账且已填写单价（请先在业务结账编辑并保存单价）'
+              ? '暂无可选数据：需未结账且已填写单价（含 0；空表示未划价，请先在业务结账保存）'
               : settlementStatusFilter === 'unsettled'
                 ? '暂无未结账数据，请先在「业务结账」同步或确认存在未结账记录'
                 : '暂无数据',

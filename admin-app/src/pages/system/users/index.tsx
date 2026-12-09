@@ -282,8 +282,11 @@ function SystemUsersPageInner() {
     columns,
     components: tableComponents,
     scrollX,
+    sticky,
     resetColumnSettings,
-  } = useListTableConfig<UserInfo>({
+    columnVisibilityButton,
+    applyHeaderSort,
+    } = useListTableConfig<UserInfo>({
     pageKey: PAGE_LIST_KEY,
     defaultColumns,
     minScrollX: isMobile ? 720 : 1100,
@@ -342,13 +345,15 @@ function SystemUsersPageInner() {
       ) : null}
 
       <Card size="small" styles={{ body: { padding: isMobile ? 8 : 16 } }}>
-        <Table
+        {columnVisibilityButton}
+          <Table
           rowKey="id"
           loading={loading}
           dataSource={users}
           columns={columns}
           components={tableComponents}
           scroll={{ x: scrollX }}
+          sticky={sticky}
           locale={{ emptyText: loadError ? '加载失败' : '暂无用户' }}
           pagination={{
             size: isMobile ? 'small' : 'middle',

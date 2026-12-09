@@ -3,10 +3,11 @@ import {
   getLocalBizRows,
   addLocalBizRow,
   upsertLocalBizRow,
-  deleteLocalBizRows,
+  flushBizLocalServerSync,
   formatBizDateTime,
   hydrateLocalBizRowsFromServer,
 } from '@/utils/localBizStore';
+import { moveBizRowsToRecycleBin } from '@/utils/bizSoftDelete';
 import { getStoredUser } from '@/config/apps';
 import type { DataScope } from '@/components/DataScopeDropdown';
 
@@ -91,7 +92,7 @@ export function useBizDataWithLocal<T extends { id: number }>(
   };
 
   const appendLocal = useCallback(
-    (row: Omit<T, 'id'> & Partial<Pick<T, 'id'>>) => {
+    async (row: Omit<T, 'id'> & Partial<Pick<T, 'id'>>) => {
       const user = getStoredUser();
       const now = formatBizDateTime();
       const withMeta = {
@@ -102,22 +103,27 @@ export function useBizDataWithLocal<T extends { id: number }>(
         deptIds: (row as Record<string, unknown>).deptIds || user.deptIds || '',
         department: (row as Record<string, unknown>).department || user.department || '',
       } as Omit<T, 'id'> & Partial<Pick<T, 'id'>>;
-      addLocalBizRow<T>(bizKey, withMeta);
-      fetchData();
+      const saved = addLocalBizRow<T>(bizKey, withMeta);
+      await flushBizLocalServerSync(bizKey, [saved]);
+      await fetchData();
+      return saved;
     },
     [bizKey, fetchData],
   );
 
   const removeLocal = useCallback(
-    (ids: number[]) => {
-      deleteLocalBizRows(bizKey, ids);
-      fetchData();
+    async (ids: number[]) => {
+      const idSet = new Set(ids.map(String));
+      const rows = getLocalBizRows<T>(bizKey).filter((r) => idSet.has(String(r.id)));
+      const payload = rows.length ? rows : ids.map((id) => ({ id } as T));
+      await moveBizRowsToRecycleBin(bizKey, payload);
+      await fetchData();
     },
     [bizKey, fetchData],
   );
 
   const upsertLocal = useCallback(
-    (row: T) => {
+    async (row: T) => {
       const user = getStoredUser();
       const now = formatBizDateTime();
       const prev = row as Record<string, unknown>;
@@ -126,8 +132,10 @@ export function useBizDataWithLocal<T extends { id: number }>(
         updateTime: now,
         submitter: prev.submitter || user.nickname || user.username || '系统',
       } as T;
-      upsertLocalBizRow<T>(bizKey, withMeta);
-      fetchData();
+      const saved = upsertLocalBizRow<T>(bizKey, withMeta);
+      await flushBizLocalServerSync(bizKey, [saved]);
+      await fetchData();
+      return saved;
     },
     [bizKey, fetchData],
   );

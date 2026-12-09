@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeftOutlined,
@@ -14,15 +14,61 @@ import FinishedProductApprovalDetailDrawer, {
 import PartApprovalDetailDrawer, {
   type PartApprovalDetailRecord,
 } from '@/components/PartApprovalDetailDrawer';
+import BusinessJdySyncButtons from '@/components/BusinessJdySyncButtons';
+import {
+  syncJdyFinishedProductApproval,
+  syncJdyPartApproval,
+  syncJdyPaymentApplication,
+  type JdyBusinessSyncMode,
+  type JdySyncResult,
+} from '@/api/jdy';
 import { useWorkbenchFlows } from '../useWorkbenchFlows';
 import {
+  FLOW_FORMS,
   LAUNCH_CARDS,
   isCompletedStatus,
   isRejectedStatus,
   type FlowTabKey,
+  type WorkbenchBizKey,
   type WorkbenchFlowItem,
 } from '../types';
 import '../workbench.css';
+
+const FLOW_SYNC_FNS: Record<
+  WorkbenchBizKey,
+  (mode?: JdyBusinessSyncMode) => Promise<{ data?: JdySyncResult }>
+> = {
+  'payment-application': syncJdyPaymentApplication,
+  'finished-product-approval': syncJdyFinishedProductApproval,
+  'part-approval': syncJdyPartApproval,
+};
+
+async function syncWorkbenchFlows(
+  mode: JdyBusinessSyncMode = 'auto',
+  formName?: string | null,
+): Promise<{ data?: JdySyncResult }> {
+  const targets = formName
+    ? FLOW_FORMS.filter((f) => f.formName === formName)
+    : FLOW_FORMS;
+  const forms = targets.length > 0 ? targets : FLOW_FORMS;
+  const results = await Promise.all(forms.map((f) => FLOW_SYNC_FNS[f.bizKey](mode)));
+  const upsertedRows = results.reduce((sum, r) => sum + (r.data?.upsertedRows || 0), 0);
+  const successForms = results.reduce((sum, r) => sum + (r.data?.successForms ?? 1), 0);
+  const failedForms = results.reduce((sum, r) => sum + (r.data?.failedForms || 0), 0);
+  const scope = formName || '付款申请 / 成品销售审批 / 配件销售审批';
+  return {
+    data: {
+      formCount: forms.length,
+      successForms,
+      failedForms,
+      upsertedRows,
+      message:
+        mode === 'full'
+          ? `全量同步成功（${scope}，共 ${upsertedRows} 条）`
+          : `同步成功（${scope}，共 ${upsertedRows} 条）`,
+    },
+  };
+}
 
 const SIDE_TABS: { key: FlowTabKey; label: string }[] = [
   { key: 'todo', label: '我的待办' },
@@ -65,6 +111,11 @@ export default function WorkbenchFlow() {
   const [keyword, setKeyword] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [detailItem, setDetailItem] = useState<WorkbenchFlowItem | null>(null);
+
+  const handleFlowSync = useCallback(
+    (mode: JdyBusinessSyncMode = 'auto') => syncWorkbenchFlows(mode, formFilter || null),
+    [formFilter],
+  );
 
   const setTab = (next: FlowTabKey) => {
     if (next === 'delegate') {
@@ -264,7 +315,7 @@ export default function WorkbenchFlow() {
                   })}
                 </div>
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                 <Input
                   allowClear
                   prefix={<SearchOutlined />}
@@ -279,6 +330,7 @@ export default function WorkbenchFlow() {
                 <span style={{ color: '#8c8c8c', fontSize: 13, cursor: 'default' }}>
                   <SortAscendingOutlined /> 排序
                 </span>
+                <BusinessJdySyncButtons syncFn={handleFlowSync} onSynced={() => void reload()} />
                 <a onClick={() => reload()} style={{ fontSize: 13 }}>
                   刷新
                 </a>
@@ -335,18 +387,27 @@ export default function WorkbenchFlow() {
         record={paymentRecord}
         onClose={() => setDetailItem(null)}
         autoShowProcess
+        onProcessUpdated={() => {
+          void reload();
+        }}
       />
       <FinishedProductApprovalDetailDrawer
         open={!!finishedRecord}
         record={finishedRecord}
         onClose={() => setDetailItem(null)}
         autoShowProcess
+        onProcessUpdated={() => {
+          void reload();
+        }}
       />
       <PartApprovalDetailDrawer
         open={!!partRecord}
         record={partRecord}
         onClose={() => setDetailItem(null)}
         autoShowProcess
+        onProcessUpdated={() => {
+          void reload();
+        }}
       />
     </div>
   );

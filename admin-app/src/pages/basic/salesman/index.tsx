@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+﻿import React, { useCallback, useMemo, useState } from 'react';
 import { Table, Button, Space, Input, Modal, Form, message, Tooltip } from 'antd';
 import {
   PlusOutlined, ExportOutlined, ImportOutlined, DeleteOutlined,
@@ -9,11 +9,15 @@ import {
   listSalesmen,
   createSalesman,
   updateSalesman,
-  removeSalesmen,
   type SalesmanRecord,
 } from '@/utils/dictStore';
 import { useBasicDictHydrate } from '@/hooks/useBasicDictHydrate';
 import BasicJdySyncButton from '@/components/BasicJdySyncButton';
+import {
+  createBasicDictItem,
+  deleteBasicDictRows,
+  updateBasicDictItem,
+} from '@/utils/basicDictOps';
 import BizExcelImportModal from '@/components/BizExcelImportModal';
 import BasicFuzzyFilter, {
   filterBasicRows,
@@ -24,6 +28,7 @@ import { withMobilePagination } from '@/utils/mobileUi';
 import { useListTableConfig } from '@/hooks/useListTableConfig';
 import { getPageListConfig, setPageSearchFieldKeys } from '@/utils/listUiConfig';
 import { type ExcelColumn, type ImportMode, exportListRows } from '@/utils/excelIo';
+import type { FieldFilterOp } from '@/utils/fieldFilterOps';
 
 const PAGE_LIST_KEY = 'basic.salesman';
 
@@ -46,6 +51,7 @@ export default function Salesman() {
     const keys = getPageListConfig(PAGE_LIST_KEY).searchFieldKeys || [];
     return Object.fromEntries(keys.map((key) => [key, '']));
   });
+  const [fieldOps, setFieldOps] = useState<Record<string, FieldFilterOp>>({});
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const [modalOpen, setModalOpen] = useState(false);
   const [importModalOpen, setImportModalOpen] = useState(false);
@@ -56,10 +62,11 @@ export default function Salesman() {
 
   const dataSource = useMemo(() => {
     if (selectedFields.length > 0) {
-      return filterBasicRowsByFieldValues(rows, fieldValues, selectedFields);
+      return filterBasicRowsByFieldValues(rows, fieldValues, selectedFields, undefined, fieldOps);
     }
     return filterBasicRows(rows, searchValue, selectedFields);
-  }, [rows, searchValue, selectedFields, fieldValues]);
+  }, [rows, searchValue, selectedFields, fieldValues, fieldOps]);
+
 
   const handleExport = () => {
     exportListRows({
@@ -72,13 +79,18 @@ export default function Salesman() {
 
   const handleImportRows = async (imported: Record<string, unknown>[], _mode: ImportMode) => {
     let added = 0;
-    imported.forEach((r) => {
+    for (const r of imported) {
       const name = String(r.salesman ?? '').trim();
-      if (!name) return;
-      createSalesman(name);
-      added += 1;
-    });
-    refresh();
+      if (!name) continue;
+      try {
+        await createBasicDictItem('salesman', name);
+        added += 1;
+      } catch {
+        createSalesman(name);
+        added += 1;
+      }
+    }
+    await refresh();
     message.success(`导入完成：新增 ${added} 条`);
   };
 
@@ -96,15 +108,43 @@ export default function Salesman() {
 
   const handleOk = async () => {
     const values = await form.validateFields();
-    if (editing) {
-      updateSalesman(editing.id, values.salesman);
-      message.success('修改成功');
-    } else {
-      createSalesman(values.salesman);
-      message.success('提交成功');
+    const name = String(values.salesman || '').trim();
+    try {
+      if (editing) {
+        try {
+          await updateBasicDictItem('salesman', editing.id, name);
+        } catch {
+          updateSalesman(editing.id, name);
+        }
+        message.success('修改成功');
+      } else {
+        try {
+          await createBasicDictItem('salesman', name);
+        } catch {
+          createSalesman(name);
+        }
+        message.success('提交成功');
+      }
+      await refresh();
+      setModalOpen(false);
+    } catch (e) {
+      message.error(e instanceof Error ? e.message : '保存失败');
     }
-    refresh();
-    setModalOpen(false);
+  };
+
+  const handleDelete = async () => {
+    if (!selectedRowKeys.length) return;
+    try {
+      await deleteBasicDictRows(
+        'salesman',
+        selectedRowKeys.map((k) => Number(k)),
+      );
+      setSelectedRowKeys([]);
+      await refresh();
+      message.success('删除成功');
+    } catch {
+      message.error('删除失败');
+    }
   };
 
   const defaultColumns: ColumnsType<SalesmanRecord> = useMemo(() => [
@@ -126,11 +166,34 @@ export default function Salesman() {
     columns,
     components: tableComponents,
     scrollX,
+    sticky,
     resetColumnSettings,
-  } = useListTableConfig<SalesmanRecord>({
+    columnVisibilityButton,
+    applyHeaderSort,
+    } = useListTableConfig<SalesmanRecord>({
     pageKey: PAGE_LIST_KEY,
     defaultColumns,
     minScrollX: 720,
+  
+    headerMenu: {
+      fieldValues,
+      onFieldValuesChange: setFieldValues,
+      selectedFields,
+      onSelectedFieldsChange: (nextKeys) => {
+        setSelectedFields(nextKeys);
+        setFieldOps((prev) => {
+          const keep: Record<string, FieldFilterOp> = {};
+          nextKeys.forEach((k) => {
+            if (prev[k]) keep[k] = prev[k];
+          });
+          return keep;
+        });
+      },
+      fieldOps,
+      onFieldOpsChange: setFieldOps,
+      optionSource: dataSource,
+      excludeKeys: ['action'],
+    },
   });
 
   return (
@@ -140,7 +203,7 @@ export default function Salesman() {
           <Button type="primary" icon={<PlusOutlined />} onClick={openAdd}>添加</Button>
           <BasicJdySyncButton onSynced={refresh} />
           <Button icon={<ImportOutlined />} onClick={() => setImportModalOpen(true)}>导入</Button>
-          <Tooltip title={selectedRowKeys.length ? `导出勾选的 ${selectedRowKeys.length} 条` : '未勾选时导出当前筛选数据'}>
+          <Tooltip title={selectedRowKeys.length ? `导出勾选的 ${selectedRowKeys.length} 条` : '未勾选时导出当前筛选的全部数据'}>
             <Button icon={<ExportOutlined />} onClick={handleExport}>
               {selectedRowKeys.length ? `导出(${selectedRowKeys.length})` : '导出'}
             </Button>
@@ -148,12 +211,7 @@ export default function Salesman() {
           <Button
             icon={<DeleteOutlined />}
             disabled={!selectedRowKeys.length}
-            onClick={() => {
-              removeSalesmen(selectedRowKeys.map(Number));
-              setSelectedRowKeys([]);
-              refresh();
-              message.success('删除成功');
-            }}
+            onClick={() => void handleDelete()}
           >
             删除
           </Button>
@@ -179,6 +237,13 @@ export default function Salesman() {
             onSelectedFieldsChange={(next) => {
               setSelectedFields(next);
               setPageSearchFieldKeys(PAGE_LIST_KEY, next);
+              setFieldOps((prev) => {
+                const keep: Record<string, FieldFilterOp> = {};
+                next.forEach((k) => {
+                  if (prev[k]) keep[k] = prev[k];
+                });
+                return keep;
+              });
             }}
             fieldValues={fieldValues}
             onFieldValuesChange={setFieldValues}
@@ -187,6 +252,7 @@ export default function Salesman() {
             onRefresh={refresh}
             refreshLoading={loading}
           />
+            {columnVisibilityButton}
         </Space>
       </div>
       <div style={{ padding: isMobile ? 12 : 16 }}>
@@ -194,12 +260,13 @@ export default function Salesman() {
           rowKey="id"
           columns={columns}
           components={tableComponents}
-          dataSource={dataSource}
+          dataSource={applyHeaderSort(dataSource)}
           loading={loading}
           rowSelection={{ selectedRowKeys, onChange: setSelectedRowKeys }}
           pagination={withMobilePagination(isMobile, { pageSize: 20, showTotal: (t) => `共 ${t} 条` })}
           bordered
           scroll={{ x: scrollX }}
+          sticky={sticky}
         />
       </div>
       <Modal title={editing ? '编辑业务员' : '添加业务员'} open={modalOpen} onOk={handleOk} onCancel={() => setModalOpen(false)} destroyOnClose>

@@ -37,6 +37,18 @@ hub:
     exchange-secret: ${HUB_EXCHANGE_SECRET:gongcheng-hub-exchange-2026}
     display-username: admin
 
+# 收车合屏：每天 10:00 只读拉取议价库 jdy_pricing_form_data → 本库
+# 默认开启；议价 Profile（application-bargain.yml）强制 enabled=false
+# 账号默认跟主库（DB_USERNAME/DB_PASSWORD）；生产勿默默回退到 root
+dashboard:
+  pricing-mirror:
+    enabled: ${PRICING_MIRROR_SYNC_ENABLED:true}
+    cron: ${PRICING_MIRROR_SYNC_CRON:0 0 10 * * ?}
+    url: jdbc:mysql://${PRICING_MIRROR_DB_HOST:${DB_HOST:localhost}}:${PRICING_MIRROR_DB_PORT:${DB_PORT:3306}}/dismantling_platform_yj?useUnicode=true&characterEncoding=utf-8&useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
+    username: ${PRICING_MIRROR_DB_USERNAME:${DB_USERNAME:root}}
+    password: ${PRICING_MIRROR_DB_PASSWORD:${DB_PASSWORD:123456}}
+    batch-size: ${PRICING_MIRROR_BATCH_SIZE:500}
+
 dingtalk:
   stream:
     client-id: ${DINGTALK_CLIENT_ID:dinge2crzcy7wrhadluq}
@@ -61,12 +73,36 @@ dingtalk:
     # 工作通知仅发给该公司及子部门下已同步用户
     company-name: ${DINGTALK_NOTIFY_COMPANY:山西华成攒碳循环科技有限公司}
 
-# 地磅「上报程序」入库（替换简道云开放接口目标）
+# 地磅「上报程序」入库
 # Authorization: Bearer {inbound-api-key}
 # 兼容路径: POST /api/open/v5/app/entry/data/create
 # 简化路径: POST /api/open/weighing-sync
+# 钩子: POST /api/open/weighbridge-hook/{rk0|rk1|ck0|ck1}
+# 地磅机 config 永久指向本钩子（只改一次）；是否转发简道云由服务器开关控制，无需再改地磅机
+# 默认不转发简道云；回滚并行可设 WEIGHING_JDY_FORWARD_ENABLED=true
+# 小磅 type=√ → 收车过磅同步；type=× → 议价开放接口（bargain-inbound-url）
+# 大磅出库 ck0 → 成品销售审批；磅单号 MH* → 议价开放接口（bargain-fpa-inbound-url）
 weighing:
   inbound-api-key: ${WEIGHING_INBOUND_API_KEY:zt-weighing-inbound-change-me}
+  # 收车进程 type=× 时转发到议价过磅同步
+  bargain-inbound-url: ${WEIGHING_BARGAIN_INBOUND_URL:http://127.0.0.1:8085/bargain/api/open/weighing-sync}
+  # 收车进程大磅 MH* 出库时转发到议价成品销售审批
+  bargain-fpa-inbound-url: ${WEIGHING_BARGAIN_FPA_INBOUND_URL:http://127.0.0.1:8085/bargain/api/open/finished-product-approval}
+  # type1=后院小磅 type2=仓库大磅（现场小磅为 cztype=1 → rk1/ck1）
+  inbox-map:
+    rk0: ${WEIGHING_INBOX_RK0:type2}
+    rk1: ${WEIGHING_INBOX_RK1:type1}
+    ck0: ${WEIGHING_INBOX_CK0:type2}
+    ck1: ${WEIGHING_INBOX_CK1:type1}
+  jdy-forward:
+    enabled: ${WEIGHING_JDY_FORWARD_ENABLED:false}
+    rk0: ${WEIGHING_JDY_RK0:https://api.jiandaoyun.com/api/v1/automation/tenant/65bf2cf72657b896de5167e6/hooks/65c1cb717f6b66a20ce22899878acaadd2abaebd4fd15c061}
+    rk1: ${WEIGHING_JDY_RK1:https://api.jiandaoyun.com/api/v1/automation/tenant/65bf2cf72657b896de5167e6/hooks/65c1cb717f6b66a20ce22899878acaadd2abaebd4fd15c061}
+    ck0: ${WEIGHING_JDY_CK0:https://api.jiandaoyun.com/api/v1/automation/tenant/65bf2cf72657b896de5167e6/hooks/65c1cb717f6b6a100acb4ba0878acaadd2ab1c5aff17c21a}
+    ck1: ${WEIGHING_JDY_CK1:https://api.jiandaoyun.com/api/v1/automation/tenant/65bf2cf72657b896de5167e6/hooks/67ff16f571476a100db7fdd411e0b87f173b740ffcd05d05}
+    # 议价 hook（MH 卖货出库）；未单独配时回退 ck1
+    pricing: ${WEIGHING_JDY_PRICING:https://api.jiandaoyun.com/api/v1/automation/tenant/65bf2cf72657b896de5167e6/hooks/67ff16f571476a100db7fdd411e0b87f173b740ffcd05d05}
+    pricing-prefixes: ${WEIGHING_JDY_PRICING_PREFIXES:MH}
 
 # 简道云镜像：收车 + 议价双应用（大屏合并统计）
 jiandaoyun:
@@ -132,17 +168,22 @@ kingdee:
       bank-dimension-number: YH01
       bank-dimension-key: FDETAILID__FFLEX14
       supplier-dimension-key: FDETAILID__FFLEX4
-      repair-debit-account: 2241.02
+      # 工商：2241.01 供应商往来；2202.02 应付账款；6603.04 手续费；1122.01 收到应收
+      repair-debit-account: 2241.01
       material-debit-account: 2202.02
       tax-debit-account: 2221.16
+      bank-fee-debit-account: 6603.04
       transfer-debit-account: 1002.14
       part-income-credit-account: 6001.02
+      receivable-credit-account: 1122.01
       residual-fee-debit-account: 1403.03.01
-      residual-fee-voucher-group: 转
+      # 银行流水一律银字；转字仅台账转字号使用
+      residual-fee-voucher-group: 银
       # 与金蝶历史转字借 1403.03.01 一致：单位编码 T（吨）；勿用 ton/001
       residual-fee-unit-number: T
       residual-fee-unit-name: 吨
-      residual-fee-qty: "0"
+      # 银行流水无吨位时留空或 0：按数量=1、单价=金额写入，满足数量金额核算
+      residual-fee-qty: ""
       transfer-bank-debit-account-map:
         "[晋商]": "1002.14"
       currency-id: PRE001

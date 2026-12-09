@@ -5,6 +5,7 @@ import com.zuantan.dismantling.dto.JdyStatusResponse;
 import com.zuantan.dismantling.mapper.JdyFormDataMapper;
 import com.zuantan.dismantling.mapper.JdyPricingFormDataMapper;
 import com.zuantan.dismantling.util.JdyBusinessForms;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
@@ -23,6 +24,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 /**
@@ -75,12 +77,18 @@ public class JdyDashboardService {
     private final JdyMirrorStoreService jdyMirrorStoreService;
     private final JdbcTemplate jdbcTemplate;
 
+    /** 议价独立实例仅展示议价来源，避免与收车双应用合并统计 */
+    @Value("${jiandaoyun.primary-source:receipt}")
+    private String primarySource;
+
     /** 有日期范围时缓存 3 分钟；「全部」全表聚合更重，缓存 10 分钟 */
     private static final long DASHBOARD_CACHE_TTL_MS = 180_000L;
     private static final long DASHBOARD_CACHE_TTL_ALL_MS = 600_000L;
     private final ConcurrentHashMap<String, CachedDashboard> dashboardCache = new ConcurrentHashMap<>();
     /** 单次请求内复用已加载的业务行，避免重复全表扫描 */
     private final ThreadLocal<Map<String, List<Map<String, Object>>>> requestRowCache = new ThreadLocal<>();
+    /** all=合屏；receipt=仅收车；pricing=仅议价（含议价实例默认） */
+    private final ThreadLocal<String> dashboardScope = new ThreadLocal<>();
 
     public JdyDashboardService(JdyFormDataMapper jdyFormDataMapper,
                                JdyPricingFormDataMapper jdyPricingFormDataMapper,
@@ -117,7 +125,7 @@ public class JdyDashboardService {
             List<Map<String, Object>> rows = buildStageOverviewRows(range, monthStart, monthEnd, dayStart, dayEnd);
 
             List<Map<String, Object>> sources = new ArrayList<>();
-            for (JdyBusinessForms.AppSource source : JdyBusinessForms.dashboardSources()) {
+            for (JdyBusinessForms.AppSource source : resolveDashboardSources()) {
                 Map<String, Object> item = new LinkedHashMap<>();
                 item.put("label", source.getLabel());
                 item.put("code", source.getCode());
@@ -160,24 +168,35 @@ public class JdyDashboardService {
 
     /**
      * 数字化可视大屏：基于本地业务表（收货/入库/拆解/销售台账等）聚合。
+     *
+     * @param source all/空=合屏；receipt=仅收车；pricing=仅议价
      */
     public Map<String, Object> getDigitalDashboard(Integer year, String startDate, String endDate) {
+        return getDigitalDashboard(year, startDate, endDate, null);
+    }
+
+    public Map<String, Object> getDigitalDashboard(Integer year, String startDate, String endDate, String source) {
         DateRange range = resolveDashboardRange(year, startDate, endDate);
-        String cacheKey = dashboardCacheKey("digital", range);
+        String scope = resolveDashboardScope(source);
+        String cacheKey = dashboardCacheKey("digital", range, scope);
         Map<String, Object> cached = getCachedDashboard(cacheKey);
         if (cached != null) {
             return cached;
         }
 
         requestRowCache.set(new HashMap<>());
+        dashboardScope.set(scope);
         try {
-            return buildDigitalDashboardUncached(range, cacheKey);
+            Map<String, Object> result = buildDigitalDashboardUncached(range, cacheKey, scope);
+            result.put("scope", scope);
+            return result;
         } finally {
             requestRowCache.remove();
+            dashboardScope.remove();
         }
     }
 
-    private Map<String, Object> buildDigitalDashboardUncached(DateRange range, String cacheKey) {
+    private Map<String, Object> buildDigitalDashboardUncached(DateRange range, String cacheKey, String scope) {
         int y = range.year;
         LocalDate today = LocalDate.now(ZONE);
         LocalDate yearStart = LocalDate.of(y, 1, 1);
@@ -193,35 +212,41 @@ public class JdyDashboardService {
         LocalDate primaryStart = yearView ? monthStart : range.start;
         LocalDate primaryEnd = yearView ? monthEnd : range.endExclusive;
 
-        // 独立聚合并行执行，缩短首屏等待（拆解只计一次）
+        // 独立聚合并行执行，缩短首屏等待（拆解只计一次）；异步线程需继承 scope
         CompletableFuture<CountWithSources> receiptF =
-                CompletableFuture.supplyAsync(() -> countBizDetailed("receipt", range.start, range.endExclusive));
+                supplyScoped(scope, () -> countBizDetailed("receipt", range.start, range.endExclusive));
         CompletableFuture<CountWithSources> inboundF =
-                CompletableFuture.supplyAsync(() -> countBizDetailed("scrapped-vehicle", range.start, range.endExclusive));
+                supplyScoped(scope, () -> countBizDetailed("scrapped-vehicle", range.start, range.endExclusive));
         CompletableFuture<CountWithSources> disassemblyF =
-                CompletableFuture.supplyAsync(() -> countBizDetailed("disassembly", range.start, range.endExclusive));
+                supplyScoped(scope, () -> countBizDetailed("disassembly", range.start, range.endExclusive));
         CompletableFuture<CountWithSources> oilF =
-                CompletableFuture.supplyAsync(() -> countBizDetailed("pick-top-photo", range.start, range.endExclusive));
+                supplyScoped(scope, () -> countBizDetailed("pick-top-photo", range.start, range.endExclusive));
         CompletableFuture<CountWithSources> comprehensiveF =
-                CompletableFuture.supplyAsync(() -> countBizDetailed("comprehensive-disassembly", range.start, range.endExclusive));
+                supplyScoped(scope, () -> countBizDetailed("comprehensive-disassembly", range.start, range.endExclusive));
         CompletableFuture<Double> tonnageF =
-                CompletableFuture.supplyAsync(() -> sumTonnage(range.start, range.endExclusive));
+                supplyScoped(scope, () -> sumTonnage(range.start, range.endExclusive));
         CompletableFuture<AmountWithSources> salesF =
-                CompletableFuture.supplyAsync(() -> sumLedgerAmountDetailed(range.start, range.endExclusive));
+                supplyScoped(scope, () -> sumLedgerAmountDetailed(range.start, range.endExclusive));
         CompletableFuture<Double> monthSalesF =
-                CompletableFuture.supplyAsync(() -> sumSalesLineAmount("finished", monthStart, monthEnd));
+                supplyScoped(scope, () -> sumSalesLineAmount("finished", monthStart, monthEnd));
         CompletableFuture<List<Map<String, Object>>> productionTrendF =
-                CompletableFuture.supplyAsync(() -> buildProductionTrendFast(range, 8));
+                supplyScoped(scope, () -> buildProductionTrendFast(range, 8));
         CompletableFuture<List<Map<String, Object>>> salesTrendF =
-                CompletableFuture.supplyAsync(() -> buildSalesTrendFast(range, 8));
+                supplyScoped(scope, () -> buildSalesTrendFast(range, 8));
         CompletableFuture<List<Map<String, Object>>> staffMonthF =
-                CompletableFuture.supplyAsync(() -> buildStaffRanking(monthStart, monthEnd));
+                supplyScoped(scope, () -> buildStaffRanking(monthStart, monthEnd));
         CompletableFuture<List<Map<String, Object>>> staffYearF =
-                CompletableFuture.supplyAsync(() -> buildStaffRanking(
+                supplyScoped(scope, () -> buildStaffRanking(
+                        compareStart == null ? null : yearStart,
+                        compareEnd == null ? null : yearEnd));
+        CompletableFuture<List<Map<String, Object>>> salespersonMonthF =
+                supplyScoped(scope, () -> buildSalespersonReceiptRanking(monthStart, monthEnd));
+        CompletableFuture<List<Map<String, Object>>> salespersonYearF =
+                supplyScoped(scope, () -> buildSalespersonReceiptRanking(
                         compareStart == null ? null : yearStart,
                         compareEnd == null ? null : yearEnd));
         CompletableFuture<Map<String, Object>> partStatsF =
-                CompletableFuture.supplyAsync(() -> buildPartSalesStats(
+                supplyScoped(scope, () -> buildPartSalesStats(
                         compareStart, compareEnd, primaryStart, primaryEnd));
 
         CountWithSources receiptCs = receiptF.join();
@@ -268,6 +293,32 @@ public class JdyDashboardService {
         Map<String, Object> productionSummary = buildProductionSummaryLite(productionTrend, totalTonnage);
         List<Map<String, Object>> staffRankingMonth = staffMonthF.join();
         List<Map<String, Object>> staffRankingYear = staffYearF.join();
+        // 本月本地无拆解记录时，回退到镜像里最近有数据的自然月（不请求简道云）
+        String staffRankingMonthHint = null;
+        if (staffRankingMonth.isEmpty()) {
+            YearMonth latest = findLatestDisassemblyMonth(today);
+            if (latest != null) {
+                staffRankingMonth = buildStaffRanking(latest.atDay(1), latest.plusMonths(1).atDay(1));
+                if (!staffRankingMonth.isEmpty()) {
+                    staffRankingMonthHint = latest.getYear() + "年" + latest.getMonthValue() + "月（本月本地暂无，已用最近月份）";
+                }
+            }
+        }
+        List<Map<String, Object>> salespersonRankingMonth = salespersonMonthF.join();
+        List<Map<String, Object>> salespersonRankingYear = salespersonYearF.join();
+        // 本月本地无过磅查验业务员数据时，回退最近有数据的自然月
+        String salespersonRankingMonthHint = null;
+        if (salespersonRankingMonth.isEmpty()) {
+            YearMonth latest = findLatestSalespersonReceiptMonth(today);
+            if (latest != null) {
+                salespersonRankingMonth = buildSalespersonReceiptRanking(
+                        latest.atDay(1), latest.plusMonths(1).atDay(1));
+                if (!salespersonRankingMonth.isEmpty()) {
+                    salespersonRankingMonthHint = latest.getYear() + "年" + latest.getMonthValue()
+                            + "月（本月本地暂无，已用最近月份）";
+                }
+            }
+        }
         // 「今年」视图：区间合计即本年，复用 KPI 计数，避免再扫一遍
         Map<String, Object> sourcePeriodStats = yearView
                 ? buildSourcePeriodStatsReuse(receiptCs, inboundCs, primaryStart, primaryEnd)
@@ -283,6 +334,11 @@ public class JdyDashboardService {
         result.put("staffRanking", staffRankingMonth);
         result.put("staffRankingMonth", staffRankingMonth);
         result.put("staffRankingYear", staffRankingYear);
+        result.put("staffRankingMonthHint", staffRankingMonthHint);
+        result.put("salespersonRanking", salespersonRankingMonth);
+        result.put("salespersonRankingMonth", salespersonRankingMonth);
+        result.put("salespersonRankingYear", salespersonRankingYear);
+        result.put("salespersonRankingMonthHint", salespersonRankingMonthHint);
         result.put("negotiationStats", emptyNegotiationLite());
         result.put("sourcePeriodStats", sourcePeriodStats);
         result.put("salesSummary", salesSummary);
@@ -324,20 +380,33 @@ public class JdyDashboardService {
         }
         long total = 0L;
         try {
-            Long formRows = jdbcTemplate.queryForObject(
-                    "SELECT COALESCE(TABLE_ROWS, 0) FROM information_schema.TABLES "
-                            + "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'jdy_form_data'",
-                    Long.class);
-            Long pricingRows = jdbcTemplate.queryForObject(
-                    "SELECT COALESCE(TABLE_ROWS, 0) FROM information_schema.TABLES "
-                            + "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'jdy_pricing_form_data'",
-                    Long.class);
-            total = (formRows == null ? 0L : formRows) + (pricingRows == null ? 0L : pricingRows);
-            // 估算为 0 时再兜底精确计数（空库或统计未刷新）
-            if (total <= 0L) {
-                Long exactForm = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM jdy_form_data", Long.class);
-                Long exactPricing = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM jdy_pricing_form_data", Long.class);
-                total = (exactForm == null ? 0L : exactForm) + (exactPricing == null ? 0L : exactPricing);
+            if (isPricingPrimary()) {
+                Long pricingRows = jdbcTemplate.queryForObject(
+                        "SELECT COALESCE(TABLE_ROWS, 0) FROM information_schema.TABLES "
+                                + "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'jdy_pricing_form_data'",
+                        Long.class);
+                total = pricingRows == null ? 0L : pricingRows;
+                if (total <= 0L) {
+                    Long exactPricing = jdbcTemplate.queryForObject(
+                            "SELECT COUNT(*) FROM jdy_pricing_form_data", Long.class);
+                    total = exactPricing == null ? 0L : exactPricing;
+                }
+            } else {
+                Long formRows = jdbcTemplate.queryForObject(
+                        "SELECT COALESCE(TABLE_ROWS, 0) FROM information_schema.TABLES "
+                                + "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'jdy_form_data'",
+                        Long.class);
+                Long pricingRows = jdbcTemplate.queryForObject(
+                        "SELECT COALESCE(TABLE_ROWS, 0) FROM information_schema.TABLES "
+                                + "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'jdy_pricing_form_data'",
+                        Long.class);
+                total = (formRows == null ? 0L : formRows) + (pricingRows == null ? 0L : pricingRows);
+                // 估算为 0 时再兜底精确计数（空库或统计未刷新）
+                if (total <= 0L) {
+                    Long exactForm = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM jdy_form_data", Long.class);
+                    Long exactPricing = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM jdy_pricing_form_data", Long.class);
+                    total = (exactForm == null ? 0L : exactForm) + (exactPricing == null ? 0L : exactPricing);
+                }
             }
         } catch (Exception ignored) {
             total = Math.max(cachedLocalDataCount, 0L);
@@ -444,13 +513,18 @@ public class JdyDashboardService {
             endExclusive = range.endExclusive;
         }
 
-        String sql = "SELECT DATE_FORMAT(biz_date,'%Y-%m') AS ym, "
-                + "COALESCE(SUM(total_price),0) AS amount, COUNT(*) AS cnt "
-                + "FROM v_sales_line WHERE sales_type = 'finished' "
-                + "AND biz_date >= ? AND biz_date < ? "
-                + "GROUP BY DATE_FORMAT(biz_date,'%Y-%m')";
+        StringBuilder sql = new StringBuilder(
+                "SELECT DATE_FORMAT(biz_date,'%Y-%m') AS ym, "
+                        + "COALESCE(SUM(total_price),0) AS amount, COUNT(*) AS cnt "
+                        + "FROM v_sales_line WHERE sales_type = 'finished' "
+                        + "AND biz_date >= ? AND biz_date < ?");
+        List<Object> args = new ArrayList<>();
+        args.add(DATE_FMT.format(start));
+        args.add(DATE_FMT.format(endExclusive));
+        appendSalesAppScope(sql, args);
+        sql.append(" GROUP BY DATE_FORMAT(biz_date,'%Y-%m')");
         Map<String, Map<String, Object>> byMonth = new HashMap<>();
-        for (Map<String, Object> row : jdbcTemplate.queryForList(sql, DATE_FMT.format(start), DATE_FMT.format(endExclusive))) {
+        for (Map<String, Object> row : jdbcTemplate.queryForList(sql.toString(), args.toArray())) {
             byMonth.put(String.valueOf(row.get("ym")), row);
         }
 
@@ -476,14 +550,26 @@ public class JdyDashboardService {
             return map;
         }
         // 使用 submit_date 走 (entry_id, submit_date) 索引，避免 COALESCE 表达式扫表
-        String sql = "SELECT LEFT(submit_date, 7) AS ym, COUNT(*) AS cnt FROM jdy_form_data "
-                + "WHERE entry_id = ? AND submit_date >= ? AND submit_date < ? "
+        if (includeReceiptInScope()) {
+            mergeMonthCounts(map, "jdy_form_data", entryId, start, endExclusive);
+        }
+        if (includePricingInScope()) {
+            mergeMonthCounts(map, "jdy_pricing_form_data", entryId, start, endExclusive);
+        }
+        return map;
+    }
+
+    private void mergeMonthCounts(Map<String, Long> map, String table, String entryId,
+                                  LocalDate start, LocalDate endExclusive) {
+        String sql = "SELECT LEFT(submit_date, 7) AS ym, COUNT(*) AS cnt FROM " + table
+                + " WHERE entry_id = ? AND submit_date >= ? AND submit_date < ? "
                 + "GROUP BY LEFT(submit_date, 7)";
         for (Map<String, Object> row : jdbcTemplate.queryForList(sql, entryId,
                 DATE_FMT.format(start), DATE_FMT.format(endExclusive))) {
-            map.put(String.valueOf(row.get("ym")), ((Number) row.get("cnt")).longValue());
+            String ym = String.valueOf(row.get("ym"));
+            long cnt = ((Number) row.get("cnt")).longValue();
+            map.put(ym, map.getOrDefault(ym, 0L) + cnt);
         }
-        return map;
     }
 
     private Map<String, Double> sumTonnageByMonth(LocalDate start, LocalDate endExclusive) {
@@ -492,21 +578,82 @@ public class JdyDashboardService {
         if (!StringUtils.hasText(entryId)) {
             return map;
         }
-        String sql = "SELECT LEFT(submit_date, 7) AS ym, "
-                + "COALESCE(SUM(CAST(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(raw_data,'$.tonnage')),'') AS DECIMAL(18,4))),0) AS w "
-                + "FROM jdy_form_data WHERE entry_id = ? AND submit_date >= ? AND submit_date < ? "
-                + "GROUP BY LEFT(submit_date, 7)";
-        for (Map<String, Object> row : jdbcTemplate.queryForList(sql, entryId,
-                DATE_FMT.format(start), DATE_FMT.format(endExclusive))) {
-            map.put(String.valueOf(row.get("ym")), toDouble(row.get("w")));
+        if (includeReceiptInScope()) {
+            mergeTonnageByMonth(map, "jdy_form_data", JdyBusinessForms.APP_ID, entryId, start, endExclusive);
+        }
+        if (includePricingInScope()) {
+            mergeTonnageByMonth(map, "jdy_pricing_form_data", JdyBusinessForms.PRICING_APP_ID, entryId, start, endExclusive);
         }
         return map;
     }
 
+    private void mergeTonnageByMonth(Map<String, Double> map, String table, String appId, String entryId,
+                                     LocalDate start, LocalDate endExclusive) {
+        String sql = "SELECT LEFT(submit_date, 7) AS ym, "
+                + "COALESCE(SUM(CAST(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(raw_data,'$.tonnage')),'') AS DECIMAL(18,4))),0) AS w "
+                + "FROM " + table + " WHERE app_id = ? AND entry_id = ? AND submit_date >= ? AND submit_date < ? "
+                + "GROUP BY LEFT(submit_date, 7)";
+        for (Map<String, Object> row : jdbcTemplate.queryForList(sql, appId, entryId,
+                DATE_FMT.format(start), DATE_FMT.format(endExclusive))) {
+            String ym = String.valueOf(row.get("ym"));
+            map.put(ym, map.getOrDefault(ym, 0D) + toDouble(row.get("w")));
+        }
+    }
+
     private String dashboardCacheKey(String type, DateRange range) {
+        return dashboardCacheKey(type, range, currentDashboardScope());
+    }
+
+    private String dashboardCacheKey(String type, DateRange range, String scope) {
         String start = range.start == null ? "all" : DATE_FMT.format(range.start);
         String end = range.endExclusive == null ? "all" : DATE_FMT.format(range.endExclusive);
-        return type + ":" + start + ":" + end;
+        return type + ":" + scope + ":" + start + ":" + end;
+    }
+
+    private <T> CompletableFuture<T> supplyScoped(String scope, Supplier<T> supplier) {
+        return CompletableFuture.supplyAsync(() -> {
+            dashboardScope.set(scope);
+            try {
+                return supplier.get();
+            } finally {
+                dashboardScope.remove();
+            }
+        });
+    }
+
+    private String resolveDashboardScope(String source) {
+        if (isPricingPrimary()) {
+            return "pricing";
+        }
+        if (!StringUtils.hasText(source)) {
+            return "all";
+        }
+        String s = source.trim().toLowerCase();
+        if ("receipt".equals(s) || "收车".equals(source.trim())) {
+            return "receipt";
+        }
+        if ("pricing".equals(s) || "议价".equals(source.trim())) {
+            return "pricing";
+        }
+        return "all";
+    }
+
+    private String currentDashboardScope() {
+        String scope = dashboardScope.get();
+        if (StringUtils.hasText(scope)) {
+            return scope;
+        }
+        return isPricingPrimary() ? "pricing" : "all";
+    }
+
+    private boolean includeReceiptInScope() {
+        String scope = currentDashboardScope();
+        return "all".equals(scope) || "receipt".equals(scope);
+    }
+
+    private boolean includePricingInScope() {
+        String scope = currentDashboardScope();
+        return "all".equals(scope) || "pricing".equals(scope);
     }
 
     private Map<String, Object> getCachedDashboard(String key) {
@@ -641,9 +788,9 @@ public class JdyDashboardService {
             return new CountWithSources(0L, bySource);
         }
         // 主应用按 entry 计数（不再强制 app_id，兼容历史数据）；议价表单独统计
-        long receiptValue = countEntrySql(entryId, null, false, start, end);
-        long pricingValue = countEntrySql(entryId, null, true, start, end);
-        for (JdyBusinessForms.AppSource source : JdyBusinessForms.dashboardSources()) {
+        long receiptValue = includeReceiptInScope() ? countEntrySql(entryId, null, false, start, end) : 0L;
+        long pricingValue = includePricingInScope() ? countEntrySql(entryId, null, true, start, end) : 0L;
+        for (JdyBusinessForms.AppSource source : resolveDashboardSources()) {
             boolean pricing = JdyBusinessForms.SOURCE_PRICING.equals(source.getLabel())
                     || "pricing".equals(source.getCode());
             long value = pricing ? pricingValue : receiptValue;
@@ -698,14 +845,7 @@ public class JdyDashboardService {
         if (!StringUtils.hasText(entryId)) {
             return 0;
         }
-        StringBuilder sql = new StringBuilder(
-                "SELECT COALESCE(SUM(CAST(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(raw_data,'$.tonnage')),'') AS DECIMAL(18,4))),0) "
-                        + "FROM jdy_form_data WHERE entry_id = ?");
-        List<Object> args = new ArrayList<>();
-        args.add(entryId);
-        appendSubmitDateRange(sql, args, start, end);
-        Double value = jdbcTemplate.queryForObject(sql.toString(), Double.class, args.toArray());
-        return value == null ? 0 : value;
+        return sumJsonFieldAcrossScope(entryId, "$.tonnage", start, end);
     }
 
     private double sumSettlementAmount(LocalDate start, LocalDate end) {
@@ -713,10 +853,28 @@ public class JdyDashboardService {
         if (!StringUtils.hasText(entryId)) {
             return 0;
         }
+        return sumJsonFieldAcrossScope(entryId, "$.total_price", start, end);
+    }
+
+    /** 按当前看板数据范围（合屏/仅收车/仅议价）汇总镜像表字段，议价实例不会读到收车表。 */
+    private double sumJsonFieldAcrossScope(String entryId, String jsonPath, LocalDate start, LocalDate end) {
+        double total = 0;
+        if (includeReceiptInScope()) {
+            total += sumJsonField("jdy_form_data", JdyBusinessForms.APP_ID, entryId, jsonPath, start, end);
+        }
+        if (includePricingInScope()) {
+            total += sumJsonField("jdy_pricing_form_data", JdyBusinessForms.PRICING_APP_ID, entryId, jsonPath, start, end);
+        }
+        return total;
+    }
+
+    private double sumJsonField(String table, String appId, String entryId, String jsonPath,
+                                LocalDate start, LocalDate end) {
         StringBuilder sql = new StringBuilder(
-                "SELECT COALESCE(SUM(CAST(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(raw_data,'$.total_price')),'') AS DECIMAL(18,2))),0) "
-                        + "FROM jdy_form_data WHERE entry_id = ?");
+                "SELECT COALESCE(SUM(CAST(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(raw_data,'" + jsonPath + "')),'') AS DECIMAL(18,4))),0) "
+                        + "FROM " + table + " WHERE app_id = ? AND entry_id = ?");
         List<Object> args = new ArrayList<>();
+        args.add(appId);
         args.add(entryId);
         appendSubmitDateRange(sql, args, start, end);
         Double value = jdbcTemplate.queryForObject(sql.toString(), Double.class, args.toArray());
@@ -902,6 +1060,7 @@ public class JdyDashboardService {
                 "SELECT app_id, COALESCE(SUM(total_price),0) AS amount FROM v_sales_line WHERE sales_type = 'finished'");
         List<Object> args = new ArrayList<>();
         appendSalesBizDate(sql, args, start, end);
+        appendSalesAppScope(sql, args);
         sql.append(" GROUP BY app_id");
         Map<String, Double> byApp = new HashMap<>();
         double total = 0;
@@ -911,7 +1070,7 @@ public class JdyDashboardService {
             total += amount;
         }
         List<Map<String, Object>> bySource = new ArrayList<>();
-        for (JdyBusinessForms.AppSource source : JdyBusinessForms.dashboardSources()) {
+        for (JdyBusinessForms.AppSource source : resolveDashboardSources()) {
             double sum = byApp.getOrDefault(source.getAppId(), 0.0);
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("source", source.getLabel());
@@ -934,6 +1093,7 @@ public class JdyDashboardService {
         List<Object> args = new ArrayList<>();
         args.add(salesType);
         appendSalesBizDate(sql, args, start, end);
+        appendSalesAppScope(sql, args);
         Double value = jdbcTemplate.queryForObject(sql.toString(), Double.class, args.toArray());
         return value == null ? 0 : value;
     }
@@ -955,6 +1115,7 @@ public class JdyDashboardService {
         List<Object> args = new ArrayList<>();
         args.add(salesType);
         appendSalesBizDate(sql, args, start, end);
+        appendSalesAppScope(sql, args);
         Long value = jdbcTemplate.queryForObject(sql.toString(), Long.class, args.toArray());
         return value == null ? 0L : value;
     }
@@ -967,6 +1128,18 @@ public class JdyDashboardService {
         if (end != null) {
             sql.append(" AND biz_date < ?");
             args.add(DATE_FMT.format(end));
+        }
+    }
+
+    /** 按大屏 scope 限制销售视图 app_id（合屏不过滤）。 */
+    private void appendSalesAppScope(StringBuilder sql, List<Object> args) {
+        String scope = currentDashboardScope();
+        if ("receipt".equals(scope)) {
+            sql.append(" AND app_id = ?");
+            args.add(JdyBusinessForms.APP_ID);
+        } else if ("pricing".equals(scope)) {
+            sql.append(" AND app_id = ?");
+            args.add(JdyBusinessForms.PRICING_APP_ID);
         }
     }
 
@@ -997,7 +1170,7 @@ public class JdyDashboardService {
 
     private Map<String, Object> periodBySource(CountWithSources yearCs, CountWithSources monthCs) {
         Map<String, Object> out = new LinkedHashMap<>();
-        for (JdyBusinessForms.AppSource source : JdyBusinessForms.dashboardSources()) {
+        for (JdyBusinessForms.AppSource source : resolveDashboardSources()) {
             long yearVal = findSourceValue(yearCs.bySource, source.getCode());
             long monthVal = findSourceValue(monthCs.bySource, source.getCode());
             Map<String, Object> item = new LinkedHashMap<>();
@@ -1078,6 +1251,7 @@ public class JdyDashboardService {
         List<Object> args = new ArrayList<>();
         args.add(salesType);
         appendSalesBizDate(sql, args, start, end);
+        appendSalesAppScope(sql, args);
         return jdbcTemplate.query(sql.toString(), rs -> {
             Map<String, Object> m = new LinkedHashMap<>();
             if (rs.next()) {
@@ -1102,6 +1276,7 @@ public class JdyDashboardService {
         List<Object> args = new ArrayList<>();
         args.add(salesType);
         appendSalesBizDate(sql, args, start, end);
+        appendSalesAppScope(sql, args);
         sql.append(" GROUP BY COALESCE(NULLIF(product_name,''),'其他') "
                 + "ORDER BY amount DESC LIMIT ?");
         args.add(limit);
@@ -1445,31 +1620,169 @@ public class JdyDashboardService {
         return "议价".equals(v) || "议".equals(v) || v.contains("议价");
     }
 
+    /** 拆解人员姓名：联系人控件取 .name */
+    private static final String STAFF_NAME_EXPR = "TRIM(BOTH FROM COALESCE("
+            + "NULLIF(JSON_UNQUOTE(JSON_EXTRACT(raw_data,'$._widget_1714289134310.name')),'null'),"
+            + "NULLIF(JSON_UNQUOTE(JSON_EXTRACT(raw_data,'$.disassembler.name')),'null'),"
+            + "NULLIF(JSON_UNQUOTE(JSON_EXTRACT(raw_data,'$.disassembler')),'null')"
+            + "))";
+
+    /**
+     * 拆解业务日：ISO(UTC) +8 小时落到东八区日期，避免 16:00Z 被算成前一天；再回退 submit_date。
+     */
+    private static final String STAFF_DATE_EXPR = "DATE_FORMAT(COALESCE("
+            + "DATE_ADD(STR_TO_DATE(LEFT(REPLACE(REPLACE("
+            + "NULLIF(JSON_UNQUOTE(JSON_EXTRACT(raw_data,'$._widget_1714288940790')),'null'),"
+            + "'T',' '), 'Z', ''), 19), '%Y-%m-%d %H:%i:%s'), INTERVAL 8 HOUR),"
+            + "DATE_ADD(STR_TO_DATE(LEFT(REPLACE(REPLACE("
+            + "NULLIF(JSON_UNQUOTE(JSON_EXTRACT(raw_data,'$.disassemblyDate')),'null'),"
+            + "'T',' '), 'Z', ''), 19), '%Y-%m-%d %H:%i:%s'), INTERVAL 8 HOUR),"
+            + "STR_TO_DATE(submit_date, '%Y-%m-%d')"
+            + "), '%Y-%m-%d')";
+
+    /** 过磅查验业务员：combo 文本，兼容对象 .name */
+    private static final String SALESPERSON_NAME_EXPR = "TRIM(BOTH FROM COALESCE("
+            + "NULLIF(JSON_UNQUOTE(JSON_EXTRACT(raw_data,'$.salesperson.name')),'null'),"
+            + "NULLIF(JSON_UNQUOTE(JSON_EXTRACT(raw_data,'$.salesperson')),'null')"
+            + "))";
+
+    /**
+     * 过磅查验业务日：优先 weighDate / eighing_date（简道云原字段名），再回退 submit_date。
+     */
+    private static final String SALESPERSON_DATE_EXPR = "DATE_FORMAT(COALESCE("
+            + "DATE_ADD(STR_TO_DATE(LEFT(REPLACE(REPLACE("
+            + "NULLIF(JSON_UNQUOTE(JSON_EXTRACT(raw_data,'$.weighDate')),'null'),"
+            + "'T',' '), 'Z', ''), 19), '%Y-%m-%d %H:%i:%s'), INTERVAL 8 HOUR),"
+            + "DATE_ADD(STR_TO_DATE(LEFT(REPLACE(REPLACE("
+            + "NULLIF(JSON_UNQUOTE(JSON_EXTRACT(raw_data,'$.eighing_date')),'null'),"
+            + "'T',' '), 'Z', ''), 19), '%Y-%m-%d %H:%i:%s'), INTERVAL 8 HOUR),"
+            + "STR_TO_DATE(submit_date, '%Y-%m-%d')"
+            + "), '%Y-%m-%d')";
+
+    /**
+     * 人员排行：对齐简道云「各业务人员统计」拆解口径。
+     * 只读本地拆解镜像，不请求简道云。
+     */
     private List<Map<String, Object>> buildStaffRanking(LocalDate start, LocalDate end) {
+        String entryId = JdyBusinessForms.entryIdOf("disassembly");
+        if (!StringUtils.hasText(entryId)) {
+            return new ArrayList<>();
+        }
+
+        Map<String, Long> merged = new HashMap<>();
+        if (includeReceiptInScope()) {
+            accumulateStaffCounts(merged, "jdy_form_data", entryId, STAFF_NAME_EXPR, STAFF_DATE_EXPR, start, end);
+        }
+        if (includePricingInScope()) {
+            accumulateStaffCounts(merged, "jdy_pricing_form_data", entryId, STAFF_NAME_EXPR, STAFF_DATE_EXPR, start, end);
+        }
+
+        return toRankingItems(merged);
+    }
+
+    /**
+     * 业务员收车排行：按过磅查验「业务员」字段统计收车台数。
+     * 只读本地过磅查验镜像，不请求简道云。
+     */
+    private List<Map<String, Object>> buildSalespersonReceiptRanking(LocalDate start, LocalDate end) {
         String entryId = JdyBusinessForms.entryIdOf("weighing-inspection");
         if (!StringUtils.hasText(entryId)) {
             return new ArrayList<>();
         }
-        StringBuilder sql = new StringBuilder(
-                "SELECT TRIM(JSON_UNQUOTE(JSON_EXTRACT(raw_data,'$.salesperson'))) AS name, COUNT(*) AS cnt "
-                        + "FROM jdy_form_data WHERE entry_id = ? "
-                        + "AND JSON_UNQUOTE(JSON_EXTRACT(raw_data,'$.salesperson')) IS NOT NULL "
-                        + "AND JSON_UNQUOTE(JSON_EXTRACT(raw_data,'$.salesperson')) NOT IN ('','null')");
+
+        Map<String, Long> merged = new HashMap<>();
+        if (includeReceiptInScope()) {
+            accumulateStaffCounts(merged, "jdy_form_data", entryId,
+                    SALESPERSON_NAME_EXPR, SALESPERSON_DATE_EXPR, start, end);
+        }
+        if (includePricingInScope()) {
+            accumulateStaffCounts(merged, "jdy_pricing_form_data", entryId,
+                    SALESPERSON_NAME_EXPR, SALESPERSON_DATE_EXPR, start, end);
+        }
+
+        return toRankingItems(merged);
+    }
+
+    private List<Map<String, Object>> toRankingItems(Map<String, Long> merged) {
+        return merged.entrySet().stream()
+                .filter(e -> StringUtils.hasText(e.getKey()) && !e.getKey().startsWith("{"))
+                .sorted((a, b) -> Long.compare(b.getValue(), a.getValue()))
+                .limit(10)
+                .map(e -> {
+                    Map<String, Object> item = new LinkedHashMap<>();
+                    item.put("name", e.getKey());
+                    item.put("monthly", e.getValue());
+                    item.put("amount", 0);
+                    return item;
+                })
+                .collect(Collectors.toList());
+    }
+
+    /** 本地拆解镜像中最近有「拆解人员」的自然月（东八区业务日）。 */
+    private YearMonth findLatestDisassemblyMonth(LocalDate beforeOrOn) {
+        return findLatestRankingMonth("disassembly", STAFF_NAME_EXPR, STAFF_DATE_EXPR, beforeOrOn);
+    }
+
+    /** 本地过磅查验镜像中最近有「业务员」的自然月（东八区业务日）。 */
+    private YearMonth findLatestSalespersonReceiptMonth(LocalDate beforeOrOn) {
+        return findLatestRankingMonth("weighing-inspection",
+                SALESPERSON_NAME_EXPR, SALESPERSON_DATE_EXPR, beforeOrOn);
+    }
+
+    private YearMonth findLatestRankingMonth(String bizKey, String nameExpr, String dateExpr,
+                                             LocalDate beforeOrOn) {
+        String entryId = JdyBusinessForms.entryIdOf(bizKey);
+        if (!StringUtils.hasText(entryId) || beforeOrOn == null) {
+            return null;
+        }
+        String sql = "SELECT MAX(" + dateExpr + ") AS d FROM "
+                + (isPricingPrimary() ? "jdy_pricing_form_data" : "jdy_form_data")
+                + " WHERE app_id = ? AND entry_id = ? "
+                + "AND " + nameExpr + " IS NOT NULL AND " + nameExpr + " NOT IN ('','null') "
+                + "AND " + dateExpr + " IS NOT NULL AND " + dateExpr + " <= ?";
+        try {
+            String d = jdbcTemplate.query(sql, rs -> rs.next() ? rs.getString("d") : null,
+                    isPricingPrimary() ? JdyBusinessForms.PRICING_APP_ID : JdyBusinessForms.APP_ID,
+                    entryId, DATE_FMT.format(beforeOrOn));
+            if (!StringUtils.hasText(d) || d.length() < 7) {
+                return null;
+            }
+            return YearMonth.parse(d.substring(0, 7));
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private void accumulateStaffCounts(Map<String, Long> merged, String table, String entryId,
+                                       String nameExpr, String dateExpr,
+                                       LocalDate start, LocalDate end) {
+        StringBuilder sql = new StringBuilder();
+        sql.append("SELECT ").append(nameExpr).append(" AS name, COUNT(*) AS cnt FROM ").append(table)
+                .append(" WHERE entry_id = ? AND ").append(nameExpr).append(" IS NOT NULL")
+                .append(" AND ").append(nameExpr).append(" NOT IN ('','null')");
         List<Object> args = new ArrayList<>();
         args.add(entryId);
-        appendSubmitDateRange(sql, args, start, end);
-        sql.append(" GROUP BY TRIM(JSON_UNQUOTE(JSON_EXTRACT(raw_data,'$.salesperson'))) "
-                + "ORDER BY cnt DESC LIMIT 6");
-        List<Map<String, Object>> rows = jdbcTemplate.queryForList(sql.toString(), args.toArray());
-        List<Map<String, Object>> list = new ArrayList<>();
-        for (Map<String, Object> row : rows) {
-            Map<String, Object> item = new LinkedHashMap<>();
-            item.put("name", stringify(row.get("name")));
-            item.put("monthly", ((Number) row.getOrDefault("cnt", 0)).longValue());
-            item.put("amount", 0);
-            list.add(item);
+        if (start != null) {
+            sql.append(" AND ").append(dateExpr).append(" >= ?");
+            args.add(DATE_FMT.format(start));
         }
-        return list;
+        if (end != null) {
+            sql.append(" AND ").append(dateExpr).append(" < ?");
+            args.add(DATE_FMT.format(end));
+        }
+        sql.append(" GROUP BY ").append(nameExpr);
+        try {
+            for (Map<String, Object> row : jdbcTemplate.queryForList(sql.toString(), args.toArray())) {
+                String name = stringify(row.get("name"));
+                if (!StringUtils.hasText(name) || name.startsWith("{")) {
+                    continue;
+                }
+                long cnt = ((Number) row.getOrDefault("cnt", 0)).longValue();
+                merged.put(name, merged.getOrDefault(name, 0L) + cnt);
+            }
+        } catch (Exception e) {
+            // 表不存在或 JSON 路径异常时跳过，避免拖垮大屏
+        }
     }
 
     private double findAmount(Map<String, Double> amounts, String name) {
@@ -1488,16 +1801,21 @@ public class JdyDashboardService {
         return loadAllRowsMerged(bizKey);
     }
 
-    /** 收车 + 议价双表合并（大屏默认口径）。 */
+    /** 按 scope 合并：all=双表；receipt/pricing=单表。 */
     private List<Map<String, Object>> loadAllRowsMerged(String bizKey) {
         Map<String, List<Map<String, Object>>> cache = requestRowCache.get();
-        String cacheKey = bizKey + ":merged";
+        String scope = currentDashboardScope();
+        String cacheKey = bizKey + ":" + scope;
         if (cache != null && cache.containsKey(cacheKey)) {
             return cache.get(cacheKey);
         }
         List<Map<String, Object>> all = new ArrayList<>();
-        all.addAll(loadAllRows(bizKey, false));
-        all.addAll(loadAllRows(bizKey, true));
+        if (includeReceiptInScope()) {
+            all.addAll(loadAllRows(bizKey, false));
+        }
+        if (includePricingInScope()) {
+            all.addAll(loadAllRows(bizKey, true));
+        }
         if (cache != null) {
             cache.put(cacheKey, all);
         }
@@ -1589,6 +1907,43 @@ public class JdyDashboardService {
 
     private String stringify(Object value) {
         return value == null ? null : String.valueOf(value).trim();
+    }
+
+    private boolean isPricingPrimary() {
+        if (!StringUtils.hasText(primarySource)) {
+            return false;
+        }
+        String s = primarySource.trim();
+        return "pricing".equalsIgnoreCase(s) || "议价".equals(s);
+    }
+
+    /** 按 scope / primary-source 过滤大屏来源卡片。 */
+    private List<JdyBusinessForms.AppSource> resolveDashboardSources() {
+        String scope = currentDashboardScope();
+        List<JdyBusinessForms.AppSource> filtered = new ArrayList<>();
+        for (JdyBusinessForms.AppSource source : JdyBusinessForms.dashboardSources()) {
+            boolean pricing = "pricing".equals(source.getCode())
+                    || JdyBusinessForms.SOURCE_PRICING.equals(source.getLabel());
+            if (pricing && !includePricingInScope()) {
+                continue;
+            }
+            if (!pricing && !includeReceiptInScope()) {
+                continue;
+            }
+            filtered.add(source);
+        }
+        if (!filtered.isEmpty()) {
+            return filtered;
+        }
+        // 兜底：避免空来源导致前端异常
+        if ("pricing".equals(scope) || isPricingPrimary()) {
+            for (JdyBusinessForms.AppSource source : JdyBusinessForms.dashboardSources()) {
+                if ("pricing".equals(source.getCode()) || JdyBusinessForms.SOURCE_PRICING.equals(source.getLabel())) {
+                    filtered.add(source);
+                }
+            }
+        }
+        return filtered.isEmpty() ? JdyBusinessForms.dashboardSources() : filtered;
     }
 
     private static final class DateRange {

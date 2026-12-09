@@ -27,6 +27,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -113,16 +114,33 @@ public class ExpenseReimbursementKingdeeVoucherService {
             headerMap.put(item.getId(), header);
         }
 
-        LocalDate voucherDate = null;
+        Map<LocalDate, List<ExpenseReimbursementItem>> byDate = new LinkedHashMap<>();
         for (ExpenseReimbursementItem item : items) {
             LocalDate importDate = resolveVoucherDate(item);
-            if (voucherDate == null) {
-                voucherDate = importDate;
-            } else if (!voucherDate.equals(importDate)) {
-                throw new RuntimeException("\u6279\u91cf\u5199\u5165\u8981\u6c42\u6240\u9009\u660e\u7ec6\u7684\u5165\u5e93\u65e5\u671f\u76f8\u540c");
-            }
+            byDate.computeIfAbsent(importDate, key -> new ArrayList<>()).add(item);
+        }
+        if (byDate.size() == 1) {
+            Map.Entry<LocalDate, List<ExpenseReimbursementItem>> only = byDate.entrySet().iterator().next();
+            return pushSameDateBatch(only.getValue(), headerMap, only.getKey(), accountId);
         }
 
+        List<KingdeeVoucherSaveResultVO> results = new ArrayList<>();
+        List<String> errors = new ArrayList<>();
+        for (Map.Entry<LocalDate, List<ExpenseReimbursementItem>> entry : byDate.entrySet()) {
+            try {
+                results.add(pushSameDateBatch(entry.getValue(), headerMap, entry.getKey(), accountId));
+            } catch (RuntimeException e) {
+                log.warn("费用报销按日写入金蝶失败：date={}, count={}", entry.getKey(), entry.getValue().size(), e);
+                errors.add(entry.getKey() + "：" + e.getMessage());
+            }
+        }
+        return mergeMultiDateResults(results, errors);
+    }
+
+    private KingdeeVoucherSaveResultVO pushSameDateBatch(List<ExpenseReimbursementItem> items,
+                                                         Map<Long, ExpenseReimbursement> headerMap,
+                                                         LocalDate voucherDate,
+                                                         Long accountId) {
         KingdeeAccountConfig account = resolveAccount(accountId);
         String orgCompanyCode = defaultIfBlank(account.getOrgCompanyCode(), "106");
 
@@ -183,6 +201,37 @@ public class ExpenseReimbursementKingdeeVoucherService {
         } catch (IOException e) {
             throw new RuntimeException("\u91d1\u8776\u767b\u5f55\u5931\u8d25\uff1a" + e.getMessage(), e);
         }
+    }
+
+    private KingdeeVoucherSaveResultVO mergeMultiDateResults(List<KingdeeVoucherSaveResultVO> results,
+                                                             List<String> errors) {
+        if (results.isEmpty()) {
+            throw new RuntimeException(errors.isEmpty() ? "所选明细均无法写入金蝶" : String.join("；", errors));
+        }
+        int totalCount = 0;
+        List<String> voucherNos = new ArrayList<>();
+        for (KingdeeVoucherSaveResultVO result : results) {
+            if (result.getItemCount() != null) {
+                totalCount += result.getItemCount();
+            }
+            if (StringUtils.hasText(result.getVoucherNumber())) {
+                voucherNos.add(result.getVoucherNumber());
+            } else if (StringUtils.hasText(result.getVoucherId())) {
+                voucherNos.add(result.getVoucherId());
+            }
+        }
+        KingdeeVoucherSaveResultVO merged = new KingdeeVoucherSaveResultVO();
+        merged.setSavedMode(results.size() > 1 || !errors.isEmpty() ? "multi" : results.get(0).getSavedMode());
+        merged.setItemCount(totalCount);
+        merged.setVoucherNumber(voucherNos.isEmpty() ? "-" : String.join("、", voucherNos));
+        merged.setVoucherGroup(results.get(0).getVoucherGroup());
+        merged.setVoucherId(results.get(0).getVoucherId());
+        if (!errors.isEmpty()) {
+            merged.setExplanation("部分日期写入失败：" + String.join("；", errors));
+        } else {
+            merged.setExplanation("按入库日期分 " + results.size() + " 组写入");
+        }
+        return merged;
     }
 
     public KingdeeVoucherEntryBuildResult buildVoucherEntries(List<Long> itemIds,

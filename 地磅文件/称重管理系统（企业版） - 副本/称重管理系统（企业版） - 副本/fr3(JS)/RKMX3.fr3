@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TfrxReport Version="4.12.6" DotMatrixReport="False" IniFile="\Software\Fast Reports" PreviewOptions.Buttons="4095" PreviewOptions.Zoom="1" PrintOptions.Printer="Ԥ��" PrintOptions.PrintOnSheet="0" ReportOptions.CreateDate="43602.5855047801" ReportOptions.Description.Text="" ReportOptions.LastChange="43697.717350544" ScriptLanguage="PascalScript" ScriptText.Text="&#13;&#10;begin&#13;&#10;&#13;&#10;end." PropData="044C65667403800203546F7003080108446174617365747301010C2900000020446174615365743D22667278646264747374524B2220446174615365744E616D653D22C8EBBFE2220000095661726961626C657301010C0B000000204E616D653D222030312200010C10000000204E616D653D225072696E744D616E2200010C11000000204E616D653D22537461727454696D652200010C0F000000204E616D653D22456E6454696D65220000055374796C650100">
+  <TfrxDataPage Name="Data" Height="1000" Left="0" Top="0" Width="1000"/>
+  <TfrxReportPage Name="Page1" Orientation="poLandscape" PaperWidth="297" PaperHeight="210" PaperSize="9" LeftMargin="10" RightMargin="10" TopMargin="10" BottomMargin="10" ColumnWidth="0" ColumnPositions.Text="" HGuides.Text="" VGuides.Text="">
+    <TfrxMasterData Name="MasterData1" Height="37.79528047" Left="0" Top="226.7718" Width="1046.92981" ColumnWidth="0" ColumnGap="0" DataSet="frxdbdtstRK" DataSetName="���" RowCount="0">
+      <TfrxShapeView Name="Shape1" Left="0" Top="0" Width="1039.37075" Height="37.79528047" ShowHint="False"/>
+      <TfrxMemoView Name="Memo2" Left="200.31509" Top="11.33859" Width="60.47248" Height="18.89765" ShowHint="False" DataField="����" DataSet="frxdbdtstRK" DataSetName="���" Font.Charset="1" Font.Color="-16777208" Font.Height="-11" Font.Name="Arial" Font.Style="0" HAlign="haCenter" ParentFont="False" VAlign="vaCenter" Text="[入库.&#34;车号&#34;]"/>
+      <TfrxMemoView Name="Memo6" Left="842.83519" Top="11.33859" Width="56.69295" Height="18.89765" ShowHint="False" DataField="ë��" DataSet="frxdbdtstRK" DataSetName="���" Font.Charset="1" Font.Color="-16777208" Font.Height="-13" Font.Name="Arial" Font.Style="0" HAlign="haCenter" ParentFont="False" VAlign="vaCenter" Text="[入库.&#34;毛重&#34;]"/>
+      <TfrxLineView Name="Line5" Left="98.26778" Top="0" Width="0" Height="37.79527559" ShowHint="False" Diagonal="True"/>
+      <TfrxLineView Name="Line6" Left="196.53556" Top="0" Width="0" Height="37.79527559" ShowHint="False" Diagonal="True"/>
+      <TfrxLineView Name="Line7" Left="321.26005" Top="0" Width="0" Height="37.79527559" ShowHint="False" Diagonal="True"/>
+      <TfrxLineView Name="Line8" Left="536.69326" Top="0" Width="0" Height="37.79527559" ShowHint="False" Diagonal="True"/>
+      <TfrxMemoView Name="Line" Left="3.77953" Top="11.33859" Width="26.45671" Height="18.89765" ShowHint="False" Font.Charset="1" Font.Color="-16777208" Font.Height="-13" Font.Name="Arial" Font.Style="0" HAlign="haCenter" ParentFont="False" Text="[Line#]"/>
+      <TfrxLineView Name="Line17" Left="34.01577" Top="0" Width="0" Height="37.79528047" ShowHint="False" Diagonal="True"/>
+      <TfrxLineView Name="Line18" Left="385.51206" Top="0" Width="0" Height="37.79527559" ShowHint="False" Diagonal="True"/>
+      <TfrxMemoView Name="Memo16" Left="268.34663" Top="11.33859" Width="45.35436" Height="18.89765" ShowHint="False" DataField="����" DataSet="frxdbdtstRK" DataSetName="���" Font.Charset="1" Font.Color="-16777208" Font.Height="-13" Font.Name="Arial" Font.Style="0" HAlign="haCenter" ParentFont="False" Text="[入库.&#34;轴数&#34;]"/>
+      <TfrxLineView Name="Line19" Left="260.78757" Top="0" Width="0" Height="37.79527559" ShowHint="False" Diagonal="True"/>
+      <TfrxLineView Name="Line20" Left="695.43352" Top="0" Width="0" Height="37.79527559" ShowHint="False" Diagonal="True"/>
+      <TfrxMemoView Name="Memo7" Left="389.29159" Top="11.33859" Width="143.62214" Height="18.89765" ShowHint="False" DataField="��·����֤��" DataSet="frxdbdtstRK" DataSetName="���" Font.Charset="1" Font.Color="-16777208" Font.Height="-13" Font.Name="Arial" Font.Style="0" HAlign="haCenter" ParentFont="False" Text="[入库.&#34;道路运输证号&#34;]"/>
+      <TfrxMemoView Name="Memo19" Left="37.7953" Top="11.33859" Width="56.69295" Height="18.89765" ShowHint="False" Font.Charset="1" Font.Color="-16777208" Font.Height="-13" Font.Name="Arial" Font.Style="0" HAlign="haCenter" ParentFont="False" Text="[FormatDateTime('yy/mm/dd',&#60;入库.&#34;毛重时间&#34;&#62;)]"/>
+      <TfrxMemoView Name="Memo20" Left="325.03958" Top="11.33859" Width="56.69295" Height="18.89765" ShowHint="False" DataField="��ʻԱ" DataSet="frxdbdtstRK" DataSetName="���" Font.Charset="1" Font.Color="-16777208" Font.Height="-13" Font.Name="Arial" Font.Style="0" HAlign="haCenter" ParentFont="False" VAlign="vaCenter" Text="[入库.&#34;驾驶员&#34;]"/>
+      <TfrxLineView Name="Line25" Left="839.05566" Top="0" Width="0" Height="37.7952755905512" ShowHint="False" Diagonal="True"/>
+      <TfrxLineView Name="Line26" Left="903.30767" Top="0" Width="0" Height="37.7952755905512" ShowHint="False" Diagonal="True"/>
+      <TfrxLineView Name="Line27" Left="971.33921" Top="0" Width="0" Height="37.7952755905512" ShowHint="False" Diagonal="True"/>
+      <TfrxMemoView Name="Memo24" Left="540.47279" Top="11.33859" Width="151.1812" Height="18.89765" ShowHint="False" DataField="��ҵ�ʸ�֤��" DataSet="frxdbdtstRK" DataSetName="���" Font.Charset="1" Font.Color="-16777208" Font.Height="-13" Font.Name="Arial" Font.Style="0" HAlign="haCenter" ParentFont="False" VAlign="vaCenter" Text="[入库.&#34;从业资格证号&#34;]"/>
+      <TfrxMemoView Name="Memo4" Left="98.26778" Top="3.77953" Width="94.48825" Height="34.01577" ShowHint="False" DataField="���˵�λ" DataSet="frxdbdtstRK" DataSetName="���" Font.Charset="1" Font.Color="-16777208" Font.Height="-13" Font.Name="Arial" Font.Style="0" HAlign="haCenter" ParentFont="False" VAlign="vaCenter" Text="[入库.&#34;承运单位&#34;]"/>
+      <TfrxMemoView Name="Memo5" Left="910.86673" Top="11.33859" Width="52.91342" Height="18.89765" ShowHint="False" Font.Charset="1" Font.Color="-16777208" Font.Height="-13" Font.Name="Arial" Font.Style="0" HAlign="haCenter" ParentFont="False" Text="不超载"/>
+      <TfrxLineView Name="Line10" Left="767.24459" Top="0" Width="0" Height="37.7953" ShowHint="False" Diagonal="True"/>
+      <TfrxMemoView Name="Memo26" Left="699.21305" Top="11.33859" Width="60.47248" Height="18.89765" ShowHint="False" DataField="Ƥ��" DataSet="frxdbdtstRK" DataSetName="���" Font.Charset="1" Font.Color="-16777208" Font.Height="-13" Font.Name="Arial" Font.Style="0" HAlign="haCenter" ParentFont="False" Text="[入库.&#34;皮重&#34;]"/>
+      <TfrxMemoView Name="Memo27" Left="771.02412" Top="11.33859" Width="60.47248" Height="18.89765" ShowHint="False" DataField="����" DataSet="frxdbdtstRK" DataSetName="���" Font.Charset="1" Font.Color="-16777208" Font.Height="-13" Font.Name="Arial" Font.Style="0" HAlign="haCenter" ParentFont="False" Text="[入库.&#34;净重&#34;]"/>
+    </TfrxMasterData>
+    <TfrxPageHeader Name="PageHeader1" Height="147.40167" Left="0" Top="18.89765" Width="1046.92981">
+      <TfrxMemoView Name="Memo3" Left="347.71676" Top="26.45671" Width="317.48052" Height="22.67718" ShowHint="False" Font.Charset="1" Font.Color="-16777208" Font.Height="-21" Font.Name="Arial" Font.Style="1" HAlign="haCenter" ParentFont="False" Text="道路运输车辆源头装载登记表"/>
+      <TfrxShapeView Name="Shape2" Left="0" Top="105.82684" Width="1039.37075" Height="41.57483" ShowHint="False"/>
+      <TfrxMemoView Name="Memo1" Left="211.65368" Top="109.60637" Width="41.57483" Height="34.01577" ShowHint="False" Font.Charset="1" Font.Color="-16777208" Font.Height="-13" Font.Name="Arial" Font.Style="0" HAlign="haCenter" ParentFont="False" VAlign="vaCenter" Text="车牌号码"/>
+      <TfrxMemoView Name="Memo12" Left="846.61472" Top="109.60637" Width="56.69295" Height="34.01577" ShowHint="False" Font.Charset="1" Font.Color="-16777208" Font.Height="-13" Font.Name="Arial" Font.Style="0" HAlign="haCenter" ParentFont="False" VAlign="vaCenter" Text="车货总     重(吨)"/>
+      <TfrxMemoView Name="Memo13" Left="325.03958" Top="109.60637" Width="56.69295" Height="34.01577" ShowHint="False" Font.Charset="1" Font.Color="-16777208" Font.Height="-13" Font.Name="Arial" Font.Style="0" HAlign="haCenter" ParentFont="False" Text="驾驶员  姓   名"/>
+      <TfrxLineView Name="Line1" Left="98.26778" Top="105.82684" Width="0" Height="41.57483" ShowHint="False" Diagonal="True"/>
+      <TfrxLineView Name="Line2" Left="196.53556" Top="105.82684" Width="0" Height="41.57483" ShowHint="False" Diagonal="True"/>
+      <TfrxLineView Name="Line3" Left="260.78757" Top="105.82684" Width="0" Height="41.57483" ShowHint="False" Diagonal="True"/>
+      <TfrxLineView Name="Line4" Left="321.26005" Top="105.82684" Width="0" Height="41.57483" ShowHint="False" Diagonal="True"/>
+      <TfrxLineView Name="Line13" Left="34.01577" Top="105.82684" Width="0" Height="41.57483" ShowHint="False" Diagonal="True"/>
+      <TfrxMemoView Name="Memo9" Left="7.55906" Top="109.60637" Width="22.67718" Height="34.01577" ShowHint="False" Font.Charset="1" Font.Color="-16777208" Font.Height="-13" Font.Name="Arial" Font.Style="0" HAlign="haCenter" ParentFont="False" VAlign="vaCenter" Text="序号"/>
+      <TfrxMemoView Name="Memo14" Left="52.91342" Top="109.60637" Width="18.89765" Height="34.01577" ShowHint="False" Font.Charset="1" Font.Color="-16777208" Font.Height="-13" Font.Name="Arial" Font.Style="0" HAlign="haCenter" ParentFont="False" Text="日期"/>
+      <TfrxLineView Name="Line14" Left="385.51206" Top="105.82684" Width="0" Height="41.57483" ShowHint="False" Diagonal="True"/>
+      <TfrxLineView Name="Line15" Left="536.69326" Top="105.82684" Width="0" Height="41.57483" ShowHint="False" Diagonal="True"/>
+      <TfrxMemoView Name="Memo15" Left="102.04731" Top="117.16543" Width="94.48825" Height="18.89765" ShowHint="False" Font.Charset="1" Font.Color="-16777208" Font.Height="-13" Font.Name="Arial" Font.Style="0" HAlign="haCenter" ParentFont="False" Text="车辆所属单位"/>
+      <TfrxLineView Name="Line16" Left="691.65399" Top="105.82684" Width="0" Height="41.57483" ShowHint="False" Diagonal="True"/>
+      <TfrxMemoView Name="Memo17" Left="910.86673" Top="117.16543" Width="56.69295" Height="18.89765" ShowHint="False" Font.Charset="1" Font.Color="-16777208" Font.Height="-13" Font.Name="Arial" Font.Style="0" HAlign="haCenter" ParentFont="False" Text="结果"/>
+      <TfrxMemoView Name="Memo21" Left="275.90569" Top="109.60637" Width="41.57483" Height="34.01577" ShowHint="False" Font.Charset="1" Font.Color="-16777208" Font.Height="-13" Font.Name="Arial" Font.Style="0" HAlign="haCenter" ParentFont="False" VAlign="vaCenter" Text="车牌轴数"/>
+      <TfrxMemoView Name="Memo11" Left="389.29159" Top="109.60637" Width="128.50402" Height="34.01577" ShowHint="False" Font.Charset="1" Font.Color="-16777208" Font.Height="-13" Font.Name="Arial" Font.Style="0" HAlign="haCenter" ParentFont="False" VAlign="vaCenter" Text="  车辆道路  运输证证号"/>
+      <TfrxMemoView Name="Memo22" Left="548.03185" Top="109.60637" Width="124.72449" Height="34.01577" ShowHint="False" Font.Charset="1" Font.Color="-16777208" Font.Height="-13" Font.Name="Arial" Font.Style="0" HAlign="haCenter" ParentFont="False" VAlign="vaCenter" Text="驾驶员从业资格证  证           号"/>
+      <TfrxLineView Name="Line22" Left="839.05566" Top="105.82684" Width="0" Height="41.57483" ShowHint="False" Diagonal="True"/>
+      <TfrxLineView Name="Line23" Left="903.30767" Top="105.82684" Width="0" Height="41.57483" ShowHint="False" Diagonal="True"/>
+      <TfrxLineView Name="Line24" Left="971.33921" Top="105.82684" Width="0" Height="41.57483" ShowHint="False" Diagonal="True"/>
+      <TfrxMemoView Name="Memo23" Left="982.6778" Top="117.16543" Width="56.69295" Height="18.89765" ShowHint="False" Font.Charset="1" Font.Color="-16777208" Font.Height="-13" Font.Name="Arial" Font.Style="0" HAlign="haCenter" ParentFont="False" VAlign="vaCenter" Text="备注"/>
+      <TfrxMemoView Name="Memo8" Left="7.55906" Top="83.14966" Width="94.48825" Height="18.89765" ShowHint="False" Font.Charset="1" Font.Color="-16777208" Font.Height="-13" Font.Name="Arial" Font.Style="1" HAlign="haCenter" ParentFont="False" VAlign="vaCenter" Text="企业名称:"/>
+      <TfrxLineView Name="Line9" Left="763.46506" Top="105.82684" Width="0" Height="41.57483" ShowHint="False" Diagonal="True"/>
+      <TfrxMemoView Name="Memo18" Left="695.43352" Top="117.16543" Width="64.25201" Height="18.89765" ShowHint="False" Font.Charset="1" Font.Color="-16777208" Font.Height="-13" Font.Name="Arial" Font.Style="0" HAlign="haCenter" ParentFont="False" Text="皮重"/>
+      <TfrxMemoView Name="Memo25" Left="767.24459" Top="117.16543" Width="64.25201" Height="18.89765" ShowHint="False" Font.Charset="1" Font.Color="-16777208" Font.Height="-13" Font.Name="Arial" Font.Style="0" HAlign="haCenter" ParentFont="False" Text="净重"/>
+    </TfrxPageHeader>
+    <TfrxPageFooter Name="PageFooter1" Height="22.67718" Left="0" Top="325.03958" Width="1046.92981">
+      <TfrxMemoView Name="Page" Left="442.20501" Top="3.77953" Width="79.37013" Height="18.89765" ShowHint="False" Font.Charset="1" Font.Color="-16777208" Font.Height="-13" Font.Name="Arial" Font.Style="0" ParentFont="False" Text="[Page#]"/>
+    </TfrxPageFooter>
+  </TfrxReportPage>
+</TfrxReport>

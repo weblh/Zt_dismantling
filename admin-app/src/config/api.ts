@@ -17,6 +17,10 @@ export function cosUrl(path?: string | null): string {
   if (!path) return '';
   const trimmed = path.trim();
   if (/^(https?:|data:|blob:)/i.test(trimmed)) return trimmed;
+  // 本机/nginx 静态目录挂在站点根 /images/**，不要拼 Vite BASE（议价 /bargain-web 会拼错）
+  if (trimmed.startsWith('/images/')) {
+    return trimmed;
+  }
   const normalized = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
   return `${COS_BASE_URL}${normalized}`;
 }

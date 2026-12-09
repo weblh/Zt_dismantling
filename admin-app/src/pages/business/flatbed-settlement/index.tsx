@@ -16,6 +16,7 @@ import type { ColumnsType } from 'antd/es/table';
 import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import { getStoredUser } from '@/config/apps';
 import DingTalkOaDetailPanel from '@/components/DingTalkOaDetailPanel';
+import { LIST_TABLE_STICKY } from '@/hooks/useListTableConfig';
 import {
   getFlatbedSettlementOaDetail,
   listFlatbedSettlements,
@@ -215,6 +216,7 @@ export default function FlatbedSettlementPage() {
           columns={columns}
           dataSource={rows}
           scroll={{ x: 1100 }}
+          sticky={LIST_TABLE_STICKY}
           pagination={{ pageSize: 20, showTotal: (t) => `共 ${t} 条` }}
         />
       </Card>

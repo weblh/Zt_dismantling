@@ -1,0 +1,204 @@
+.mss-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 40px;
+  padding: 4px 11px;
+  margin: 0;
+  border: 1px solid #d9d9d9;
+  border-radius: 8px;
+  background: #fff;
+  color: #1f1f1f;
+  font-size: 14px;
+  line-height: 1.5715;
+  text-align: left;
+  cursor: pointer;
+  box-sizing: border-box;
+  transition: border-color 0.2s;
+}
+
+.mss-trigger:hover:not(.is-disabled),
+.mss-trigger:focus-visible {
+  border-color: #13227a;
+  outline: none;
+}
+
+.mss-trigger.is-disabled {
+  background: #f5f5f5;
+  color: rgba(0, 0, 0, 0.25);
+  cursor: not-allowed;
+}
+
+.mss-trigger__text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mss-trigger__text.is-placeholder {
+  color: #bfbfbf;
+}
+
+.mss-trigger__arrow {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: rgba(0, 0, 0, 0.25);
+}
+
+.mss-drawer.ant-drawer .ant-drawer-content {
+  border-radius: 16px 16px 0 0;
+  overflow: hidden;
+}
+
+.mss-drawer.ant-drawer .ant-drawer-body {
+  padding: 0 !important;
+}
+
+.mss-sheet {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: #fff;
+}
+
+.mss-sheet__bar {
+  display: grid;
+  grid-template-columns: 64px 1fr 64px;
+  align-items: center;
+  min-height: 48px;
+  padding: 4px 12px 0;
+  flex-shrink: 0;
+}
+
+.mss-sheet__clear,
+.mss-sheet__close {
+  border: none;
+  background: transparent;
+  padding: 8px 4px;
+  font-size: 15px;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.mss-sheet__clear {
+  color: #1677ff;
+  text-align: left;
+  justify-self: start;
+}
+
+.mss-sheet__close {
+  color: #8c8c8c;
+  text-align: right;
+  justify-self: end;
+}
+
+.mss-sheet__title {
+  text-align: center;
+  font-size: 15px;
+  font-weight: 600;
+  color: #1f1f1f;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mss-sheet__search {
+  padding: 8px 16px 12px;
+  flex-shrink: 0;
+}
+
+.mss-sheet__search-input.ant-input-affix-wrapper {
+  border-radius: 999px;
+  background: #f5f5f5;
+  border-color: transparent;
+  padding-inline: 14px;
+  min-height: 40px;
+}
+
+.mss-sheet__search-input.ant-input-affix-wrapper-focused,
+.mss-sheet__search-input.ant-input-affix-wrapper:focus-within {
+  background: #fff;
+  border-color: #1677ff;
+  box-shadow: none;
+}
+
+.mss-sheet__list {
+  flex: 1;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+}
+
+.mss-sheet__empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 160px;
+  padding: 24px;
+}
+
+.mss-option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 52px;
+  padding: 12px 16px;
+  margin: 0;
+  border: none;
+  border-bottom: 1px solid #f0f0f0;
+  background: #fff;
+  text-align: left;
+  cursor: pointer;
+  font-size: 16px;
+  color: #1f1f1f;
+}
+
+.mss-option:active {
+  background: #fafafa;
+}
+
+.mss-option.is-disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.mss-option__radio {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 2px solid #d9d9d9;
+  box-sizing: border-box;
+  position: relative;
+}
+
+.mss-option__radio.is-checked {
+  border-color: #1677ff;
+}
+
+.mss-option__radio.is-checked::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 10px;
+  height: 10px;
+  margin: -5px 0 0 -5px;
+  border-radius: 50%;
+  background: #1677ff;
+}
+
+.mss-option__label {
+  flex: 1;
+  min-width: 0;
+  word-break: break-all;
+}
+
+.mss-option.is-active .mss-option__label {
+  color: #1677ff;
+}

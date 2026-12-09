@@ -2,59 +2,136 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Table, Button, Space, Tag, Input, Select, DatePicker, Modal, Form, Radio, Upload,
-  InputNumber, message, Image, Tooltip,
+  InputNumber, Image, Tooltip,
 } from 'antd';
+import { appMessage as message } from '@/components/AntdAppBridge';
 import {
   PlusOutlined, ImportOutlined, ExportOutlined, DeleteOutlined,
   HistoryOutlined, UploadOutlined, ColumnWidthOutlined,
 } from '@ant-design/icons';
-import { type ExcelColumn, exportListRows } from '@/utils/excelIo';
+import {
+  type ExcelColumn,
+  type ImportMode,
+  exportListRows,
+  mergeImportedRows,
+  parseNumberCell,
+} from '@/utils/excelIo';
+import { fetchAllFilteredBizRows } from '@/utils/fetchAllFilteredBizRows';
 import type { ColumnsType } from 'antd/es/table';
 import { makeEditColumn } from '@/components/TableEditColumn';
 import BusinessJdySyncButtons from '@/components/BusinessJdySyncButtons';
-import BasicFuzzyFilter, {
-  filterBasicRows,
-  filterBasicRowsByFieldValues,
-} from '@/components/BasicFuzzyFilter';
+import BasicFuzzyFilter from '@/components/BasicFuzzyFilter';
 import EditableCell from '@/components/EditableCell';
 import BizRecordSidePanel from '@/components/BizRecordSidePanel';
+import BizExcelImportModal, { type BizExcelImportOptions } from '@/components/BizExcelImportModal';
 import FinishedProductApprovalDetailDrawer from '@/components/FinishedProductApprovalDetailDrawer';
 import { getJdyBusinessData, syncJdyFinishedProductApproval } from '@/api/jdy';
 import { appendBizDataLog } from '@/api/bizRecordMeta';
 import { getStoredUser } from '@/config/apps';
-import { formatBizDateTime } from '@/utils/localBizStore';
+import {
+  formatBizDateTime,
+  getLocalBizRows,
+  setLocalBizRows,
+} from '@/utils/localBizStore';
+import {
+  batchStartImportProcesses,
+  resolveImportRecordKey,
+  withImportProcessFields,
+} from '@/utils/bizImportProcess';
+import { resolveSalesApprovalRecordKey } from '@/utils/salesApprovalRecordKey';
+import {
+  collectUsedSalesCodes,
+  dedupeSalesApprovalRows,
+  mergeLocalRemoteSalesRows,
+  upsertSalesLocalRow,
+} from '@/utils/salesApprovalRows';
 import { useListTableConfig, getColumnKey } from '@/hooks/useListTableConfig';
+import { useServerListQuery } from '@/hooks/useServerListQuery';
 import { getPageListConfig, setPageSearchFieldKeys } from '@/utils/listUiConfig';
 import dayjs from 'dayjs';
 import type { UploadFile } from 'antd/es/upload/interface';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { withMobilePagination } from '@/utils/mobileUi';
-import { resolveNextSalesCode } from '@/utils/salesCode';
+import { nextSalesCodeFromList, resolveNextSalesCode } from '@/utils/salesCode';
+import { collectUploadImages, urlsToUploadFileList } from '@/utils/h5Upload';
+import type { FieldFilterOp } from '@/utils/fieldFilterOps';
 
 const BIZ_KEY = 'finished-product-approval';
 const PAGE_LIST_KEY = 'sales.finished-product-approval';
+const DEFAULT_SORT = { key: 'submitTime', order: 'descend' as const };
 
 const EXCEL_COLUMNS: ExcelColumn[] = [
-  { key: 'code', title: '编号' },
-  { key: 'deliveryDate', title: '出货日期' },
-  { key: 'syncDate', title: '过磅同步日期' },
-  { key: 'carNo', title: '车号' },
-  { key: 'receiver', title: '收货单位' },
-  { key: 'warehouse', title: '仓库' },
-  { key: 'productName', title: '品名' },
-  { key: 'model', title: '型号' },
-  { key: 'grossWeight', title: '毛重' },
-  { key: 'tareWeight', title: '皮重' },
-  { key: 'netWeight', title: '净重' },
-  { key: 'unitPrice', title: '单价' },
-  { key: 'totalPrice', title: '总价' },
-  { key: 'customer', title: '客户' },
-  { key: 'address', title: '地址' },
-  { key: 'contact', title: '联系方式' },
-  { key: 'paymentStatus', title: '回款情况' },
-  { key: 'submitter', title: '提交人' },
-  { key: 'submitTime', title: '提交时间' },
-  { key: 'updateTime', title: '更新时间' },
+  { key: 'dataId', title: 'data_id', aliases: ['dataId', '数据ID', '简道云ID'], optional: true },
+  { key: 'code', title: '编号', aliases: ['流水号', '单据编号'], optional: true },
+  {
+    key: 'deliveryDate',
+    title: '出货日期',
+    aliases: ['出库日期', '销售日期', '日期'],
+  },
+  { key: 'poundNo', title: '磅单号', aliases: ['提单号', '过磅单号'], optional: true },
+  {
+    key: 'syncDate',
+    title: '过磅同步日期',
+    aliases: ['过磅司称日期', '司称日期'],
+    optional: true,
+  },
+  { key: 'carNo', title: '车号', aliases: ['车牌号', '车牌'] },
+  { key: 'receiver', title: '收货单位', aliases: ['收货方'], optional: true },
+  { key: 'warehouse', title: '仓库', aliases: ['库房'], optional: true },
+  { key: 'productName', title: '品名', aliases: ['产品名称', '物料名称'] },
+  { key: 'model', title: '型号', aliases: ['规格', '规格型号'], optional: true },
+  { key: 'grossWeight', title: '毛重', importParse: parseNumberCell, optional: true },
+  { key: 'tareWeight', title: '皮重', importParse: parseNumberCell, optional: true },
+  {
+    key: 'deductWeight',
+    title: '扣重',
+    aliases: ['扣减重量', '扣吨'],
+    importParse: parseNumberCell,
+    optional: true,
+  },
+  { key: 'netWeight', title: '净重', importParse: parseNumberCell, optional: true },
+  {
+    key: 'unitPrice',
+    title: '单价',
+    aliases: ['单价 (RMB/吨含税)', '单价(RMB/吨含税)', '单价 (RMB/吨)', '单价(RMB/吨)', 'RMB/吨'],
+    importParse: parseNumberCell,
+    optional: true,
+  },
+  {
+    key: 'totalPrice',
+    title: '总价',
+    aliases: ['总价 （含税）', '总价(含税)', '合价 (含税)', '合价(含税)', '合价', '价 (含税)', '价(含税)'],
+    importParse: parseNumberCell,
+    optional: true,
+  },
+  {
+    key: 'contractNo',
+    title: '合同号',
+    aliases: ['合同编号', '合同'],
+    optional: true,
+  },
+  { key: 'customer', title: '客户', aliases: ['客户名称'], optional: true },
+  { key: 'address', title: '地址', aliases: ['收货地址'], optional: true },
+  { key: 'contact', title: '联系方式', aliases: ['电话', '手机号', '联系电话'], optional: true },
+  { key: 'paymentStatus', title: '回款情况', aliases: ['回款状态'], optional: true },
+  {
+    key: 'outWeight',
+    title: '出库吨重',
+    aliases: ['出库重量', '出库吨'],
+    importParse: parseNumberCell,
+    optional: true,
+  },
+  {
+    key: 'timeAmount',
+    title: '实际到账金额',
+    aliases: ['时间到账金额', '到账金额'],
+    importParse: parseNumberCell,
+    optional: true,
+  },
+  { key: 'description', title: '情况说明', aliases: ['说明', '备注', 'remark'], optional: true },
+  { key: 'submitter', title: '提交人', optional: true },
+  { key: 'submitTime', title: '提交时间', optional: true },
+  { key: 'updateTime', title: '更新时间', optional: true },
 ];
 
 
@@ -74,6 +151,7 @@ const INLINE_TEXT_KEYS = new Set([
 const INLINE_NUMBER_KEYS = new Set([
   'grossWeight',
   'tareWeight',
+  'deductWeight',
   'netWeight',
   'unitPrice',
   'totalPrice',
@@ -84,7 +162,7 @@ const INLINE_NUMBER_KEYS = new Set([
 interface ApprovalItem {
   key: string;
   dataId?: string;
-  id?: number | string;
+  id: number;
   code: string;
   deliveryDate: string;
   poundNo: string;
@@ -97,6 +175,7 @@ interface ApprovalItem {
   model: string;
   grossWeight: number;
   tareWeight: number;
+  deductWeight: number;
   netWeight: number;
   contractNo?: string;
   unitPrice: number;
@@ -188,12 +267,12 @@ const productNameColors: Record<string, string> = {
   '其他6': 'pink',
 };
 
-const mockData: ApprovalItem[] = [
+const mockData = [
   {
     key: '1', code: '202608030...', deliveryDate: '2026-08-03 18:34:47', poundNo: 'XS20260803002',
     syncDate: '2026-08-03 10:10:38', carNo: '晋A6TS98', receiver: '冯张', warehouse: '',
     productName: '底盘料', productNameColor: 'orange', model: '',
-    grossWeight: 0, tareWeight: 0, netWeight: 0, unitPrice: 0, totalPrice: 0,
+    grossWeight: 0, tareWeight: 0, deductWeight: 0, netWeight: 0, unitPrice: 0, totalPrice: 0,
     customer: '', address: '', contact: '', paymentStatus: '', outWeight: 0, timeAmount: 0,
     description: '', image: '', attachment: '',
     submitter: '张三', submitTime: '2026-08-03 18:34:47', updateTime: '2026-08-03 18:34:47',
@@ -203,7 +282,7 @@ const mockData: ApprovalItem[] = [
     key: '2', code: '202608030...', deliveryDate: '2026-08-03 18:35:44', poundNo: 'XS20260803001',
     syncDate: '2026-08-03 10:09:20', carNo: '晋A6TS98', receiver: '冯张', warehouse: '',
     productName: '橡胶', productNameColor: 'gold', model: '',
-    grossWeight: 0, tareWeight: 0, netWeight: 0, unitPrice: 0, totalPrice: 0,
+    grossWeight: 0, tareWeight: 0, deductWeight: 0, netWeight: 0, unitPrice: 0, totalPrice: 0,
     customer: '', address: '', contact: '', paymentStatus: '', outWeight: 0, timeAmount: 0,
     description: '', image: '', attachment: '',
     submitter: '张三', submitTime: '2026-08-03 18:35:44', updateTime: '2026-08-03 18:35:44',
@@ -213,7 +292,7 @@ const mockData: ApprovalItem[] = [
     key: '3', code: '202608020...', deliveryDate: '2026-08-02 18:33:57', poundNo: 'XS20260802002',
     syncDate: '2026-08-02 13:39:24', carNo: '晋A6TS98', receiver: '冯张', warehouse: '',
     productName: '底盘料', productNameColor: 'orange', model: '',
-    grossWeight: 0, tareWeight: 0, netWeight: 0, unitPrice: 0, totalPrice: 0,
+    grossWeight: 0, tareWeight: 0, deductWeight: 0, netWeight: 0, unitPrice: 0, totalPrice: 0,
     customer: '', address: '', contact: '', paymentStatus: '', outWeight: 0, timeAmount: 0,
     description: '', image: '', attachment: '',
     submitter: '张三', submitTime: '2026-08-02 18:33:57', updateTime: '2026-08-02 18:33:57',
@@ -223,7 +302,7 @@ const mockData: ApprovalItem[] = [
     key: '4', code: '202608020...', deliveryDate: '2026-08-02 18:32:13', poundNo: 'XS20260802001',
     syncDate: '2026-08-02 13:37:20', carNo: '晋A6TS98', receiver: '冯张', warehouse: '',
     productName: '橡胶', productNameColor: 'gold', model: '',
-    grossWeight: 0, tareWeight: 0, netWeight: 0, unitPrice: 0, totalPrice: 0,
+    grossWeight: 0, tareWeight: 0, deductWeight: 0, netWeight: 0, unitPrice: 0, totalPrice: 0,
     customer: '', address: '', contact: '', paymentStatus: '', outWeight: 0, timeAmount: 0,
     description: '', image: '', attachment: '',
     submitter: '张三', submitTime: '2026-08-02 18:32:13', updateTime: '2026-08-02 18:32:13',
@@ -233,7 +312,7 @@ const mockData: ApprovalItem[] = [
     key: '5', code: '202608010...', deliveryDate: '2026-08-01 16:34:13', poundNo: 'XS20260801005',
     syncDate: '2026-08-01 16:43:14', carNo: '晋L73813', receiver: '丰驰', warehouse: '',
     productName: '撕碎料', productNameColor: 'red', model: '',
-    grossWeight: 0, tareWeight: 0, netWeight: 0, unitPrice: 0, totalPrice: 0,
+    grossWeight: 0, tareWeight: 0, deductWeight: 0, netWeight: 0, unitPrice: 0, totalPrice: 0,
     customer: '', address: '', contact: '', paymentStatus: '', outWeight: 0, timeAmount: 0,
     description: '', image: '', attachment: '',
     submitter: '王五', submitTime: '2026-08-01 16:34:13', updateTime: '2026-08-01 16:34:13',
@@ -243,7 +322,7 @@ const mockData: ApprovalItem[] = [
     key: '6', code: '202608010...', deliveryDate: '2026-08-01 16:15:50', poundNo: 'XS20260801004',
     syncDate: '2026-08-01 16:15:50', carNo: '晋L3456', receiver: '丰驰', warehouse: '',
     productName: '撕碎料', productNameColor: 'red', model: '',
-    grossWeight: 0, tareWeight: 0, netWeight: 0, unitPrice: 0, totalPrice: 0,
+    grossWeight: 0, tareWeight: 0, deductWeight: 0, netWeight: 0, unitPrice: 0, totalPrice: 0,
     customer: '', address: '', contact: '', paymentStatus: '', outWeight: 0, timeAmount: 0,
     description: '', image: '', attachment: '',
     submitter: '王五', submitTime: '2026-08-01 16:15:50', updateTime: '2026-08-01 16:15:50',
@@ -253,7 +332,7 @@ const mockData: ApprovalItem[] = [
     key: '7', code: '202608010...', deliveryDate: '2026-08-01 18:31:12', poundNo: 'XS20260801003',
     syncDate: '2026-08-01 16:02:10', carNo: '晋JRL297', receiver: '洪洞', warehouse: '',
     productName: '其他3', productNameColor: 'lime', model: '',
-    grossWeight: 0, tareWeight: 0, netWeight: 0, unitPrice: 0, totalPrice: 0,
+    grossWeight: 0, tareWeight: 0, deductWeight: 0, netWeight: 0, unitPrice: 0, totalPrice: 0,
     customer: '', address: '', contact: '', paymentStatus: '', outWeight: 0, timeAmount: 0,
     description: '', image: '', attachment: '',
     submitter: '赵六', submitTime: '2026-08-01 18:31:12', updateTime: '2026-08-01 18:31:12',
@@ -263,7 +342,7 @@ const mockData: ApprovalItem[] = [
     key: '8', code: '202608010...', deliveryDate: '2026-08-01 18:30:58', poundNo: 'XS20260801002',
     syncDate: '2026-08-01 13:59:25', carNo: '晋JRL297', receiver: '洪洞', warehouse: '',
     productName: '其他3', productNameColor: 'lime', model: '',
-    grossWeight: 0, tareWeight: 0, netWeight: 0, unitPrice: 0, totalPrice: 0,
+    grossWeight: 0, tareWeight: 0, deductWeight: 0, netWeight: 0, unitPrice: 0, totalPrice: 0,
     customer: '', address: '', contact: '', paymentStatus: '', outWeight: 0, timeAmount: 0,
     description: '', image: '', attachment: '',
     submitter: '赵六', submitTime: '2026-08-01 18:30:58', updateTime: '2026-08-01 18:30:58',
@@ -273,7 +352,7 @@ const mockData: ApprovalItem[] = [
     key: '9', code: '202608010...', deliveryDate: '2026-08-01 18:30:43', poundNo: 'XS20260801001',
     syncDate: '2026-08-01 09:12:07', carNo: '晋JRL297', receiver: '洪洞', warehouse: '',
     productName: '其他3', productNameColor: 'lime', model: '',
-    grossWeight: 0, tareWeight: 0, netWeight: 0, unitPrice: 0, totalPrice: 0,
+    grossWeight: 0, tareWeight: 0, deductWeight: 0, netWeight: 0, unitPrice: 0, totalPrice: 0,
     customer: '', address: '', contact: '', paymentStatus: '', outWeight: 0, timeAmount: 0,
     description: '', image: '', attachment: '',
     submitter: '赵六', submitTime: '2026-08-01 18:30:43', updateTime: '2026-08-01 18:30:43',
@@ -283,7 +362,7 @@ const mockData: ApprovalItem[] = [
     key: '10', code: '202607310...', deliveryDate: '2026-07-31 18:21:38', poundNo: 'XS20260731001',
     syncDate: '2026-07-31 17:24:05', carNo: '晋A6TS98', receiver: '冯张', warehouse: '',
     productName: '橡胶', productNameColor: 'gold', model: '',
-    grossWeight: 0, tareWeight: 0, netWeight: 0, unitPrice: 0, totalPrice: 0,
+    grossWeight: 0, tareWeight: 0, deductWeight: 0, netWeight: 0, unitPrice: 0, totalPrice: 0,
     customer: '', address: '', contact: '', paymentStatus: '', outWeight: 0, timeAmount: 0,
     description: '', image: '', attachment: '',
     submitter: '张三', submitTime: '2026-07-31 18:21:38', updateTime: '2026-07-31 18:21:38',
@@ -293,7 +372,7 @@ const mockData: ApprovalItem[] = [
     key: '11', code: '202607300...', deliveryDate: '2026-07-30 15:18:03', poundNo: 'XS20260730001',
     syncDate: '2026-07-30 15:05:55', carNo: '晋JRL297', receiver: '洪洞', warehouse: '',
     productName: '其他3', productNameColor: 'lime', model: '',
-    grossWeight: 0, tareWeight: 0, netWeight: 0, unitPrice: 0, totalPrice: 0,
+    grossWeight: 0, tareWeight: 0, deductWeight: 0, netWeight: 0, unitPrice: 0, totalPrice: 0,
     customer: '', address: '', contact: '', paymentStatus: '', outWeight: 0, timeAmount: 0,
     description: '', image: '', attachment: '',
     submitter: '赵六', submitTime: '2026-07-30 15:18:03', updateTime: '2026-07-30 15:18:03',
@@ -303,7 +382,7 @@ const mockData: ApprovalItem[] = [
     key: '12', code: '202607310...', deliveryDate: '2026-07-30 15:17:53', poundNo: 'XS20260713007',
     syncDate: '2026-07-13 09:10:35', carNo: '晋L3456', receiver: '丰驰', warehouse: '',
     productName: '撕碎料', productNameColor: 'red', model: '',
-    grossWeight: 0, tareWeight: 0, netWeight: 0, unitPrice: 0, totalPrice: 0,
+    grossWeight: 0, tareWeight: 0, deductWeight: 0, netWeight: 0, unitPrice: 0, totalPrice: 0,
     customer: '', address: '', contact: '', paymentStatus: '', outWeight: 0, timeAmount: 0,
     description: '', image: '', attachment: '',
     submitter: '王五', submitTime: '2026-07-30 15:17:53', updateTime: '2026-07-30 15:17:53',
@@ -313,7 +392,7 @@ const mockData: ApprovalItem[] = [
     key: '13', code: '202607300...', deliveryDate: '2026-07-30 11:57:17', poundNo: '',
     syncDate: '2026-07-30', carNo: '晋L11155', receiver: '丰驰', warehouse: '成品库',
     productName: '撕碎料', productNameColor: 'red', model: '破碎',
-    grossWeight: 0, tareWeight: 0, netWeight: 0, unitPrice: 0, totalPrice: 0,
+    grossWeight: 0, tareWeight: 0, deductWeight: 0, netWeight: 0, unitPrice: 0, totalPrice: 0,
     customer: '', address: '', contact: '', paymentStatus: '', outWeight: 0, timeAmount: 0,
     description: '', image: '', attachment: '',
     submitter: '王五', submitTime: '2026-07-30 11:57:17', updateTime: '2026-07-30 11:57:17',
@@ -323,7 +402,7 @@ const mockData: ApprovalItem[] = [
     key: '14', code: '202607300...', deliveryDate: '2026-07-14 11:55:09', poundNo: '',
     syncDate: '2026-07-14', carNo: '晋L11155', receiver: '华成', warehouse: '成品库',
     productName: '撕碎料', productNameColor: 'red', model: '车',
-    grossWeight: 0, tareWeight: 0, netWeight: 0, unitPrice: 0, totalPrice: 0,
+    grossWeight: 0, tareWeight: 0, deductWeight: 0, netWeight: 0, unitPrice: 0, totalPrice: 0,
     customer: '', address: '', contact: '', paymentStatus: '', outWeight: 0, timeAmount: 0,
     description: '', image: '', attachment: '',
     submitter: '孙八', submitTime: '2026-07-14 11:55:09', updateTime: '2026-07-14 11:55:09',
@@ -399,11 +478,23 @@ const baseColumns: ColumnsType<ApprovalItem> = [
     render: (val: number) => val ? val.toFixed(2) : '-',
   },
   {
+    title: <span style={{ whiteSpace: 'nowrap' }}>扣重</span>,
+    dataIndex: 'deductWeight',
+    width: 90,
+    align: 'right',
+    render: (val: number) => val ? val.toFixed(2) : '-',
+  },
+  {
     title: <span style={{ whiteSpace: 'nowrap' }}>净重</span>,
     dataIndex: 'netWeight',
     width: 90,
     align: 'right',
     render: (val: number) => val ? val.toFixed(2) : '-',
+  },
+  {
+    title: <span style={{ whiteSpace: 'nowrap' }}>合同号</span>,
+    dataIndex: 'contractNo',
+    width: 120,
   },
   {
     title: <span style={{ whiteSpace: 'nowrap' }}>单价(RMB/吨含税)</span>,
@@ -447,7 +538,7 @@ const baseColumns: ColumnsType<ApprovalItem> = [
     render: (val: number) => val ? val.toFixed(2) : '-',
   },
   {
-    title: <span style={{ whiteSpace: 'nowrap' }}>时间到账金额</span>,
+    title: <span style={{ whiteSpace: 'nowrap' }}>实际到账金额</span>,
     dataIndex: 'timeAmount',
     width: 120,
     align: 'right',
@@ -535,8 +626,10 @@ const beforeUpload = (file: UploadFile) => {
   const isLt5M = (file.size ?? 0) / 1024 / 1024 < 5;
   if (!isLt5M) {
     message.error('文件大小不能超过 5MB!');
+    return Upload.LIST_IGNORE;
   }
-  return isLt5M || false;
+  // 阻止自动上传，保留 originFileObj，提交时走 /api/files/images
+  return false;
 };
 
 const FILTER_FIELDS = [
@@ -566,33 +659,47 @@ const FIELD_LABELS: Record<string, string> = {
   ...Object.fromEntries(FILTER_FIELDS.map(({ key, label }) => [key, label])),
   grossWeight: '毛重',
   tareWeight: '皮重',
+  deductWeight: '扣重',
   netWeight: '净重',
   unitPrice: '单价',
   totalPrice: '总价',
   address: '地址',
   contact: '联系方式',
   outWeight: '出库吨重',
-  timeAmount: '时间到账金额',
+  timeAmount: '实际到账金额',
 };
 
-function salesRecordKey(record: Pick<ApprovalItem, 'key' | 'dataId' | 'id'> | null | undefined) {
-  if (!record) return undefined;
-  if (record.dataId) return String(record.dataId);
-  if (record.id != null && record.id !== '') return String(record.id);
-  if (record.key) return String(record.key);
-  return undefined;
+function salesRecordKey(
+  record: Pick<ApprovalItem, 'key' | 'dataId' | 'id' | 'code'> | null | undefined,
+) {
+  const k = resolveSalesApprovalRecordKey(record);
+  return k || undefined;
+}
+
+function toNumericId(r: Record<string, unknown>): number {
+  const n = Number(r.id);
+  if (Number.isFinite(n) && n > 0) return n;
+  const fromKey = Number(String(r.dataId ?? r.key ?? '').replace(/\D/g, '').slice(-12));
+  if (Number.isFinite(fromKey) && fromKey > 0) return fromKey;
+  return Date.now();
 }
 
 function mapSalesRow(r: Record<string, unknown>): ApprovalItem {
   const productName = String(r.productName || '');
+  const id = toNumericId(r);
+  const code = String(r.code ?? '').trim();
+  // 列表 key 必须唯一：优先编号，绝不用可能重复的 dataId
+  const key = code || String(r.key ?? '').trim() || `id:${id}`;
   return {
     ...(r as unknown as ApprovalItem),
-    key: String(r.id ?? r.dataId ?? r.key ?? ''),
-    dataId: r.dataId != null ? String(r.dataId) : undefined,
-    id: r.id as number | string | undefined,
+    key,
+    code,
+    dataId: r.dataId != null && String(r.dataId).trim() ? String(r.dataId).trim() : undefined,
+    id,
     description: String(r.description ?? r.remark ?? ''),
     productName,
     productNameColor: productNameColors[productName] || String(r.productNameColor || 'default'),
+    deductWeight: Number(r.deductWeight) || 0,
     image: toUrlList(r.image as string[] | string | null),
     attachment: toUrlList(r.attachment as string[] | string | null),
   };
@@ -610,6 +717,17 @@ export default function FinishedProductApproval() {
     const keys = getPageListConfig(PAGE_LIST_KEY).searchFieldKeys || [];
     return Object.fromEntries(keys.map((key) => [key, '']));
   });
+  const [fieldOps, setFieldOps] = useState<Record<string, FieldFilterOp>>({});
+
+  const resetToFirstPage = useCallback(() => setPageNo(1), []);
+  const { onSortChange, listQuery } = useServerListQuery({
+    defaultSort: DEFAULT_SORT,
+    selectedFields,
+    fieldValues,
+    fieldOps,
+    onFiltersChangeResetPage: resetToFirstPage,
+  });
+
   const [dataSource, setDataSource] = useState<ApprovalItem[]>([]);
   const [total, setTotal] = useState(0);
   const [pageNo, setPageNo] = useState(1);
@@ -622,6 +740,8 @@ export default function FinishedProductApproval() {
   const [metaTick, setMetaTick] = useState(0);
   const [detailOpen, setDetailOpen] = useState(false);
   const [detailRecord, setDetailRecord] = useState<ApprovalItem | null>(null);
+  const [importModalOpen, setImportModalOpen] = useState(false);
+  const [savingForm, setSavingForm] = useState(false);
   const [form] = Form.useForm();
 
   const openDetail = useCallback((record: ApprovalItem) => {
@@ -629,6 +749,27 @@ export default function FinishedProductApproval() {
     setDetailOpen(true);
   }, []);
 
+  // 纠正本地：去重同编号 + 销售节点展示纠正为库管
+  useEffect(() => {
+    const local = getLocalBizRows<ApprovalItem>(BIZ_KEY);
+    let changed = false;
+    const fixed = dedupeSalesApprovalRows(
+      local.map((row) => {
+        const status = String(row.processStatus || '');
+        if (status !== '审批中') return row;
+        const node = String(row.currentNode || '').trim();
+        if (node && node !== '-' && node !== '销售' && !node.includes('销售')) return row;
+        changed = true;
+        return { ...row, currentNode: '库管', currentHandler: '库管员' };
+      }),
+    );
+    if (changed || fixed.length !== local.length) {
+      setLocalBizRows(BIZ_KEY, fixed);
+      setReloadKey((k) => k + 1);
+    }
+  }, []);
+
+  // 列表筛选排序由后端全量处理
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -638,6 +779,7 @@ export default function FinishedProductApproval() {
           pageNo,
           pageSize,
           keyword: keyword || undefined,
+          ...listQuery,
         });
         if (cancelled) return;
         const remote = ((res.data?.records || []) as Record<string, unknown>[]).map(mapSalesRow);
@@ -656,7 +798,7 @@ export default function FinishedProductApproval() {
     return () => {
       cancelled = true;
     };
-  }, [pageNo, pageSize, keyword, reloadKey]);
+  }, [keyword, reloadKey, listQuery, pageNo, pageSize]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -668,12 +810,8 @@ export default function FinishedProductApproval() {
     return () => clearTimeout(timer);
   }, [searchValue, keyword]);
 
-  const displayData = useMemo(() => {
-    if (selectedFields.length > 0) {
-      return filterBasicRowsByFieldValues(dataSource, fieldValues, selectedFields);
-    }
-    return filterBasicRows(dataSource, searchValue, selectedFields);
-  }, [dataSource, searchValue, selectedFields, fieldValues]);
+
+  /** 服务端分页契约：当前页 dataSource 条数不得超过 pageSize，否则 antd 报警 */
 
   const handleAdd = async () => {
     setEditing(null);
@@ -716,6 +854,8 @@ export default function FinishedProductApproval() {
         ...record,
         deliveryDate: toPickerDate(record.deliveryDate),
         syncDate: toPickerDate(record.syncDate),
+        images: urlsToUploadFileList(toUrlList(record.image), 'fp-img'),
+        attachments: urlsToUploadFileList(toUrlList(record.attachment), 'fp-att'),
       });
     });
   }, [form]);
@@ -836,14 +976,39 @@ export default function FinishedProductApproval() {
     columns,
     components: tableComponents,
     scrollX,
+    sticky,
     resetColumnSettings,
-  } = useListTableConfig<ApprovalItem>({
+    columnVisibilityButton,
+    } = useListTableConfig<ApprovalItem>({
     pageKey: PAGE_LIST_KEY,
     defaultColumns,
     minScrollX: 3200,
+    defaultSort: DEFAULT_SORT,
+    onSortChange,
+    headerMenu: {
+      fieldValues,
+      onFieldValuesChange: setFieldValues,
+      selectedFields,
+      onSelectedFieldsChange: (nextKeys) => {
+        setSelectedFields(nextKeys);
+        setFieldOps((prev) => {
+          const keep: Record<string, FieldFilterOp> = {};
+          nextKeys.forEach((k) => {
+            if (prev[k]) keep[k] = prev[k];
+          });
+          return keep;
+        });
+      },
+      fieldOps,
+      onFieldOpsChange: setFieldOps,
+      optionSource: dataSource,
+      excludeKeys: ['action'],
+    },
   });
 
   const handleModalOk = async (saveDraft: boolean) => {
+    if (savingForm) return;
+    setSavingForm(true);
     try {
       const values = await form.validateFields();
       const user = getStoredUser();
@@ -851,33 +1016,125 @@ export default function FinishedProductApproval() {
       const operator = user.nickname || user.username || '系统';
       let code = String(values.code || '').trim();
       if (!editing) {
+        const usedCodes = collectUsedSalesCodes(
+          dataSource,
+          getLocalBizRows<ApprovalItem>(BIZ_KEY),
+        );
         code = await resolveNextSalesCode(
           'finished-product-approval',
-          dataSource.map((r) => r.code),
+          usedCodes,
           values.deliveryDate || dayjs(),
         );
+        // 再挡一层：若仍撞号则本地顺延
+        const used = new Set(usedCodes);
+        if (used.has(code)) {
+          code = nextSalesCodeFromList(
+            'finished-product-approval',
+            [...usedCodes, code],
+            values.deliveryDate || dayjs(),
+          );
+        }
       }
+      const wasRejected =
+        !!editing &&
+        (String(editing.processStatus || '').includes('驳回') ||
+          String(editing.processStatus || '') === 'rejected');
+      const processFields = saveDraft
+        ? {
+            processStatus: editing?.processStatus || '草稿',
+            currentNode: editing?.currentNode || '-',
+            currentHandler: editing?.currentHandler || '-',
+          }
+        : wasRejected || !editing
+          ? {
+              processStatus: '审批中',
+              currentNode: '库管',
+              currentHandler: '库管员',
+            }
+          : {
+              processStatus: editing?.processStatus || '审批中',
+              currentNode: editing?.currentNode || '库管',
+              currentHandler: editing?.currentHandler || '库管员',
+            };
+      const image = await collectUploadImages(
+        (Array.isArray(values.images) ? values.images : []) as UploadFile[],
+        9,
+      );
+      const attachment = await collectUploadImages(
+        (Array.isArray(values.attachments) ? values.attachments : []) as UploadFile[],
+        9,
+      );
+      const { images: _images, attachments: _attachments, ...restValues } = values as Record<string, unknown> & {
+        images?: UploadFile[];
+        attachments?: UploadFile[];
+      };
       const payload = {
-        ...values,
+        ...restValues,
         code,
+        deductWeight: Number(values.deductWeight) || 0,
         deliveryDate: values.deliveryDate?.format?.('YYYY-MM-DD HH:mm:ss') || values.deliveryDate || '',
         syncDate: values.syncDate?.format?.('YYYY-MM-DD HH:mm:ss') || values.syncDate || '',
+        image,
+        attachment,
         submitter: editing?.submitter || operator,
         submitTime: editing?.submitTime || now,
         updateTime: now,
+        ...processFields,
       };
       let saved: ApprovalItem;
       if (editing) {
         saved = { ...editing, ...payload };
-        setDataSource((prev) => prev.map((r) => (r.key === editing.key ? saved : r)));
-        message.success(saveDraft ? '草稿保存成功' : '修改成功');
+        setLocalBizRows(BIZ_KEY, upsertSalesLocalRow(getLocalBizRows<ApprovalItem>(BIZ_KEY), saved));
+        setDataSource((prev) =>
+          dedupeSalesApprovalRows(
+            prev.map((r) =>
+              r.key === editing.key || r.id === editing.id || (editing.code && r.code === editing.code)
+                ? saved
+                : r,
+            ),
+          ),
+        );
+        message.success(
+          saveDraft ? '草稿保存成功' : wasRejected ? '已重新提交' : '修改成功',
+        );
+        // 草稿/驳回提交都要发起库管待办（含地磅写入的草稿补全后提交）
+        if (!saveDraft) {
+          const wasDraft =
+            String(editing.processStatus || '').includes('草稿') ||
+            String(editing.processStatus || '') === 'draft' ||
+            !String(editing.processStatus || '').trim();
+          if (wasRejected || wasDraft) {
+            const rk = salesRecordKey(saved);
+            if (rk) {
+              await batchStartImportProcesses({
+                bizKey: BIZ_KEY,
+                recordKeys: [rk],
+                operatorName: operator,
+                notify: false,
+              });
+            }
+          }
+        }
       } else {
+        const id = Date.now();
         saved = {
-          key: String(Date.now()),
           ...payload,
+          // 新建单不要沿用表单里可能残留的 dataId，否则会串到旧单日志/流程
+          dataId: undefined,
+          id,
+          key: code || String(id),
         } as ApprovalItem;
-        setDataSource((prev) => [saved, ...prev]);
+        setLocalBizRows(BIZ_KEY, upsertSalesLocalRow(getLocalBizRows<ApprovalItem>(BIZ_KEY), saved));
+        setDataSource((prev) => dedupeSalesApprovalRows([saved, ...prev]));
         message.success(saveDraft ? '草稿保存成功' : '提交成功');
+        if (!saveDraft) {
+          await batchStartImportProcesses({
+            bizKey: BIZ_KEY,
+            recordKeys: [salesRecordKey(saved) || String(id)],
+            operatorName: operator,
+            notify: false,
+          });
+        }
       }
       const recordKey = salesRecordKey(saved);
       if (recordKey) {
@@ -894,8 +1151,11 @@ export default function FinishedProductApproval() {
       }
       setEditing(null);
       setModalOpen(false);
-    } catch {
-      message.error('请填写必要信息');
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : '';
+      message.error(msg && !/validat/i.test(msg) ? msg : '请填写必要信息');
+    } finally {
+      setSavingForm(false);
     }
   };
 
@@ -908,14 +1168,157 @@ export default function FinishedProductApproval() {
 
   
   const handleExport = () => {
-    exportListRows({
-      allRows: displayData,
-      selectedRowKeys: selectedRowKeys,
+    void exportListRows({
+      allRows: dataSource,
+      selectedRowKeys,
       columns: EXCEL_COLUMNS,
       fileName: '成品销售审批单',
+      rowKey: (r) => r.key,
+      fetchAllRows: () =>
+        fetchAllFilteredBizRows(
+          BIZ_KEY,
+          { keyword: keyword || undefined, ...listQuery },
+          mapSalesRow,
+        ),
     });
   };
 
+  const handleImportRows = async (
+    rows: Record<string, unknown>[],
+    mode: ImportMode,
+    options?: BizExcelImportOptions,
+  ) => {
+    const user = getStoredUser();
+    const now = formatBizDateTime();
+    const operator = user.nickname || user.username || '系统';
+    const triggerProcess = Boolean(options?.triggerProcess);
+    const existing = getLocalBizRows<ApprovalItem>(BIZ_KEY);
+    const baseTs = Date.now();
+    const codeSeed = [
+      ...dataSource.map((r) => r.code),
+      ...existing.map((r) => r.code),
+    ].filter(Boolean);
+    const normalized: Record<string, unknown>[] = [];
+    for (let i = 0; i < rows.length; i += 1) {
+      const r = rows[i];
+      const productName = String(r.productName ?? '');
+      const dataId = String(r.dataId ?? '').trim() || undefined;
+      const id = baseTs + i;
+      let code = String(r.code ?? '').trim();
+      if (!code) {
+        try {
+          code = await resolveNextSalesCode(
+            'finished-product-approval',
+            codeSeed,
+            r.deliveryDate ? dayjs(String(r.deliveryDate)) : dayjs(),
+          );
+        } catch {
+          code = `IMP${dayjs().format('YYYYMMDD')}${String(i + 1).padStart(4, '0')}`;
+        }
+        codeSeed.push(code);
+      }
+      normalized.push(
+        withImportProcessFields(
+          {
+            dataId,
+            code,
+            deliveryDate: String(r.deliveryDate ?? ''),
+            poundNo: String(r.poundNo ?? ''),
+            syncDate: String(r.syncDate ?? ''),
+            carNo: String(r.carNo ?? ''),
+            receiver: String(r.receiver ?? ''),
+            warehouse: String(r.warehouse ?? ''),
+            productName,
+            productNameColor: productNameColors[productName] || 'default',
+            model: String(r.model ?? ''),
+            grossWeight: Number(r.grossWeight) || 0,
+            tareWeight: Number(r.tareWeight) || 0,
+            deductWeight: Number(r.deductWeight) || 0,
+            netWeight: Number(r.netWeight) || 0,
+            unitPrice: Number(r.unitPrice) || 0,
+            totalPrice: Number(r.totalPrice) || 0,
+            contractNo: String(r.contractNo ?? ''),
+            customer: String(r.customer ?? ''),
+            address: String(r.address ?? ''),
+            contact: String(r.contact ?? ''),
+            paymentStatus: String(r.paymentStatus ?? ''),
+            outWeight: Number(r.outWeight) || 0,
+            timeAmount: Number(r.timeAmount) || 0,
+            description: String(r.description ?? ''),
+            submitter: String(r.submitter ?? '') || operator,
+            submitTime: String(r.submitTime ?? '') || now,
+            updateTime: now,
+            id,
+            // 以业务编号作为稳定 key，杜绝多单共用 dataId 串日志/流程
+            key: code || dataId || String(id),
+          },
+          {
+            triggerProcess,
+            operator,
+            currentHandler: '库管员',
+            currentNode: '库管',
+          },
+        ),
+      );
+    }
+
+    let savedRows: ApprovalItem[] = [];
+    if (mode === 'overwrite') {
+      savedRows = dedupeSalesApprovalRows(normalized as unknown as ApprovalItem[]);
+      setLocalBizRows(BIZ_KEY, savedRows);
+      message.success(`已覆盖导入 ${savedRows.length} 条（仅影响本地库）`);
+    } else {
+      const { next, added, updated } = mergeImportedRows(
+        existing as unknown as Record<string, unknown>[],
+        normalized,
+        mode,
+        ['poundNo', 'carNo', 'deliveryDate'],
+      );
+      savedRows = dedupeSalesApprovalRows(
+        next.map((r, i) => {
+          if (r.id != null) return r as unknown as ApprovalItem;
+          const id = baseTs + 10000 + i;
+          return { ...r, id, key: String(r.key || id) } as unknown as ApprovalItem;
+        }),
+      );
+      setLocalBizRows(BIZ_KEY, savedRows);
+      message.success(
+        mode === 'update'
+          ? `导入完成：新增 ${added}，更新 ${updated}`
+          : `导入完成：新增 ${added} 条`,
+      );
+    }
+
+    if (triggerProcess) {
+      const keys = normalized
+        .map((r) => String(r.code || resolveImportRecordKey(r as Record<string, unknown>) || '').trim())
+        .filter(Boolean);
+      await batchStartImportProcesses({
+        bizKey: BIZ_KEY,
+        recordKeys: keys,
+        operatorName: operator,
+      });
+      // 纠正本地流程态：提交后直接到库管
+      const keySet = new Set(keys);
+      const fixed = getLocalBizRows<ApprovalItem>(BIZ_KEY).map((row) => {
+        const rk = salesRecordKey(row);
+        if (!rk || !keySet.has(rk)) return row;
+        if (String(row.processStatus || '') !== '审批中') return row;
+        return { ...row, currentNode: '库管', currentHandler: '库管员' };
+      });
+      setLocalBizRows(BIZ_KEY, fixed);
+      savedRows = fixed;
+    }
+
+    // 立即刷新列表（不等待远端 GET），避免导入后必须手动刷新页面才看得见
+    const latestLocal = dedupeSalesApprovalRows(savedRows);
+    setLocalBizRows(BIZ_KEY, latestLocal);
+    setDataSource(mergeLocalRemoteSalesRows(latestLocal, dataSource));
+    setTotal((prev) => Math.max(prev, latestLocal.length));
+    setPageNo(1);
+    setSelectedRowKeys([]);
+    setReloadKey((k) => k + 1);
+  };
 
   return (
     <div className="page-container">
@@ -949,12 +1352,10 @@ export default function FinishedProductApproval() {
               setReloadKey((k) => k + 1);
             }}
           />
-          <Tooltip title="本页暂仅支持导出；导入请用模板在本地库业务模块操作">
-            <Button icon={<ImportOutlined />} disabled>
-              导入
-            </Button>
-          </Tooltip>
-          <Tooltip title={selectedRowKeys.length ? `导出勾选的 ${selectedRowKeys.length} 条` : '未勾选时导出当前筛选数据'}>
+          <Button icon={<ImportOutlined />} onClick={() => setImportModalOpen(true)}>
+            导入
+          </Button>
+          <Tooltip title={selectedRowKeys.length ? `导出勾选的 ${selectedRowKeys.length} 条` : '未勾选时导出当前筛选的全部数据'}>
               <Button icon={<ExportOutlined />} onClick={handleExport}>
                 {selectedRowKeys.length ? `导出(${selectedRowKeys.length})` : '导出'}
               </Button>
@@ -979,10 +1380,16 @@ export default function FinishedProductApproval() {
           onKeywordChange={setSearchValue}
           selectedFields={selectedFields}
           onSelectedFieldsChange={(next) => {
-            setSelectedFields(next);
-            setPageSearchFieldKeys(PAGE_LIST_KEY, next);
-            setPageNo(1);
-          }}
+              setSelectedFields(next);
+              setPageSearchFieldKeys(PAGE_LIST_KEY, next);
+              setFieldOps((prev) => {
+                const keep: Record<string, FieldFilterOp> = {};
+                next.forEach((k) => {
+                  if (prev[k]) keep[k] = prev[k];
+                });
+                return keep;
+              });
+            }}
           fieldValues={fieldValues}
           onFieldValuesChange={(next) => {
             setFieldValues(next);
@@ -993,14 +1400,15 @@ export default function FinishedProductApproval() {
             onRefresh={() => setReloadKey((k) => k + 1)}
             refreshLoading={loading}
           />
+            {columnVisibilityButton}
       </div>
 
       <div style={{ padding: 16 }}>
         <Table
-          rowKey="key"
+          rowKey={(r) => String(r.code || r.key || r.id)}
           columns={columns}
           components={tableComponents}
-          dataSource={displayData}
+          dataSource={dataSource}
           loading={loading}
           rowSelection={{
             selectedRowKeys,
@@ -1014,23 +1422,25 @@ export default function FinishedProductApproval() {
             showTotal: (t) => `共 ${t} 条`,
             onChange: (p, s) => {
               setPageNo(p);
-              setPageSize(s);
+              setPageSize(s || pageSize);
             },
           })}
           bordered
           size="middle"
           scroll={{ x: scrollX }}
+          sticky={sticky}
         />
       </div>
 
-      {/* 添加表单弹窗 */}
+      {/* 添加表单弹窗：不销毁 Form，避免 useForm 未连接告警 */}
       <Modal
         title={null}
         open={modalOpen}
         onCancel={() => { setEditing(null); setModalOpen(false); }}
         footer={null}
         width={isMobile ? '100%' : 1280}
-        destroyOnHidden
+        destroyOnHidden={false}
+        forceRender
         styles={{ body: { padding: 0, maxHeight: '85vh', overflowY: 'auto' } }}
       >
         <div style={{ display: 'flex', alignItems: 'stretch' }}>
@@ -1099,7 +1509,7 @@ export default function FinishedProductApproval() {
                 label="仓库"
                 style={{ flex: 1 }}
               >
-                <Select placeholder="请选择" options={[{ label: '成品库', value: '成品库' }]} />
+                <Input placeholder="请输入，如成品库" allowClear />
               </Form.Item>
             </div>
 
@@ -1112,7 +1522,7 @@ export default function FinishedProductApproval() {
                 style={{ flex: 2 }}
               >
                 <Radio.Group>
-                  <Space direction="vertical" size={[8, 8]}>
+                  <Space orientation="vertical" size={[8, 8]}>
                     <Space wrap>
                       <Radio value="撕碎料"><Tag color="red">撕碎料</Tag></Radio>
                       <Radio value="废钢"><Tag color="green">废钢</Tag></Radio>
@@ -1160,6 +1570,13 @@ export default function FinishedProductApproval() {
                 style={{ flex: 1 }}
               >
                 <InputNumber style={{ width: '100%' }} placeholder="请填写数值" />
+              </Form.Item>
+              <Form.Item
+                name="deductWeight"
+                label="扣重"
+                style={{ flex: 1 }}
+              >
+                <InputNumber style={{ width: '100%' }} placeholder="请填写数值" min={0} />
               </Form.Item>
               <Form.Item
                 name="netWeight"
@@ -1234,7 +1651,7 @@ export default function FinishedProductApproval() {
               </Form.Item>
               <Form.Item
                 name="timeAmount"
-                label="时间到账金额"
+                label="实际到账金额"
                 style={{ flex: 1 }}
               >
                 <InputNumber style={{ width: '100%' }} placeholder="请填写数值" />
@@ -1319,8 +1736,8 @@ export default function FinishedProductApproval() {
 
             {/* 底部按钮 */}
             <div style={{ display: 'flex', gap: 16, justifyContent: 'flex-start', paddingTop: 8, borderTop: '1px solid #f0f0f0' }}>
-              <Button type="primary" size="large" onClick={() => handleModalOk(false)}>提交</Button>
-              <Button size="large" onClick={() => handleModalOk(true)}>保存草稿</Button>
+              <Button type="primary" size="large" loading={savingForm} onClick={() => handleModalOk(false)}>提交</Button>
+              <Button size="large" loading={savingForm} onClick={() => handleModalOk(true)}>保存草稿</Button>
             </div>
           </Form>
           </div>
@@ -1339,6 +1756,50 @@ export default function FinishedProductApproval() {
           setDetailOpen(false);
           setDetailRecord(null);
         }}
+        onProcessUpdated={(patch) => {
+          if (!detailRecord) return;
+          const next = {
+            ...detailRecord,
+            processStatus: patch.processStatus || detailRecord.processStatus,
+            currentNode: patch.currentNode || detailRecord.currentNode,
+            currentHandler:
+              patch.currentHandler != null ? patch.currentHandler : detailRecord.currentHandler,
+          };
+          setDetailRecord(next);
+          setDataSource((prev) =>
+            prev.map((row) =>
+              row.key === next.key ||
+              row.id === next.id ||
+              (next.dataId && row.dataId === next.dataId)
+                ? { ...row, ...next }
+                : row,
+            ),
+          );
+          try {
+            const local = getLocalBizRows<ApprovalItem>(BIZ_KEY);
+            const idx = local.findIndex(
+              (r) => r.key === next.key || (next.dataId && r.dataId === next.dataId) || r.id === next.id,
+            );
+            if (idx >= 0) {
+              const copy = [...local];
+              copy[idx] = { ...copy[idx], ...next };
+              setLocalBizRows(BIZ_KEY, copy);
+            }
+          } catch {
+            // ignore
+          }
+        }}
+      />
+
+      <BizExcelImportModal
+        open={importModalOpen}
+        onCancel={() => setImportModalOpen(false)}
+        columns={EXCEL_COLUMNS}
+        fileName="成品销售审批单"
+        matchKeys={['poundNo', 'carNo', 'deliveryDate']}
+        enableTriggerProcess
+        defaultTriggerProcess
+        onImport={handleImportRows}
       />
     </div>
   );

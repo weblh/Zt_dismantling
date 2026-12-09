@@ -20,9 +20,11 @@ import java.util.Map;
 public class BizRecordMetaService {
 
     private final JdbcTemplate jdbcTemplate;
+    private final JdyMirrorRepository mirrorRepository;
 
-    public BizRecordMetaService(JdbcTemplate jdbcTemplate) {
+    public BizRecordMetaService(JdbcTemplate jdbcTemplate, JdyMirrorRepository mirrorRepository) {
         this.jdbcTemplate = jdbcTemplate;
+        this.mirrorRepository = mirrorRepository;
     }
 
     public List<Map<String, Object>> listComments(String bizKey, String recordKey) {
@@ -128,14 +130,91 @@ public class BizRecordMetaService {
         if (!StringUtils.hasText(bizKey) || !StringUtils.hasText(recordKey)) {
             return new ArrayList<>();
         }
+        // 只读已落库的流程动态，禁止在 GET 时按简道云行“补造”审批记录（会把旧单/空单串成有审批）
+        return queryTimeline(bizKey.trim(), recordKey.trim());
+    }
+
+    /**
+     * 导入/新建后发起审批：按流程节点定义写入「已提交 + 当前审批中」。
+     */
+    public void startProcess(String bizKey, String recordKey, String operatorName,
+                             String currentNode, String processStatus) {
+        rebuildProcessTimeline(bizKey, recordKey, operatorName, currentNode, processStatus, operatorName);
+        if (StringUtils.hasText(bizKey) && StringUtils.hasText(recordKey)) {
+            appendDataLog(bizKey.trim(), recordKey.trim(), "发起流程",
+                    StringUtils.hasText(operatorName) ? operatorName.trim() : "系统",
+                    "导入/提交后自动发起审批");
+        }
+    }
+
+    /** 仅重建流程动态（同意推进下一节点时用，不再重复记「发起流程」日志）。 */
+    public void rebuildProcessTimeline(String bizKey, String recordKey, String operatorName,
+                                       String currentNode, String processStatus, String currentHandler) {
+        if (!StringUtils.hasText(bizKey) || !StringUtils.hasText(recordKey)) {
+            return;
+        }
         String key = bizKey.trim();
         String record = recordKey.trim();
-        List<Map<String, Object>> rows = queryTimeline(key, record);
-        if (rows.isEmpty() && isSalesApproval(key)) {
-            ensureSalesApprovalTimeline(key, record);
-            rows = queryTimeline(key, record);
+        String who = StringUtils.hasText(operatorName) ? operatorName.trim() : "系统";
+        String status = StringUtils.hasText(processStatus) ? processStatus.trim() : "审批中";
+        String node = StringUtils.hasText(currentNode) ? currentNode.trim() : defaultStartNode(key);
+        String handler = StringUtils.hasText(currentHandler) ? currentHandler.trim() : who;
+        if (isSalesApproval(key)) {
+            writeSalesApprovalTimeline(key, record, who, null, status, node, handler);
+            return;
         }
-        return rows;
+        writeGenericStartTimeline(key, record, who, status, node);
+    }
+
+    /** 批量发起，返回 started / failed */
+    public Map<String, Object> batchStartProcess(String bizKey, List<String> recordKeys,
+                                                 String operatorName, String currentNode,
+                                                 String processStatus) {
+        int started = 0;
+        int failed = 0;
+        if (recordKeys != null) {
+            for (String rk : recordKeys) {
+                if (!StringUtils.hasText(rk)) {
+                    continue;
+                }
+                try {
+                    startProcess(bizKey, rk, operatorName, currentNode, processStatus);
+                    started++;
+                } catch (Exception e) {
+                    failed++;
+                }
+            }
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("started", started);
+        result.put("failed", failed);
+        return result;
+    }
+
+    private String defaultStartNode(String bizKey) {
+        List<Map<String, Object>> nodes = listProcessNodes(bizKey);
+        for (Map<String, Object> n : nodes) {
+            if ("approve".equals(stringify(n.get("nodeType")))) {
+                return stringify(n.get("nodeName"));
+            }
+        }
+        return isSalesApproval(bizKey) ? "销售" : "审批";
+    }
+
+    private void writeGenericStartTimeline(String bizKey, String recordKey, String operator,
+                                           String processStatus, String currentNode) {
+        List<Map<String, Object>> nodes = listProcessNodes(bizKey);
+        jdbcTemplate.update(
+                "DELETE FROM biz_process_timeline WHERE biz_key = ? AND record_key = ?",
+                bizKey, recordKey);
+        if (nodes.isEmpty()) {
+            insertTimeline(bizKey, recordKey, "start", "流程发起节点", "提交申请", operator,
+                    "导入触发流程", null);
+            insertTimeline(bizKey, recordKey, "approve", currentNode, "处理中", operator,
+                    processStatus, null);
+            return;
+        }
+        writeSalesApprovalTimeline(bizKey, recordKey, operator, null, processStatus, currentNode, operator);
     }
 
     /**
@@ -168,8 +247,9 @@ public class BizRecordMetaService {
             return;
         }
         List<Map<String, Object>> found = jdbcTemplate.query(
-                "SELECT raw_data, creator_name, jdy_create_time, jdy_update_time "
-                        + "FROM jdy_form_data WHERE entry_id = ? AND data_id = ? LIMIT 1",
+                "SELECT raw_data, creator_name, jdy_create_time, jdy_update_time FROM "
+                        + mirrorRepository.table()
+                        + " WHERE app_id = ? AND entry_id = ? AND data_id = ? LIMIT 1",
                 (rs, i) -> {
                     Map<String, Object> m = new LinkedHashMap<>();
                     m.put("rawData", rs.getString("raw_data"));
@@ -178,7 +258,7 @@ public class BizRecordMetaService {
                     m.put("jdyUpdateTime", rs.getString("jdy_update_time"));
                     return m;
                 },
-                entryId, recordKey.trim());
+                mirrorRepository.appId(), entryId, recordKey.trim());
         if (found.isEmpty()) {
             return;
         }

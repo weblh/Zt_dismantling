@@ -199,26 +199,24 @@ const columns: ColumnsType<SettlementItem> = [
   { title: '车辆类型', dataIndex: 'vehicleType', width: 100 },
   { title: '车辆型号', dataIndex: 'vehicleModel', width: 90 },
   { title: '供应商', dataIndex: 'supplier', width: 160, ellipsis: true },
-  { title: '业务员', dataIndex: 'salesperson', width: 90 },
   { title: '回车地', dataIndex: 'returnLocation', width: 80 },
+  { title: '单价', dataIndex: 'unitPrice', width: 90, align: 'right', render: (val: number) => (val == null ? '' : String(val)) },
   { title: '吨位', dataIndex: 'tonnage', width: 80, align: 'right', render: (val: number) => val?.toFixed(2) },
   { title: '铁', dataIndex: 'iron', width: 80, align: 'right', render: (val: number) => val?.toFixed(2) },
   { title: '铝', dataIndex: 'aluminum', width: 80, align: 'right', render: (val: number) => val?.toFixed(2) },
   { title: '三元', dataIndex: 'ternary', width: 80, align: 'right', render: (val: number) => val?.toFixed(2) },
   { title: '电瓶', dataIndex: 'battery', width: 80, align: 'right', render: (val: number) => val?.toFixed(2) },
-  { title: '公斤差', dataIndex: 'kgDiff', width: 80, align: 'right', render: (val: number) => val?.toFixed(2) },
   { title: '扣净重', dataIndex: 'deductNetWeight', width: 80, align: 'right', render: (val: number) => val?.toFixed(2) },
+  { title: '公斤差', dataIndex: 'kgDiff', width: 80, align: 'right', render: (val: number) => val?.toFixed(2) },
   { title: '扣电瓶', dataIndex: 'deductBattery', width: 80, align: 'right', render: (val: number) => val?.toFixed(2) },
   { title: '车况较好', dataIndex: 'goodCondition', width: 90, align: 'right', render: (val: number) => val?.toFixed(2) },
-  { title: '扣两厢', dataIndex: 'deductTwoBox', width: 80, align: 'right', render: (val: number) => val?.toFixed(2) },
-  { title: '扣面包斗斗', dataIndex: 'deductBreadBox', width: 100, align: 'right', render: (val: number) => val?.toFixed(2) },
   { title: '扣铁圈', dataIndex: 'deductIronRing', width: 80, align: 'right', render: (val: number) => val?.toFixed(2) },
   { title: '扣柴油', dataIndex: 'deductDiesel', width: 80, align: 'right', render: (val: number) => val?.toFixed(2) },
-  { title: '自送', dataIndex: 'selfDelivery', width: 80, align: 'right', render: (val: number) => val?.toFixed(2) },
   { title: '扣小件', dataIndex: 'deductSmallParts', width: 80, align: 'right', render: (val: number) => val?.toFixed(2) },
-  { title: '单价', dataIndex: 'unitPrice', width: 90, align: 'right', render: (val: number) => val?.toLocaleString() },
-  { title: '总价', dataIndex: 'totalPrice', width: 110, align: 'right', render: (val: number) => val?.toLocaleString() },
+  { title: '自送', dataIndex: 'selfDelivery', width: 80, align: 'right', render: (val: number) => val?.toFixed(2) },
+  { title: '总价', dataIndex: 'totalPrice', width: 110, align: 'right', render: (val: number) => (val == null ? '' : String(val)) },
   { title: '备注', dataIndex: 'remark', width: 150, ellipsis: true },
+  { title: '业务员', dataIndex: 'salesperson', width: 90 },
   {
     title: '提交人',
     dataIndex: 'submitter',
@@ -617,11 +615,11 @@ export default function SettlementPage() {
             </Divider>
 
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: '0 16px' }}>
-              <Form.Item name="kgDiff" label="公斤差">
+              <Form.Item name="deductNetWeight" label="扣净重">
                 <InputNumber style={{ width: '100%' }} placeholder="请填写数值" min={0} step={0.01} />
               </Form.Item>
 
-              <Form.Item name="deductNetWeight" label="扣净重">
+              <Form.Item name="kgDiff" label="公斤差">
                 <InputNumber style={{ width: '100%' }} placeholder="请填写数值" min={0} step={0.01} />
               </Form.Item>
 
@@ -635,14 +633,6 @@ export default function SettlementPage() {
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: '0 16px' }}>
-              <Form.Item name="deductTwoBox" label="扣两厢">
-                <InputNumber style={{ width: '100%' }} placeholder="请填写数值" min={0} step={0.01} />
-              </Form.Item>
-
-              <Form.Item name="deductBreadBox" label="扣面包斗斗">
-                <InputNumber style={{ width: '100%' }} placeholder="请填写数值" min={0} step={0.01} />
-              </Form.Item>
-
               <Form.Item name="deductIronRing" label="扣铁圈">
                 <InputNumber style={{ width: '100%' }} placeholder="请填写数值" min={0} step={0.01} />
               </Form.Item>
@@ -650,17 +640,17 @@ export default function SettlementPage() {
               <Form.Item name="deductDiesel" label="扣柴油">
                 <InputNumber style={{ width: '100%' }} placeholder="请填写数值" min={0} step={0.01} />
               </Form.Item>
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: '0 16px' }}>
-              <Form.Item name="selfDelivery" label="自送">
-                <InputNumber style={{ width: '100%' }} placeholder="请填写数值" min={0} step={0.01} />
-              </Form.Item>
 
               <Form.Item name="deductSmallParts" label="扣小件">
                 <InputNumber style={{ width: '100%' }} placeholder="请填写数值" min={0} step={0.01} />
               </Form.Item>
 
+              <Form.Item name="selfDelivery" label="自送">
+                <InputNumber style={{ width: '100%' }} placeholder="请填写数值" min={0} step={0.01} />
+              </Form.Item>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: '0 16px' }}>
               <Form.Item
                 name="unitPrice"
                 label="单价"

@@ -2,8 +2,9 @@ import { getStoredUser } from '@/config/apps';
 
 /** 全局列表 UI 配置（列宽/列序/搜索字段等） */
 
-export const LIST_UI_CONFIG_VERSION = 1 as const;
-const STORAGE_PREFIX = 'admin-list-ui-config-v1';
+/** 升版本会清空本机列宽/列序缓存，便于新默认列宽立即生效 */
+export const LIST_UI_CONFIG_VERSION = 3 as const;
+const STORAGE_PREFIX = 'admin-list-ui-config-v3';
 
 export type PageListKey = string;
 
@@ -14,8 +15,10 @@ export interface PageListConfig {
   columnOrder?: string[];
   /** 列宽：key → px */
   columnWidths?: Record<string, number>;
-  /** 隐藏列（预留） */
+  /** 用户隐藏的列 key */
   hiddenColumns?: string[];
+  /** 用户额外冻结到左侧的列 key（不含原本 fixed 的列） */
+  frozenColumns?: string[];
   updatedAt?: string;
 }
 

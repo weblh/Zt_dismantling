@@ -13,6 +13,11 @@ export interface EditableCellProps {
   disabled?: boolean;
   /** number 精度 */
   precision?: number;
+  /**
+   * 清空数字时写入的值；默认 0。
+   * 业务结账扣除项可传 null，避免删空后显示成 0。
+   */
+  emptyNumberValue?: number | null;
 }
 
 /** 单击单元格进入编辑，失焦/回车保存，Esc 取消 */
@@ -24,6 +29,7 @@ export default function EditableCell({
   onSave,
   disabled,
   precision = 2,
+  emptyNumberValue = 0,
 }: EditableCellProps) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<unknown>(value);
@@ -48,7 +54,12 @@ export default function EditableCell({
   const commit = async () => {
     if (saving) return;
     const prev = value;
-    const next = type === 'number' ? (draft == null || draft === '' ? 0 : Number(draft)) : draft;
+    const next =
+      type === 'number'
+        ? draft == null || draft === ''
+          ? emptyNumberValue
+          : Number(draft)
+        : draft;
     if (String(prev ?? '') === String(next ?? '')) {
       setEditing(false);
       return;

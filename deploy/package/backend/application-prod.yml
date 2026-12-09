@@ -55,17 +55,50 @@ jiandaoyun:
   scheduled:
     enabled: ${JDY_SYNC_ENABLED:false}
 
+# 生产收车合屏：每天 10:00 从议价库同步 jdy_pricing_form_data
+# 默认与主库同账号（同一 MySQL 实例、不同库）；账号需对 dismantling_platform_yj 有 SELECT
+# 勿默认 root：线上主库常用 hcr，root/错误密码时 Hikari 会重试满 connectionTimeout 后才报超时
+dashboard:
+  pricing-mirror:
+    enabled: ${PRICING_MIRROR_SYNC_ENABLED:true}
+    cron: ${PRICING_MIRROR_SYNC_CRON:0 0 10 * * ?}
+    url: jdbc:mysql://${PRICING_MIRROR_DB_HOST:${DB_HOST:localhost}}:${PRICING_MIRROR_DB_PORT:${DB_PORT:3306}}/dismantling_platform_yj?useUnicode=true&characterEncoding=utf-8&useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
+    username: ${PRICING_MIRROR_DB_USERNAME:${DB_USERNAME:hcr}}
+    password: ${PRICING_MIRROR_DB_PASSWORD:${DB_PASSWORD:123456}}
+
 platform:
   default-app-name: 汽车拆解-收车
 
-# 银行流水残值费写入金蝶转字（与 JAR 内默认一致，可按科目调整）
+# 地磅上报：地磅机只指咱们钩子；默认不转发简道云
+# 小磅=cztype1→type1：报文 type=√→收车过磅同步，type=×→议价开放接口
+# 大磅出库 ck0→成品销售审批；磅单号 MH*→议价成品销售审批
+# 回滚并行可设 WEIGHING_JDY_FORWARD_ENABLED=true
+weighing:
+  inbound-api-key: ${WEIGHING_INBOUND_API_KEY:zt-weighing-inbound-change-me}
+  bargain-inbound-url: ${WEIGHING_BARGAIN_INBOUND_URL:http://127.0.0.1:8085/bargain/api/open/weighing-sync}
+  bargain-fpa-inbound-url: ${WEIGHING_BARGAIN_FPA_INBOUND_URL:http://127.0.0.1:8085/bargain/api/open/finished-product-approval}
+  inbox-map:
+    rk0: type2
+    rk1: type1
+    ck0: type2
+    ck1: type1
+  jdy-forward:
+    enabled: ${WEIGHING_JDY_FORWARD_ENABLED:false}
+    rk0: ${WEIGHING_JDY_RK0:https://api.jiandaoyun.com/api/v1/automation/tenant/65bf2cf72657b896de5167e6/hooks/65c1cb717f6b66a20ce22899878acaadd2abaebd4fd15c061}
+    rk1: ${WEIGHING_JDY_RK1:https://api.jiandaoyun.com/api/v1/automation/tenant/65bf2cf72657b896de5167e6/hooks/65c1cb717f6b66a20ce22899878acaadd2abaebd4fd15c061}
+    ck0: ${WEIGHING_JDY_CK0:https://api.jiandaoyun.com/api/v1/automation/tenant/65bf2cf72657b896de5167e6/hooks/65c1cb717f6b6a100acb4ba0878acaadd2ab1c5aff17c21a}
+    ck1: ${WEIGHING_JDY_CK1:https://api.jiandaoyun.com/api/v1/automation/tenant/65bf2cf72657b896de5167e6/hooks/67ff16f571476a100db7fdd411e0b87f173b740ffcd05d05}
+    pricing: ${WEIGHING_JDY_PRICING:https://api.jiandaoyun.com/api/v1/automation/tenant/65bf2cf72657b896de5167e6/hooks/67ff16f571476a100db7fdd411e0b87f173b740ffcd05d05}
+    pricing-prefixes: ${WEIGHING_JDY_PRICING_PREFIXES:MH}
+
+# 银行流水残值费：借方科目配置（凭证字为银；转字仅散户）
 kingdee:
   voucher:
     fund-usage:
       residual-fee-debit-account: 1403.03.01
-      residual-fee-voucher-group: 转
+      residual-fee-voucher-group: 银
       residual-fee-unit-number: T
       residual-fee-unit-name: 吨
-      residual-fee-qty: "0"
+      residual-fee-qty: ""
 
 

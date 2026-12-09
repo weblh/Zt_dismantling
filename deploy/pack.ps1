@@ -5,8 +5,7 @@
   Default target: D:\E\nginx-1.26.3\nginx-1.26.3\apps\hxgc
   Layout (base=/):
     apps/hxgc/                 ← 收车 admin-app
-    apps/hxgc/pricing/         ← 收货议价 pricing-app
-    apps/hxgc/inspection/      ← 安环巡检 inspection-app
+    apps/hxgc/bargain-web/     ← 议价独立前端（admin-app bargain 构建）
     apps/hxgc/app/             ← jar + yml (denied by nginx)
 .EXAMPLE
   .\deploy\pack.ps1
@@ -17,6 +16,7 @@ param(
   [string]$TargetDir = '',
   [string]$BasePath = '/',
   [int]$BackendPort = 5000,
+  [int]$BargainPort = 8085,
   [switch]$SkipBackend,
   [switch]$SkipFrontend
 )
@@ -35,37 +35,33 @@ $ProdYmlSrc = Join-Path $PSScriptRoot 'package\backend\application-prod.yml'
 $BaseRoot = $BasePath.TrimEnd('/')
 $ApiBase = if ($BaseRoot) { "$BaseRoot/api" } else { '/api' }
 $ReceiptUrl = if ($BaseRoot) { $BaseRoot } else { '/' }
-$PricingUrl = if ($BaseRoot) { "$BaseRoot/pricing" } else { '/pricing' }
-$InspectionUrl = if ($BaseRoot) { "$BaseRoot/inspection" } else { '/inspection' }
+$PricingUrl = if ($BaseRoot) { "$BaseRoot/bargain-web/login" } else { '/bargain-web/login' }
 
 $Frontends = @(
   @{
     Name     = 'receipt'
     Dir      = Join-Path $Root 'admin-app'
+    Mode     = 'admin'
     Base     = $BasePath
     Dest     = $TargetDir
-    SubPath  = ''
+    OutDir   = 'dist-admin'
+    ApiBase  = $ApiBase
   },
   @{
-    Name     = 'pricing'
-    Dir      = Join-Path $Root 'pricing-app'
-    Base     = "$BaseRoot/pricing/"
-    Dest     = Join-Path $TargetDir 'pricing'
-    SubPath  = 'pricing'
-  },
-  @{
-    Name     = 'inspection'
-    Dir      = Join-Path $Root 'inspection-app'
-    Base     = "$BaseRoot/inspection/"
-    Dest     = Join-Path $TargetDir 'inspection'
-    SubPath  = 'inspection'
+    Name     = 'bargain'
+    Dir      = Join-Path $Root 'admin-app'
+    Mode     = 'bargain'
+    Base     = "$BaseRoot/bargain-web/"
+    Dest     = Join-Path $TargetDir 'bargain-web'
+    OutDir   = 'dist-bargain'
+    ApiBase  = if ($BaseRoot) { "$BaseRoot/bargain/api" } else { '/bargain/api' }
   }
 )
 
 Write-Host "==> target: $TargetDir" -ForegroundColor Cyan
 Write-Host "==> base:   $BasePath"
 Write-Host "==> port:   $BackendPort"
-Write-Host "==> apps:   receipt=$ReceiptUrl  pricing=$PricingUrl  inspection=$InspectionUrl"
+Write-Host "==> apps:   receipt=$ReceiptUrl  bargain=$PricingUrl"
 
 New-Item -ItemType Directory -Force -Path $TargetDir, $AppDir, $LogsDir | Out-Null
 
@@ -85,12 +81,15 @@ function Build-FrontendApp {
     }
 
     $env:VITE_BASE = $App.Base
-    $env:VITE_API_BASE_URL = $ApiBase
+    $env:VITE_API_BASE_URL = $App.ApiBase
     $env:VITE_APP_RECEIPT_URL = $ReceiptUrl
     $env:VITE_APP_PRICING_URL = $PricingUrl
-    $env:VITE_APP_INSPECTION_URL = $InspectionUrl
 
-    npm run build
+    if ($App.Mode -eq 'bargain') {
+      npm run build:bargain
+    } else {
+      npm run build:admin
+    }
     if ($LASTEXITCODE -ne 0) { throw "frontend build failed for $($App.Name) with exit $LASTEXITCODE" }
   } finally {
     Pop-Location
@@ -98,10 +97,9 @@ function Build-FrontendApp {
     Remove-Item Env:VITE_API_BASE_URL -ErrorAction SilentlyContinue
     Remove-Item Env:VITE_APP_RECEIPT_URL -ErrorAction SilentlyContinue
     Remove-Item Env:VITE_APP_PRICING_URL -ErrorAction SilentlyContinue
-    Remove-Item Env:VITE_APP_INSPECTION_URL -ErrorAction SilentlyContinue
   }
 
-  $distIndex = Join-Path $App.Dir 'dist\index.html'
+  $distIndex = Join-Path $App.Dir "$($App.OutDir)\index.html"
   $indexHtml = Get-Content $distIndex -Raw -ErrorAction Stop
   $baseTrim = $App.Base.TrimEnd('/')
   # 根路径 base=/ 时资源为 /assets/；子路径时校验 base 前缀
@@ -122,8 +120,9 @@ if (-not $SkipFrontend) {
   Write-Host '==> Copy frontend dist' -ForegroundColor Cyan
   $Keep = @(
     'app', 'logs',
-    'start-backend.bat',
-    'zt-dismantling-service.exe', 'zt-dismantling-service.xml'
+    'start-backend.bat', 'start-bargain-backend.bat',
+    'zt-dismantling-service.exe', 'zt-dismantling-service.xml',
+    'zt-bargain-service.exe', 'zt-bargain-service.xml'
   )
   Get-ChildItem $TargetDir -Force | Where-Object {
     $_.Name -notin $Keep
@@ -131,33 +130,50 @@ if (-not $SkipFrontend) {
 
   foreach ($app in $Frontends) {
     New-Item -ItemType Directory -Force -Path $app.Dest | Out-Null
-    Copy-Item -Path (Join-Path $app.Dir 'dist\*') -Destination $app.Dest -Recurse -Force
+    Copy-Item -Path (Join-Path $app.Dir "$($app.OutDir)\*") -Destination $app.Dest -Recurse -Force
     Write-Host "  $($app.Name) -> $($app.Dest)" -ForegroundColor DarkGray
   }
 }
 
 if (-not $SkipBackend) {
-  Write-Host '==> Build backend jar' -ForegroundColor Cyan
   Push-Location $Backend
   try {
+    Write-Host '==> Build receipt backend jar' -ForegroundColor Cyan
     if (Test-Path '.\mvnw.cmd') {
       .\mvnw.cmd -DskipTests package
     } else {
       mvn -DskipTests package
     }
-    if ($LASTEXITCODE -ne 0) { throw "Maven package failed with exit $LASTEXITCODE" }
+    if ($LASTEXITCODE -ne 0) { throw "Maven package (receipt) failed with exit $LASTEXITCODE" }
+
+    Write-Host '==> Build bargain backend jar' -ForegroundColor Cyan
+    if (Test-Path '.\mvnw.cmd') {
+      .\mvnw.cmd -DskipTests -Pbargain package
+    } else {
+      mvn -DskipTests -Pbargain package
+    }
+    if ($LASTEXITCODE -ne 0) { throw "Maven package (bargain) failed with exit $LASTEXITCODE" }
   } finally {
     Pop-Location
   }
 
   $JarSrc = Join-Path $Backend 'target\dismantling-backend-1.0.0.jar'
+  $BargainJarSrc = Join-Path $Backend 'target\dismantling-bargain-backend-1.0.0.jar'
   if (-not (Test-Path $JarSrc)) {
     throw "Backend jar not found: $JarSrc"
   }
+  if (-not (Test-Path $BargainJarSrc)) {
+    throw "Bargain backend jar not found: $BargainJarSrc"
+  }
 
   Copy-Item -Path $JarSrc -Destination (Join-Path $AppDir 'dismantling-backend-1.0.0.jar') -Force
+  Copy-Item -Path $BargainJarSrc -Destination (Join-Path $AppDir 'dismantling-bargain-backend-1.0.0.jar') -Force
   if (Test-Path $ProdYmlSrc) {
     Copy-Item -Path $ProdYmlSrc -Destination (Join-Path $AppDir 'application-prod.yml') -Force
+  }
+  $BargainYmlSrc = Join-Path $PSScriptRoot 'package\backend\application-bargain.yml'
+  if (Test-Path $BargainYmlSrc) {
+    Copy-Item -Path $BargainYmlSrc -Destination (Join-Path $AppDir 'application-bargain.yml') -Force
   }
 
   $EnvBat = @"
@@ -187,7 +203,7 @@ $SvcXml = @"
     <name>ZtDismantlingService</name>
     <description>Zt Dismantling Backend Service (port $BackendPort)</description>
     <executable>$JavaExe</executable>
-    <arguments>-jar dismantling-backend-1.0.0.jar --spring.config.additional-location=./application-prod.yml --server.port=$BackendPort</arguments>
+    <arguments>-Xms512m -Xmx2048m -XX:+UseG1GC -jar dismantling-backend-1.0.0.jar --spring.config.additional-location=./application-prod.yml --server.port=$BackendPort</arguments>
     <workingdirectory>$AppDir</workingdirectory>
     <startmode>Automatic</startmode>
     <logpath>$LogsDir</logpath>
@@ -217,6 +233,67 @@ if (-not (Test-Path $SvcExeDst)) {
   }
 }
 
+# 议价独立服务：独立 jar + 独立数据库（dismantling_platform_yj）
+$BargainSvcXmlDst = Join-Path $TargetDir 'zt-bargain-service.xml'
+$BargainSvcExeDst = Join-Path $TargetDir 'zt-bargain-service.exe'
+$BargainSvcXml = @"
+<service>
+    <id>ZtBargainService</id>
+    <name>ZtBargainService</name>
+    <description>Zt Bargain Backend Service (port $BargainPort)</description>
+    <executable>$JavaExe</executable>
+    <arguments>-jar dismantling-bargain-backend-1.0.0.jar --spring.config.additional-location=./application-bargain.yml --server.port=$BargainPort</arguments>
+    <workingdirectory>$AppDir</workingdirectory>
+    <startmode>Automatic</startmode>
+    <logpath>$LogsDir</logpath>
+    <logmode>rotate</logmode>
+    <env name="BARGAIN_DB_HOST" value="localhost" />
+    <env name="BARGAIN_DB_PORT" value="3306" />
+    <env name="BARGAIN_DB_USERNAME" value="root" />
+    <env name="BARGAIN_DB_PASSWORD" value="123456" />
+    <env name="BARGAIN_SERVER_PORT" value="$BargainPort" />
+</service>
+"@
+Set-Content -Path $BargainSvcXmlDst -Value $BargainSvcXml -Encoding UTF8
+
+if ((Test-Path $SvcExeDst) -and -not (Test-Path $BargainSvcExeDst)) {
+  Copy-Item -Path $SvcExeDst -Destination $BargainSvcExeDst -Force
+  Write-Host "  Copied WinSW -> zt-bargain-service.exe" -ForegroundColor DarkGray
+}
+
+$BargainEnvBat = @"
+@echo off
+set BARGAIN_DB_HOST=localhost
+set BARGAIN_DB_PORT=3306
+set BARGAIN_DB_USERNAME=root
+set BARGAIN_DB_PASSWORD=123456
+set BARGAIN_SERVER_PORT=$BargainPort
+"@
+Set-Content -Path (Join-Path $AppDir 'env-bargain.example.bat') -Value $BargainEnvBat -Encoding ASCII
+$BargainEnvBatPath = Join-Path $AppDir 'env-bargain.bat'
+if (-not (Test-Path $BargainEnvBatPath)) {
+  Set-Content -Path $BargainEnvBatPath -Value $BargainEnvBat -Encoding ASCII
+}
+
+$BargainStartBat = @"
+@echo off
+REM Prefer Windows service. Manual fallback if service not installed.
+cd /d "%~dp0"
+sc query ZtBargainService >nul 2>&1
+if %ERRORLEVEL%==0 (
+  echo Starting ZtBargainService ...
+  net start ZtBargainService
+  goto :eof
+)
+cd /d "%~dp0app"
+if exist env-bargain.bat call env-bargain.bat
+if not defined BARGAIN_SERVER_PORT set BARGAIN_SERVER_PORT=$BargainPort
+echo Service not installed. Starting dismantling-bargain-backend on :%BARGAIN_SERVER_PORT% ...
+java -jar dismantling-bargain-backend-1.0.0.jar --spring.config.additional-location=./application-bargain.yml --server.port=%BARGAIN_SERVER_PORT%
+pause
+"@
+Set-Content -Path (Join-Path $TargetDir 'start-bargain-backend.bat') -Value $BargainStartBat -Encoding ASCII
+
 $StartBat = @"
 @echo off
 REM Prefer Windows service. Manual fallback if service not installed.
@@ -231,7 +308,7 @@ cd /d "%~dp0app"
 if exist env.bat call env.bat
 if not defined SERVER_PORT set SERVER_PORT=$BackendPort
 echo Service not installed. Starting dismantling-backend on :%SERVER_PORT% ...
-java -jar dismantling-backend-1.0.0.jar --spring.config.additional-location=./application-prod.yml --server.port=%SERVER_PORT%
+java -Xms512m -Xmx2048m -XX:+UseG1GC -jar dismantling-backend-1.0.0.jar --spring.config.additional-location=./application-prod.yml --server.port=%SERVER_PORT%
 pause
 "@
 Set-Content -Path (Join-Path $TargetDir 'start-backend.bat') -Value $StartBat -Encoding ASCII
@@ -239,12 +316,13 @@ Set-Content -Path (Join-Path $TargetDir 'start-backend.bat') -Value $StartBat -E
 Write-Host 'Done.' -ForegroundColor Green
 $ReceiptPath = if ($ReceiptUrl -eq '/') { '/login' } else { "$ReceiptUrl/login" }
 Write-Host "  收车:     https://hxgc.cc$ReceiptPath"
-Write-Host "  收货议价: https://hxgc.cc$PricingUrl/login"
-Write-Host "  安环巡检: https://hxgc.cc$InspectionUrl/login"
+Write-Host "  收货议价: https://hxgc.cc$PricingUrl"
 Write-Host "  API:      https://hxgc.cc$ApiBase/* -> 127.0.0.1:$BackendPort/api/*"
-Write-Host '  Service:  ZtDismantlingService'
+Write-Host "  议价API:  https://hxgc.cc/bargain/* -> 127.0.0.1:$BargainPort/bargain/*"
+Write-Host '  Service:  ZtDismantlingService (收车) / ZtBargainService (议价)'
 Write-Host '    install: apps\hxgc\zt-dismantling-service.exe install'
-Write-Host '    start:   net start ZtDismantlingService'
-Write-Host '    stop:    net stop ZtDismantlingService'
+Write-Host '             apps\hxgc\zt-bargain-service.exe install'
+Write-Host '    start:   net start ZtDismantlingService / net start ZtBargainService'
+Write-Host '    stop:    net stop ZtDismantlingService / net stop ZtBargainService'
 Write-Host '    restart: apps\hxgc\zt-dismantling-service.exe restart'
 Write-Host '  Nginx:    nginx -s reload'

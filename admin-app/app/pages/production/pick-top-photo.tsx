@@ -5,6 +5,7 @@ import { CameraOutlined } from '@ant-design/icons';
 import { syncJdyPickTopPhoto } from '@/api/jdy';
 import { getStoredUser } from '@/config/apps';
 import type { ExcelColumn } from '@/utils/excelIo';
+import { resolvePersistableImageUrl } from '@/utils/h5Upload';
 import { formatBizDateTime } from '@/utils/localBizStore';
 import H5ListCard from '@app/components/H5ListCard';
 import H5ListToolbar from '@app/components/H5ListToolbar';
@@ -65,10 +66,6 @@ function normalizeImages(raw: unknown): string[] {
       return '';
     })
     .filter(Boolean);
-}
-
-function isDataOrHttp(url: string) {
-  return /^(data:|https?:|blob:)/i.test(url);
 }
 
 function mapRow(r: Record<string, unknown>): Item {
@@ -143,7 +140,7 @@ export default function H5PickTopPhotoPage() {
 
   return (
     <div className="h5-page h5-page--with-fab">
-      <div className="h5-tip">挑顶照片。手机可拍照上传、同步与编辑。</div>
+      <div className="h5-tip">挑顶照片与电脑端共用同一数据。手机可拍照上传、编辑；「同步」仅拉取简道云历史数据。</div>
       <H5ListToolbar
         placeholder="搜索入场编号 / 提交人"
         searchValue={list.searchValue}
@@ -218,17 +215,19 @@ export default function H5PickTopPhotoPage() {
                   value: (
                     <Image.PreviewGroup>
                       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                        {(item.pickTopPhotos || []).slice(0, 4).map((src, i) =>
-                          isDataOrHttp(src) ? (
+                        {(item.pickTopPhotos || []).slice(0, 4).map((src, i) => {
+                          const displaySrc = resolvePersistableImageUrl(src);
+                          if (!displaySrc) return null;
+                          return (
                             <Image
                               key={`pt-${item.id}-${i}`}
-                              src={src}
+                              src={displaySrc}
                               width={56}
                               height={42}
                               style={{ objectFit: 'cover', borderRadius: 4 }}
                             />
-                          ) : null,
-                        )}
+                          );
+                        })}
                       </div>
                     </Image.PreviewGroup>
                   ),

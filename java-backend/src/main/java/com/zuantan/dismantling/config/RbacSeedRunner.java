@@ -10,10 +10,12 @@ import com.zuantan.dismantling.mapper.SysRoleMenuMapper;
 import com.zuantan.dismantling.util.AppPermissionUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
+import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -32,6 +34,9 @@ public class RbacSeedRunner implements ApplicationRunner {
     private final SysRoleMapper roleMapper;
     private final SysRoleMenuMapper roleMenuMapper;
 
+    @Value("${jiandaoyun.primary-source:receipt}")
+    private String primarySource;
+
     public RbacSeedRunner(SysMenuMapper menuMapper, SysRoleMapper roleMapper, SysRoleMenuMapper roleMenuMapper) {
         this.menuMapper = menuMapper;
         this.roleMapper = roleMapper;
@@ -48,6 +53,17 @@ public class RbacSeedRunner implements ApplicationRunner {
             ensureSystemMenus();
             ensureInquiryMenus();
         }
+        if (isPricingPrimary()) {
+            // 议价实例不提供官网客服聊天
+            hideCustomerServiceMenus();
+        } else {
+            ensureCustomerServiceMenus();
+        }
+    }
+
+    private boolean isPricingPrimary() {
+        return StringUtils.hasText(primarySource)
+                && ("pricing".equalsIgnoreCase(primarySource.trim()) || "议价".equals(primarySource.trim()));
     }
 
     private void seedRoles() {
@@ -83,8 +99,23 @@ public class RbacSeedRunner implements ApplicationRunner {
         List<Long> systemMenuIds = new ArrayList<>();
 
         int order = 10;
-        allMenuIds.add(menu(0L, "华成攒碳大屏", "/home", "DashboardOutlined", "M", order++));
+        boolean pricing = StringUtils.hasText(primarySource)
+                && ("pricing".equalsIgnoreCase(primarySource.trim()) || "议价".equals(primarySource.trim()));
+        allMenuIds.add(menu(0L, pricing ? "议价数据大屏" : "华成攒碳大屏", "/home", "DashboardOutlined", "M", order++));
+        if (!pricing) {
+            allMenuIds.add(menu(0L, "收车数据大屏", "/home/receipt", "DashboardOutlined", "M", order++));
+        }
         allMenuIds.add(menu(0L, "工作台", "/workbench", "AppstoreOutlined", "M", order++));
+
+        // 基础放在业务上方
+        Long basic = menu(0L, "基础", "basic", "DatabaseOutlined", "D", order++);
+        allMenuIds.add(basic);
+        allMenuIds.add(menu(basic, "业务员", "/basic/salesman", "UserOutlined", "M", 1));
+        allMenuIds.add(menu(basic, "供应商基础资料", "/basic/supplier", "TeamOutlined", "M", 2));
+        allMenuIds.add(menu(basic, "车辆型号", "/basic/vehicle-model", "CarOutlined", "M", 3));
+        allMenuIds.add(menu(basic, "产品名称", "/basic/product-name", "TagOutlined", "M", 5));
+        allMenuIds.add(menu(basic, "收款人信息", "/basic/payee-info", "PayCircleOutlined", "M", 6));
+        allMenuIds.add(menu(basic, "生产人员", "/basic/staff", "UserOutlined", "M", 7));
 
         Long business = menu(0L, "业务", "business", "FolderOpenOutlined", "D", order++);
         allMenuIds.add(business);
@@ -94,6 +125,7 @@ public class RbacSeedRunner implements ApplicationRunner {
         allMenuIds.add(menu(business, "散户业务结账", "/business/settlement", "FileTextOutlined", "M", 4));
         allMenuIds.add(menu(business, "大板车业务结账付款申请", "/business/flatbed-payment-application", "PayCircleOutlined", "M", 5));
         allMenuIds.add(menu(business, "业务结账付款申请", "/business/payment-application", "PayCircleOutlined", "M", 6));
+        allMenuIds.add(menu(business, "业务收车汇总统计", "/business/vehicle-receipt-summary", "BarChartOutlined", "M", 7));
 
         Long production = menu(0L, "生产", "production", "DatabaseOutlined", "D", order++);
         allMenuIds.add(production);
@@ -123,7 +155,7 @@ public class RbacSeedRunner implements ApplicationRunner {
         allMenuIds.add(menu(procedures, "回收证明", "recycle-certificate", "FileTextOutlined", "M", 1));
         allMenuIds.add(menu(procedures, "山西华成攒碳回收证明台账", "/agriculture/recycle-certificate-daily", "InboxOutlined", "M", 2));
 
-        // 财务、基础、钉钉置于最底部，紧挨系统管理上方（基础在钉钉正上方）
+        // 财务、钉钉置于最底部，紧挨系统管理上方
         Long finance = menu(0L, "财务", "finance", "AccountBookOutlined", "D", order++);
         allMenuIds.add(finance);
         allMenuIds.add(menu(finance, "工资明细", "/finance/salary-details", "PayCircleOutlined", "M", 1));
@@ -134,16 +166,7 @@ public class RbacSeedRunner implements ApplicationRunner {
         Long kingdeeWrite = menu(kingdee, "写入金蝶", "kingdee-write", "SendOutlined", "D", 3);
         allMenuIds.add(kingdeeWrite);
         allMenuIds.add(menu(kingdeeWrite, "银行流水", "/kingdee/bank-statement", "BankOutlined", "M", 1));
-        allMenuIds.add(menu(kingdeeWrite, "散户转字号", "/kingdee/retail-transfer", "UserOutlined", "M", 2));
-
-        Long basic = menu(0L, "基础", "basic", "DatabaseOutlined", "D", order++);
-        allMenuIds.add(basic);
-        allMenuIds.add(menu(basic, "业务员", "/basic/salesman", "UserOutlined", "M", 1));
-        allMenuIds.add(menu(basic, "供应商基础资料", "/basic/supplier", "TeamOutlined", "M", 2));
-        allMenuIds.add(menu(basic, "车辆型号", "/basic/vehicle-model", "CarOutlined", "M", 3));
-        allMenuIds.add(menu(basic, "产品名称", "/basic/product-name", "TagOutlined", "M", 5));
-        allMenuIds.add(menu(basic, "收款人信息", "/basic/payee-info", "PayCircleOutlined", "M", 6));
-        allMenuIds.add(menu(basic, "生产人员", "/basic/staff", "UserOutlined", "M", 7));
+        allMenuIds.add(menu(kingdeeWrite, "台账转字号", "/kingdee/retail-transfer", "UserOutlined", "M", 2));
 
         Long dingtalk = menu(0L, "钉钉", "dingtalk", "SendOutlined", "D", order++);
         allMenuIds.add(dingtalk);
@@ -158,6 +181,7 @@ public class RbacSeedRunner implements ApplicationRunner {
         systemMenuIds.add(menu(system, "角色权限", "/system/roles", "SafetyCertificateOutlined", "M", 3));
         systemMenuIds.add(menu(system, "菜单管理", "/system/menus", "AppstoreOutlined", "M", 4));
         systemMenuIds.add(menu(system, "字典管理", "/system/dicts", "TagOutlined", "M", 5));
+        systemMenuIds.add(menu(system, "回收站", "/system/recycle-bin", "DeleteOutlined", "M", 6));
         allMenuIds.addAll(systemMenuIds);
 
         // USER / INSPECTOR：全部业务菜单（不含系统管理）；超管不靠关联表
@@ -190,6 +214,7 @@ public class RbacSeedRunner implements ApplicationRunner {
         ensureChild(system.getId(), "角色权限", "/system/roles", "SafetyCertificateOutlined", 3);
         ensureChild(system.getId(), "菜单管理", "/system/menus", "AppstoreOutlined", 4);
         ensureChild(system.getId(), "字典管理", "/system/dicts", "TagOutlined", 5);
+        ensureChild(system.getId(), "回收站", "/system/recycle-bin", "DeleteOutlined", 6);
     }
 
     /** 已有菜单库时，补齐「询价」目录与列表页，并授权普通角色 */
@@ -227,6 +252,59 @@ public class RbacSeedRunner implements ApplicationRunner {
             legacy.setVisible(0);
             legacy.setUpdatedAt(LocalDateTime.now());
             menuMapper.updateById(legacy);
+        }
+    }
+
+    private void ensureCustomerServiceMenus() {
+        SysMenu root = menuMapper.selectOne(new LambdaQueryWrapper<SysMenu>()
+                .eq(SysMenu::getPath, "customer-service")
+                .eq(SysMenu::getParentId, 0L)
+                .last("LIMIT 1"));
+        if (root == null) {
+            Integer inquirySort = null;
+            SysMenu inquiry = menuMapper.selectOne(new LambdaQueryWrapper<SysMenu>()
+                    .eq(SysMenu::getPath, "inquiry")
+                    .eq(SysMenu::getParentId, 0L)
+                    .last("LIMIT 1"));
+            if (inquiry != null) {
+                inquirySort = inquiry.getSortOrder();
+            }
+            int sort = inquirySort != null ? inquirySort + 1 : 55;
+            Long rootId = menu(0L, "客服中心", "customer-service", "CustomerServiceOutlined", "D", sort);
+            root = menuMapper.selectById(rootId);
+        }
+        if (root == null) {
+            return;
+        }
+        if (root.getVisible() == null || root.getVisible() == 0) {
+            root.setVisible(1);
+            root.setUpdatedAt(LocalDateTime.now());
+            menuMapper.updateById(root);
+        }
+        Long workspaceId = ensureChildReturnId(
+                root.getId(), "客服工作台", "/customer-service/workspace", "MessageOutlined", 1);
+        bindMenuToBusinessRoles(root.getId());
+        if (workspaceId != null) {
+            bindMenuToBusinessRoles(workspaceId);
+        }
+    }
+
+    /** 议价库：隐藏客服聊天菜单（含从收车同步过来的菜单） */
+    private void hideCustomerServiceMenus() {
+        List<SysMenu> menus = menuMapper.selectList(new LambdaQueryWrapper<SysMenu>()
+                .and(w -> w.eq(SysMenu::getPath, "customer-service")
+                        .or().likeRight(SysMenu::getPath, "/customer-service")));
+        int n = 0;
+        for (SysMenu m : menus) {
+            if (m.getVisible() == null || m.getVisible() == 1) {
+                m.setVisible(0);
+                m.setUpdatedAt(LocalDateTime.now());
+                menuMapper.updateById(m);
+                n++;
+            }
+        }
+        if (n > 0) {
+            log.info("议价实例已隐藏客服聊天菜单 {} 条", n);
         }
     }
 

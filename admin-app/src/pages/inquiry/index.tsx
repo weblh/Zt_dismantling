@@ -122,8 +122,11 @@ export default function InquiryListPage() {
     columns,
     components: tableComponents,
     scrollX,
+    sticky,
     resetColumnSettings,
-  } = useListTableConfig<WebsiteInquiryItem>({
+    columnVisibilityButton,
+    applyHeaderSort,
+    } = useListTableConfig<WebsiteInquiryItem>({
     pageKey: PAGE_LIST_KEY,
     defaultColumns,
     minScrollX: 1100,
@@ -174,13 +177,15 @@ export default function InquiryListPage() {
           </Button>
         </Tooltip>
       </Space>
-      <Table
+      {columnVisibilityButton}
+          <Table
         rowKey="id"
         loading={loading}
         columns={columns}
         components={tableComponents}
-        dataSource={rows}
+        dataSource={applyHeaderSort(rows)}
         scroll={{ x: scrollX }}
+          sticky={sticky}
         pagination={{
           current: pageNo,
           pageSize,

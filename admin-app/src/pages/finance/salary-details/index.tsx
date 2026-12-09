@@ -285,7 +285,9 @@ export default function SalaryDetailsPage() {
     [isMobile, notifyLoading],
   );
 
-  const { columns, components, scrollX, resetColumnSettings } = useListTableConfig<SalaryDetailItem>({
+  const { columns, components, scrollX, sticky, resetColumnSettings,
+    columnVisibilityButton,applyHeaderSort,
+    } = useListTableConfig<SalaryDetailItem>({
     pageKey: PAGE_LIST_KEY,
     defaultColumns: baseColumns,
     minScrollX: 1100,
@@ -379,14 +381,18 @@ export default function SalaryDetailsPage() {
         ) : null}
       </Card>
 
-      <Card size="small">
+      <Card
+        size="small"
+        extra={<Space wrap>{columnVisibilityButton}</Space>}
+      >
         <Table<SalaryDetailItem>
           rowKey="id"
           loading={loading}
           columns={columns}
-          dataSource={items}
+          dataSource={applyHeaderSort(items)}
           components={components}
           scroll={{ x: scrollX }}
+          sticky={sticky}
           rowSelection={{
             selectedRowKeys,
             onChange: (keys) => setSelectedRowKeys(keys as number[]),

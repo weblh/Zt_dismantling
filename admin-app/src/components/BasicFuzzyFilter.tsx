@@ -1,6 +1,13 @@
 import { useMemo, useState, type ReactNode } from 'react';
-import { AutoComplete, Button, Checkbox, Input, Popover, Select, Space } from 'antd';
+import { AutoComplete, Button, Checkbox, DatePicker, Input, Popover, Select, Space } from 'antd';
 import { FilterOutlined, ReloadOutlined } from '@ant-design/icons';
+import dayjs, { type Dayjs } from 'dayjs';
+import {
+  filterRowsByFieldConditions,
+  formatDateRangeValue,
+  parseDateRangeValue,
+  type FieldFilterOp,
+} from '@/utils/fieldFilterOps';
 
 export interface FuzzySelectOption {
   label: string;
@@ -15,12 +22,14 @@ export interface FuzzyField {
    * 未声明时若传入 optionSource，会按该字段去重自动生成（低基数）。
    */
   options?: FuzzySelectOption[];
+  /** 日期字段：用日期选择器，避免时分秒格式导致筛空 */
+  inputType?: 'text' | 'date';
 }
 
 const META_FIELDS: FuzzyField[] = [
   { key: 'submitter', label: '提交人' },
-  { key: 'submitTime', label: '提交时间' },
-  { key: 'updateTime', label: '更新时间' },
+  { key: 'submitTime', label: '提交时间', inputType: 'date' },
+  { key: 'updateTime', label: '更新时间', inputType: 'date' },
 ];
 
 /** 自动从数据生成下拉时的最大去重数量，超过则退回普通输入框 */
@@ -86,13 +95,24 @@ export function valueLabelsFromFields(
 
 /**
  * 分字段搜索：各字段条件同时满足（AND），空条件忽略。
+ * 可选 fieldOps：表头条件筛选运算符；未传时等价于「包含」。
  */
 export function filterBasicRowsByFieldValues<T extends object>(
   rows: T[],
   fieldValues: Record<string, string>,
   selectedFields: string[] = [],
   valueLabels?: Record<string, Record<string, string>>,
+  fieldOps?: Record<string, FieldFilterOp>,
 ): T[] {
+  if (fieldOps && Object.keys(fieldOps).length > 0) {
+    return filterRowsByFieldConditions(
+      rows,
+      fieldValues,
+      fieldOps,
+      selectedFields,
+      valueLabels,
+    );
+  }
   const keys = selectedFields.length > 0 ? selectedFields : Object.keys(fieldValues);
   const active = keys
     .map((key) => [key, (fieldValues[key] || '').trim()] as const)
@@ -106,6 +126,15 @@ export function filterBasicRowsByFieldValues<T extends object>(
   });
 }
 
+function extractDateKey(value: unknown): string | null {
+  const s = String(value ?? '').trim();
+  if (!s) return null;
+  const m = s.match(/(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})/);
+  if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+  if (/^\d{8}$/.test(s)) return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`;
+  return null;
+}
+
 function fieldValueMatches(
   raw: unknown,
   keyword: string,
@@ -114,6 +143,10 @@ function fieldValueMatches(
   const rawStr = String(raw ?? '');
   const needle = normalize(keyword);
   if (!needle) return true;
+
+  const rawDate = extractDateKey(raw);
+  const needleDate = extractDateKey(keyword);
+  if (rawDate && needleDate && rawDate === needleDate) return true;
 
   /**
    * 有 value↔label 映射时（如 settled/未结账）：
@@ -181,7 +214,11 @@ interface BasicFuzzyFilterProps {
    * 确认筛选后，选中字段以独立输入框/下拉显示在搜索区。
    */
   fieldValues?: Record<string, string>;
-  onFieldValuesChange?: (values: Record<string, string>) => void;
+  onFieldValuesChange?: (
+    values:
+      | Record<string, string>
+      | ((prev: Record<string, string>) => Record<string, string>),
+  ) => void;
   /**
    * 列表当前数据：用于无静态 options 的字段自动生成可搜索下拉（低基数）。
    */
@@ -252,14 +289,13 @@ export default function BasicFuzzyFilter({
 
   const applySelected = (keys: string[]) => {
     onSelectedFieldsChange(keys);
-    if (onFieldValuesChange) {
-      const prev = fieldValues || {};
+    onFieldValuesChange?.((prev) => {
       const next: Record<string, string> = {};
       keys.forEach((key) => {
         next[key] = prev[key] || '';
       });
-      onFieldValuesChange(next);
-    }
+      return next;
+    });
   };
 
   const renderFieldControl = (key: string) => {
@@ -270,11 +306,43 @@ export default function BasicFuzzyFilter({
     const value = (fieldValues || {})[key] || undefined;
     const width = fieldInputWidth;
     const setFieldValue = (next: string) => {
-      onFieldValuesChange?.({
-        ...(fieldValues || {}),
+      // 函数式更新，多列输入框同时改值时不丢其它列条件
+      onFieldValuesChange?.((prev) => ({
+        ...prev,
         [key]: next,
-      });
+      }));
     };
+
+    if (field?.inputType === 'date') {
+      const range = value ? parseDateRangeValue(value) : null;
+      const rangeValue: [Dayjs, Dayjs] | null = range
+        ? [dayjs(range.start), dayjs(range.end)]
+        : value && dayjs(value).isValid()
+          ? [dayjs(value), dayjs(value)]
+          : null;
+      return (
+        <DatePicker.RangePicker
+          key={key}
+          placeholder={[`${placeholder}起`, `${placeholder}止`]}
+          value={rangeValue}
+          allowClear
+          style={{ width: Math.max(Number(width) || 0, 240) || 240 }}
+          format="YYYY-MM-DD"
+          onChange={(dates) => {
+            if (!dates?.[0] || !dates?.[1]) {
+              setFieldValue('');
+              return;
+            }
+            setFieldValue(
+              formatDateRangeValue(
+                dates[0].format('YYYY-MM-DD'),
+                dates[1].format('YYYY-MM-DD'),
+              ),
+            );
+          }}
+        />
+      );
+    }
 
     // 显式枚举：可搜索 Select（必须选中选项；匹配走 valueLabels 精确逻辑）
     if (staticOptions?.length) {
@@ -354,6 +422,29 @@ export default function BasicFuzzyFilter({
           <div style={{ width: 260, maxHeight: 360, overflow: 'auto' }}>
             <div style={{ marginBottom: 8, color: '#666', fontSize: 13 }}>
               勾选字段后点确定，将在搜索区显示对应搜索框
+            </div>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                marginBottom: 8,
+                paddingBottom: 8,
+                borderBottom: '1px solid #f0f0f0',
+              }}
+            >
+              <Checkbox
+                indeterminate={draftKeys.length > 0 && draftKeys.length < allFields.length}
+                checked={allFields.length > 0 && draftKeys.length === allFields.length}
+                onChange={(e) => {
+                  setDraftKeys(e.target.checked ? allFields.map((f) => f.key) : []);
+                }}
+              >
+                全选
+              </Checkbox>
+              <span style={{ marginLeft: 'auto', color: '#8c8c8c', fontSize: 12 }}>
+                {draftKeys.length}/{allFields.length}
+              </span>
             </div>
             <Checkbox.Group
               style={{ display: 'flex', flexDirection: 'column', gap: 8 }}

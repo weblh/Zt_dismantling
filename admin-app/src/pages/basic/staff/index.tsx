@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+﻿import React, { useCallback, useMemo, useState } from 'react';
 import { Table, Button, Space, Input, Modal, Form, Select, message, Tooltip } from 'antd';
 import {
   PlusOutlined, ExportOutlined, ImportOutlined, DeleteOutlined, EditOutlined, ColumnWidthOutlined,
@@ -8,11 +8,11 @@ import {
   listStaff,
   createStaff,
   updateStaff,
-  removeStaff,
   type StaffRecord,
 } from '@/utils/dictStore';
 import { useBasicDictHydrate } from '@/hooks/useBasicDictHydrate';
 import BasicJdySyncButton from '@/components/BasicJdySyncButton';
+import { createBasicDictItem, deleteBasicDictRows, updateBasicDictItem } from '@/utils/basicDictOps';
 import BasicFuzzyFilter, {
   filterBasicRows,
   filterBasicRowsByFieldValues,
@@ -23,6 +23,7 @@ import { useListTableConfig } from '@/hooks/useListTableConfig';
 import { getPageListConfig, setPageSearchFieldKeys } from '@/utils/listUiConfig';
 import BizExcelImportModal from '@/components/BizExcelImportModal';
 import { type ExcelColumn, type ImportMode, exportListRows } from '@/utils/excelIo';
+import type { FieldFilterOp } from '@/utils/fieldFilterOps';
 
 const PAGE_LIST_KEY = 'basic.staff';
 
@@ -47,6 +48,7 @@ export default function Staff() {
     const keys = getPageListConfig(PAGE_LIST_KEY).searchFieldKeys || [];
     return Object.fromEntries(keys.map((key) => [key, '']));
   });
+  const [fieldOps, setFieldOps] = useState<Record<string, FieldFilterOp>>({});
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const [modalOpen, setModalOpen] = useState(false);
   const [importModalOpen, setImportModalOpen] = useState(false);
@@ -57,10 +59,11 @@ export default function Staff() {
 
   const dataSource = useMemo(() => {
     if (selectedFields.length > 0) {
-      return filterBasicRowsByFieldValues(rows, fieldValues, selectedFields);
+      return filterBasicRowsByFieldValues(rows, fieldValues, selectedFields, undefined, fieldOps);
     }
     return filterBasicRows(rows, searchValue, selectedFields);
-  }, [rows, searchValue, selectedFields, fieldValues]);
+  }, [rows, searchValue, selectedFields, fieldValues, fieldOps]);
+
 
   const handleExport = () => {
     exportListRows({ allRows: dataSource, selectedRowKeys, columns: EXCEL_COLUMNS, fileName: '生产人员' });
@@ -68,28 +71,46 @@ export default function Staff() {
 
   const handleImportRows = async (imported: Record<string, unknown>[], _mode: ImportMode) => {
     let added = 0;
-    imported.forEach((r) => {
+    for (const r of imported) {
       const staffName = String(r.staffName ?? '').trim();
-      if (!staffName) return;
-      createStaff({ staffName, roleType: String(r.roleType ?? '') });
+      if (!staffName) continue;
+      const roleType = String(r.roleType ?? '生产人员').trim() || '生产人员';
+      try {
+        await createBasicDictItem('staff', staffName, { extra: { roleType } });
+      } catch {
+        createStaff({ staffName, roleType });
+      }
       added += 1;
-    });
-    refresh();
+    }
+    await refresh();
     message.success(`导入完成：新增 ${added} 条`);
   };
 
   const handleOk = async () => {
     const values = await form.validateFields();
-    if (editing) {
-      updateStaff(editing.id, values);
-      message.success('修改成功');
-    } else {
-      createStaff(values);
-      message.success('提交成功');
+    const staffName = String(values.staffName || '').trim();
+    const roleType = String(values.roleType || '生产人员').trim() || '生产人员';
+    try {
+      if (editing) {
+        try {
+          await updateBasicDictItem('staff', editing.id, staffName, { extra: { roleType } });
+        } catch {
+          updateStaff(editing.id, { staffName, roleType });
+        }
+        message.success('修改成功');
+      } else {
+        try {
+          await createBasicDictItem('staff', staffName, { extra: { roleType } });
+        } catch {
+          createStaff({ staffName, roleType });
+        }
+        message.success('提交成功');
+      }
+    } finally {
+      await refresh();
+      setModalOpen(false);
+      setEditing(null);
     }
-    refresh();
-    setModalOpen(false);
-    setEditing(null);
   };
 
   const handleEdit = useCallback((record: StaffRecord) => {
@@ -118,11 +139,34 @@ export default function Staff() {
     columns,
     components: tableComponents,
     scrollX,
+    sticky,
     resetColumnSettings,
-  } = useListTableConfig<StaffRecord>({
+    columnVisibilityButton,
+    applyHeaderSort,
+    } = useListTableConfig<StaffRecord>({
     pageKey: PAGE_LIST_KEY,
     defaultColumns,
     minScrollX: 900,
+  
+    headerMenu: {
+      fieldValues,
+      onFieldValuesChange: setFieldValues,
+      selectedFields,
+      onSelectedFieldsChange: (nextKeys) => {
+        setSelectedFields(nextKeys);
+        setFieldOps((prev) => {
+          const keep: Record<string, FieldFilterOp> = {};
+          nextKeys.forEach((k) => {
+            if (prev[k]) keep[k] = prev[k];
+          });
+          return keep;
+        });
+      },
+      fieldOps,
+      onFieldOpsChange: setFieldOps,
+      optionSource: dataSource,
+      excludeKeys: ['action'],
+    },
   });
 
   return (
@@ -134,13 +178,15 @@ export default function Staff() {
           </Button>
           <BasicJdySyncButton onSynced={refresh} />
           <Button icon={<DeleteOutlined />} disabled={!selectedRowKeys.length} onClick={() => {
-            removeStaff(selectedRowKeys.map(Number));
-            setSelectedRowKeys([]);
-            refresh();
-            message.success('删除成功');
+            void (async () => {
+              await deleteBasicDictRows('staff', selectedRowKeys.map(Number));
+              setSelectedRowKeys([]);
+              await refresh();
+              message.success('删除成功');
+            })();
           }}>删除</Button>
           <Button icon={<ImportOutlined />} onClick={() => setImportModalOpen(true)}>导入</Button>
-          <Tooltip title={selectedRowKeys.length ? `导出勾选的 ${selectedRowKeys.length} 条` : '未勾选时导出当前筛选数据'}>
+          <Tooltip title={selectedRowKeys.length ? `导出勾选的 ${selectedRowKeys.length} 条` : '未勾选时导出当前筛选的全部数据'}>
             <Button icon={<ExportOutlined />} onClick={handleExport}>
               {selectedRowKeys.length ? `导出(${selectedRowKeys.length})` : '导出'}
             </Button>
@@ -166,6 +212,13 @@ export default function Staff() {
             onSelectedFieldsChange={(next) => {
               setSelectedFields(next);
               setPageSearchFieldKeys(PAGE_LIST_KEY, next);
+              setFieldOps((prev) => {
+                const keep: Record<string, FieldFilterOp> = {};
+                next.forEach((k) => {
+                  if (prev[k]) keep[k] = prev[k];
+                });
+                return keep;
+              });
             }}
             fieldValues={fieldValues}
             onFieldValuesChange={setFieldValues}
@@ -174,6 +227,7 @@ export default function Staff() {
             onRefresh={refresh}
             refreshLoading={loading}
           />
+            {columnVisibilityButton}
         </Space>
       </div>
       <div style={{ padding: '0 16px 16px' }}>
@@ -181,11 +235,12 @@ export default function Staff() {
           rowKey="id"
           columns={columns}
           components={tableComponents}
-          dataSource={dataSource}
+          dataSource={applyHeaderSort(dataSource)}
           loading={loading}
           rowSelection={{ selectedRowKeys, onChange: setSelectedRowKeys }}
           pagination={withMobilePagination(isMobile, { pageSize: 20, showTotal: (t) => `共 ${t} 条` })}
           scroll={{ x: scrollX }}
+          sticky={sticky}
         />
       </div>
       <Modal

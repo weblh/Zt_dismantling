@@ -107,8 +107,11 @@ export default function DingtalkOaFormDataPage() {
     columns,
     components: tableComponents,
     scrollX,
+    sticky,
     resetColumnSettings,
-  } = useListTableConfig<DingtalkEvent>({
+    columnVisibilityButton,
+    applyHeaderSort,
+    } = useListTableConfig<DingtalkEvent>({
     pageKey: PAGE_LIST_KEY,
     defaultColumns,
     minScrollX: 900,
@@ -137,13 +140,15 @@ export default function DingtalkOaFormDataPage() {
           </Space>
         }
       >
-        <Table
+        {columnVisibilityButton}
+          <Table
           rowKey="id"
           columns={columns}
           components={tableComponents}
           dataSource={events}
           loading={loading}
           scroll={{ x: scrollX }}
+          sticky={sticky}
           pagination={withMobilePagination(isMobile, {
             current: pageNo,
             pageSize,

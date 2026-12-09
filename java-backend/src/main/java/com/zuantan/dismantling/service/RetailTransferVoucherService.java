@@ -206,10 +206,11 @@ public class RetailTransferVoucherService {
 
     public List<RetailTransferVoucher> listByIds(List<Long> ids) {
         if (ids == null || ids.isEmpty()) {
+            // 未勾选时对照/写入扫描全部已导入散户台账
             return mapper.selectList(new LambdaQueryWrapper<RetailTransferVoucher>()
                     .eq(RetailTransferVoucher::getRetailFlag, 1)
                     .orderByAsc(RetailTransferVoucher::getTradeTime)
-                    .last("LIMIT 2000"));
+                    .last("LIMIT 20000"));
         }
         List<RetailTransferVoucher> rows = mapper.selectBatchIds(ids);
         rows.sort((a, b) -> {
@@ -222,5 +223,45 @@ public class RetailTransferVoucherService {
             return a.getTradeTime().compareTo(b.getTradeTime());
         });
         return rows;
+    }
+
+    /**
+     * 可写入金蝶的台账行：仅「未找到/未反写」。
+     * 金蝶已存在（对照反写命中或已写入）一律不允许再写。
+     */
+    public List<RetailTransferVoucher> listPushableByIds(List<Long> ids) {
+        List<RetailTransferVoucher> rows = listByIds(ids);
+        List<RetailTransferVoucher> pushable = new java.util.ArrayList<>();
+        for (RetailTransferVoucher row : rows) {
+            if (row.getRetailFlag() == null || row.getRetailFlag() != 1) {
+                continue;
+            }
+            if (row.getAmount() == null || row.getAmount().compareTo(BigDecimal.ZERO) <= 0) {
+                continue;
+            }
+            if (alreadyInKingdee(row)) {
+                continue;
+            }
+            pushable.add(row);
+        }
+        return pushable;
+    }
+
+    /** 已对照命中或已真实写入 → 视为金蝶已有，禁止再写 */
+    public boolean alreadyInKingdee(RetailTransferVoucher row) {
+        if (row == null) {
+            return false;
+        }
+        if (row.getKingdeeExistStatus() != null && row.getKingdeeExistStatus() == 1) {
+            return true;
+        }
+        if (StringUtils.hasText(row.getKingdeeExistVoucherNo())) {
+            return true;
+        }
+        if (StringUtils.hasText(row.getKingdeeVoucherNo())) {
+            return true;
+        }
+        return StringUtils.hasText(row.getKingdeeVoucherId())
+                && !row.getKingdeeVoucherId().startsWith("EXIST-");
     }
 }

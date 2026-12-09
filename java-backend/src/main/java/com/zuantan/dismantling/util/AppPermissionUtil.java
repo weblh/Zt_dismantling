@@ -27,6 +27,35 @@ public final class AppPermissionUtil {
         return ROLE_SUPER_ADMIN.equals(role);
     }
 
+    /**
+     * 客服督导权限：可转接接入他人会话、关闭他人会话。
+     * 仅超管与指定钉钉账号（昵称「郭文杰」）可用。
+     */
+    public static final String CS_SUPERVISOR_NICKNAME = "郭文杰";
+
+    public static boolean canSuperviseCustomerService(String role, String nickname) {
+        if (isSuperAdmin(role)) {
+            return true;
+        }
+        return nickname != null && CS_SUPERVISOR_NICKNAME.equals(nickname.trim());
+    }
+
+    /**
+     * 简道云业务「同步 / 重新同步所有」权限。
+     * 仅超管与指定钉钉账号（昵称/用户名「刘欢」）可用。
+     */
+    public static final String JDY_SYNC_ALLOWED_NICKNAME = "刘欢";
+
+    public static boolean canSyncJdyData(String role, String nickname, String username) {
+        if (isSuperAdmin(role)) {
+            return true;
+        }
+        if (nickname != null && JDY_SYNC_ALLOWED_NICKNAME.equals(nickname.trim())) {
+            return true;
+        }
+        return username != null && JDY_SYNC_ALLOWED_NICKNAME.equals(username.trim());
+    }
+
     public static boolean isInspector(String role) {
         return ROLE_INSPECTOR.equals(role);
     }

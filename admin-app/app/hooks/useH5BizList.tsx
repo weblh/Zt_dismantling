@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { message } from 'antd';
 import { getJdyBusinessData, type JdyBusinessSyncMode } from '@/api/jdy';
-import { getLocalBizRows, mergeLocalRemoteRows } from '@/utils/localBizStore';
+import { canSyncJdyData } from '@/utils/jdySyncPermission';
+import {
+  clearLocalJdyOverlays,
+  getLocalBizRows,
+  hydrateLocalBizRowsFromServer,
+  mergeLocalRemoteRows,
+} from '@/utils/localBizStore';
 
 type SyncFn = (mode?: JdyBusinessSyncMode) => Promise<{ data?: { message?: string } }>;
 
@@ -11,6 +17,10 @@ type Options<T> = {
   syncFn?: SyncFn;
   pageSize?: number;
   mergeLocal?: boolean;
+  /** 同步成功后清除有 dataId 的本端覆盖，强制以简道云为准 */
+  overwriteLocalOnSync?: boolean;
+  /** 默认排序（传给后端全量排序） */
+  defaultSort?: { key: string; order: 'ascend' | 'descend' };
 };
 
 function rowId(r: { id?: number | string; dataId?: string; key?: string }) {
@@ -21,7 +31,15 @@ function rowId(r: { id?: number | string; dataId?: string; key?: string }) {
 export function useH5BizList<T extends { id?: number | string; dataId?: string; key?: string }>(
   options: Options<T>,
 ) {
-  const { bizKey, mapRow, syncFn, pageSize: defaultSize = 10, mergeLocal = true } = options;
+  const {
+    bizKey,
+    mapRow,
+    syncFn,
+    pageSize: defaultSize = 10,
+    mergeLocal = true,
+    overwriteLocalOnSync = false,
+    defaultSort,
+  } = options;
   const [searchValue, setSearchValue] = useState('');
   const [keyword, setKeyword] = useState('');
   const [dataSource, setDataSource] = useState<T[]>([]);
@@ -42,29 +60,59 @@ export function useH5BizList<T extends { id?: number | string; dataId?: string; 
     (async () => {
       setLoading(true);
       try {
-        const res = await getJdyBusinessData(bizKey, {
-          pageNo,
-          pageSize,
-          keyword: keyword || undefined,
-        });
+        // 本地新增数据存在服务端 biz_local_store，先拉回再合并，否则换账号/换手机看不到
+        if (mergeLocal && pageNo === 1) {
+          await hydrateLocalBizRowsFromServer<{ id?: number | string }>(bizKey);
+        }
         if (cancelled) return;
-        const remoteRaw = (res.data?.records || []) as Record<string, unknown>[];
-        const remote = (mapRow ? remoteRaw.map(mapRow) : (remoteRaw as unknown as T[])) as T[];
-        if (mergeLocal && !keyword) {
-          const local = getLocalBizRows<T>(bizKey);
+        let remote: T[] = [];
+        let remoteTotal = 0;
+        try {
+          const res = await getJdyBusinessData(bizKey, {
+            pageNo,
+            pageSize,
+            keyword: keyword || undefined,
+            sortField: defaultSort?.key,
+            sortOrder: defaultSort?.order,
+          });
+          if (cancelled) return;
+          const remoteRaw = (res.data?.records || []) as Record<string, unknown>[];
+          remote = (mapRow ? remoteRaw.map(mapRow) : (remoteRaw as unknown as T[])) as T[];
+          remoteTotal = res.data?.total || 0;
+        } catch {
+          // 镜像失败时仍展示已 hydrate 的本地扩展数据
+          if (!mergeLocal) throw new Error('remote-load-failed');
+        }
+        if (mergeLocal) {
+          let localRaw = getLocalBizRows<Record<string, unknown>>(bizKey);
+          if (keyword) {
+            const kw = keyword.toLowerCase();
+            localRaw = localRaw.filter((row) => JSON.stringify(row).toLowerCase().includes(kw));
+          }
+          // 本地行也走 mapRow，保证 /images 等字段与远端归一化一致
+          const local = (
+            mapRow ? localRaw.map((row) => mapRow(row)) : (localRaw as unknown as T[])
+          ) as T[];
+          // 后端列表已合并 biz_local；本机再合并一次作离线兜底（同 id 不重复）
+          const sameRow = (a: T, b: T) => {
+            const ka = rowId(a);
+            const kb = rowId(b);
+            if (ka && kb) return ka === kb;
+            return a.id != null && b.id != null && String(a.id) === String(b.id);
+          };
           const merged: T[] =
             pageNo === 1
               ? (mergeLocalRemoteRows(
-                  local as { id: number }[],
-                  remote as { id: number }[],
+                  local as { id: number | string }[],
+                  remote as { id: number | string }[],
                 ) as T[])
-              : remote.map((r) => local.find((l) => rowId(l) === rowId(r)) || r);
+              : remote.map((r) => local.find((l) => sameRow(l, r)) || r);
           setDataSource(merged);
-          const extra = local.filter((l) => !remote.some((r) => rowId(r) === rowId(l))).length;
-          setTotal((res.data?.total || 0) + extra);
+          const extra = local.filter((l) => !remote.some((r) => sameRow(l, r))).length;
+          setTotal(remoteTotal + extra);
         } else {
           setDataSource(remote);
-          setTotal(res.data?.total || 0);
+          setTotal(remoteTotal);
         }
       } catch {
         if (!cancelled) {
@@ -81,7 +129,7 @@ export function useH5BizList<T extends { id?: number | string; dataId?: string; 
     };
     // mapRow 由各页用模块级函数传入，保持稳定
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bizKey, pageNo, pageSize, keyword, reloadKey, mergeLocal]);
+  }, [bizKey, pageNo, pageSize, keyword, reloadKey, mergeLocal, defaultSort?.key, defaultSort?.order]);
 
   const handleSearch = (value?: string) => {
     setPageNo(1);
@@ -89,6 +137,10 @@ export function useH5BizList<T extends { id?: number | string; dataId?: string; 
   };
 
   const handleSync = async (mode: JdyBusinessSyncMode = 'auto') => {
+    if (!canSyncJdyData()) {
+      message.warning('无同步权限');
+      return;
+    }
     if (!syncFn) {
       message.info('当前菜单未配置同步');
       return;
@@ -96,7 +148,18 @@ export function useH5BizList<T extends { id?: number | string; dataId?: string; 
     setSyncing(true);
     try {
       const res = await syncFn(mode);
-      message.success(res.data?.message || (mode === 'full' ? '全量同步成功' : '同步成功'));
+      let cleared = 0;
+      if (overwriteLocalOnSync) {
+        try {
+          cleared = await clearLocalJdyOverlays(bizKey);
+        } catch {
+          message.warning('简道云已同步，但清除本端覆盖失败，列表仍可能显示旧本地编辑');
+        }
+      }
+      const base = res.data?.message || (mode === 'full' ? '全量同步成功' : '同步成功');
+      message.success(
+        cleared > 0 ? `${base}（已用简道云覆盖 ${cleared} 条本端编辑）` : base,
+      );
       reload();
     } catch {
       message.error('同步失败');
@@ -150,6 +213,7 @@ export function syncMenuItems(
   syncing: boolean,
   handleSync: (mode?: JdyBusinessSyncMode) => void,
 ) {
+  if (!canSyncJdyData()) return [];
   return [
     {
       key: 'sync',

@@ -1,6 +1,7 @@
 import { Card, Table, Input, Button, Space, message, Modal, Form, DatePicker, InputNumber, Tooltip } from 'antd';
 import { PlusOutlined, ImportOutlined, ExportOutlined, DeleteOutlined, FilterOutlined, ColumnHeightOutlined, CalendarOutlined, CloseOutlined, ColumnWidthOutlined, ReloadOutlined } from '@ant-design/icons';
 import { type ExcelColumn, exportListRows } from '@/utils/excelIo';
+import { fetchAllFilteredBizRows } from '@/utils/fetchAllFilteredBizRows';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
@@ -8,10 +9,22 @@ import { makeEditColumn } from '@/components/TableEditColumn';
 import BusinessJdySyncButtons from '@/components/BusinessJdySyncButtons';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { useListTableConfig } from '@/hooks/useListTableConfig';
+import type { FieldFilterOp } from '@/utils/fieldFilterOps';
+import { useServerListQuery } from '@/hooks/useServerListQuery';
 import { withMobilePagination } from '@/utils/mobileUi';
 import { getJdyBusinessData, syncJdyRecycleCertificateDaily } from '@/api/jdy';
+import { getStoredUser } from '@/config/apps';
+import {
+  addLocalBizRow,
+  flushBizLocalServerSync,
+  formatBizDateTime,
+  hydrateLocalBizRowsFromServer,
+  upsertLocalBizRow,
+} from '@/utils/localBizStore';
 
+const BIZ_KEY = 'recycle-certificate-daily';
 const PAGE_LIST_KEY = 'agriculture.recycle-certificate-daily';
+const DEFAULT_SORT = { key: 'date', order: 'descend' as const };
 
 const EXCEL_COLUMNS: ExcelColumn[] = [
   { key: 'date', title: '日期' },
@@ -92,6 +105,21 @@ export default function RecycleCertificateDaily() {
   const [pageSize, setPageSize] = useState(20);
   const [loading, setLoading] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
+
+  const [selectedFields] = useState<string[]>([]);
+  const [fieldValues] = useState<Record<string, string>>({});
+  const [fieldOps] = useState<Record<string, FieldFilterOp>>({});
+
+  const resetToFirstPage = useCallback(() => setPageNo(1), []);
+  const { onSortChange, listQuery } = useServerListQuery({
+    defaultSort: DEFAULT_SORT,
+    selectedFields,
+    fieldValues,
+    fieldOps,
+    onFiltersChangeResetPage: resetToFirstPage,
+  });
+
+
   const [addOpen, setAddOpen] = useState(false);
   const [editing, setEditing] = useState<DailyItem | null>(null);
   const [form] = Form.useForm();
@@ -101,17 +129,23 @@ export default function RecycleCertificateDaily() {
     (async () => {
       setLoading(true);
       try {
+        if (pageNo === 1) {
+          await hydrateLocalBizRowsFromServer<DailyItem>(BIZ_KEY);
+        }
+        if (cancelled) return;
         const res = await getJdyBusinessData('recycle-certificate-daily', {
           pageNo,
           pageSize,
           keyword: keyword || undefined,
+          ...listQuery,
         });
         if (cancelled) return;
-        setDataSource(((res.data?.records || []) as Record<string, unknown>[]).map(mapRemoteRow));
+        const remote = ((res.data?.records || []) as Record<string, unknown>[]).map(mapRemoteRow);
+        setDataSource(remote);
         setTotal(res.data?.total || 0);
       } catch {
         if (!cancelled) {
-          message.error('回收证明台账加载失败，请稍后重试');
+          message.error('回收证明日报加载失败，请稍后重试');
           setDataSource([]);
           setTotal(0);
         }
@@ -122,7 +156,7 @@ export default function RecycleCertificateDaily() {
     return () => {
       cancelled = true;
     };
-  }, [pageNo, pageSize, keyword, reloadKey]);
+  }, [pageNo, pageSize, keyword, reloadKey, listQuery]);
 
   const handleEdit = useCallback((record: DailyItem) => {
     setEditing(record);
@@ -142,11 +176,15 @@ export default function RecycleCertificateDaily() {
     columns,
     components: tableComponents,
     scrollX,
+    sticky,
     resetColumnSettings,
+    columnVisibilityButton,
   } = useListTableConfig<DailyItem>({
     pageKey: PAGE_LIST_KEY,
     defaultColumns,
     minScrollX: 1400,
+    defaultSort: DEFAULT_SORT,
+    onSortChange,
   });
 
   const handleSearch = (value?: string) => {
@@ -155,27 +193,33 @@ export default function RecycleCertificateDaily() {
   };
 
   const handleSubmit = () => {
-    form.validateFields().then((values) => {
-      const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
+    void form.validateFields().then(async (values) => {
+      const now = formatBizDateTime();
+      const user = getStoredUser();
+      const operator = user.nickname || user.username || '系统';
       const payload = {
         ...values,
         date: values.date?.format?.('YYYY-MM-DD') || values.date || '',
         updateTime: now,
       };
+      let saved: DailyItem;
       if (editing) {
-        setDataSource((prev) => prev.map((r) => (r.id === editing.id ? { ...r, ...payload } : r)));
-        message.success('修改成功（仅本地预览，请以简道云同步数据为准）');
+        saved = upsertLocalBizRow<DailyItem>(BIZ_KEY, { ...editing, ...payload });
       } else {
-        const row = {
-          id: Date.now(),
+        saved = addLocalBizRow<DailyItem>(BIZ_KEY, {
           ...payload,
-          submitter: '系统',
+          submitter: operator,
           submitTime: now,
-        } as DailyItem;
-        setDataSource((prev) => [row, ...prev]);
-        setTotal((t) => t + 1);
-        message.success('提交成功（仅本地预览，请以简道云同步数据为准）');
+        } as DailyItem);
       }
+      const synced = await flushBizLocalServerSync(BIZ_KEY, [saved]);
+      if (synced) {
+        message.success(editing ? '修改成功' : '提交成功');
+      } else {
+        message.warning('已保存在本机，但同步服务器失败，其他端暂时看不到，请检查网络后重试');
+      }
+      setPageNo(1);
+      setReloadKey((k) => k + 1);
       setEditing(null);
       setAddOpen(false);
       form.resetFields();
@@ -190,11 +234,17 @@ export default function RecycleCertificateDaily() {
 
   
   const handleExport = () => {
-    exportListRows({
+    void exportListRows({
       allRows: dataSource,
       selectedRowKeys: [],
       columns: EXCEL_COLUMNS,
       fileName: '回收证明日报',
+      fetchAllRows: () =>
+        fetchAllFilteredBizRows(
+          BIZ_KEY,
+          { keyword: keyword || undefined, ...listQuery },
+          mapRemoteRow,
+        ),
     });
   };
 
@@ -250,6 +300,7 @@ export default function RecycleCertificateDaily() {
           </Space>
         </div>
         <div style={{ background: '#fff', padding: '0 16px' }}>
+          {columnVisibilityButton}
           <Table
             rowKey="id"
             columns={columns}
@@ -257,6 +308,7 @@ export default function RecycleCertificateDaily() {
             dataSource={dataSource}
             loading={loading}
             scroll={{ x: scrollX }}
+          sticky={sticky}
             pagination={withMobilePagination(isMobile, {
               current: pageNo,
               pageSize,

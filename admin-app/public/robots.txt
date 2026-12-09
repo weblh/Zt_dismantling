@@ -1,0 +1,19 @@
+User-agent: *
+Allow: /
+Disallow: /login
+Disallow: /H5/
+Disallow: /mobile/
+Disallow: /pricing/
+Disallow: /bargain-web/
+Disallow: /api/
+
+User-agent: Baiduspider
+Allow: /
+Disallow: /login
+Disallow: /H5/
+Disallow: /mobile/
+Disallow: /pricing/
+Disallow: /bargain-web/
+Disallow: /api/
+
+Sitemap: https://hxgc.cc/sitemap.xml

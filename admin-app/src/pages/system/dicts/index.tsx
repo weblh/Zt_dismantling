@@ -285,6 +285,8 @@ export default function SystemDictsPage() {
     components: typeTableComponents,
     scrollX: typeScrollX,
     resetColumnSettings: resetTypeColumns,
+    columnVisibilityButton: typeColumnVisibilityButton,
+    applyHeaderSort: applyTypeHeaderSort,
   } = useListTableConfig<DictTypeInfo>({
     pageKey: PAGE_LIST_KEY_TYPES,
     defaultColumns: typeDefaultColumns,
@@ -296,6 +298,8 @@ export default function SystemDictsPage() {
     components: itemTableComponents,
     scrollX: itemScrollX,
     resetColumnSettings: resetItemColumns,
+    columnVisibilityButton: itemColumnVisibilityButton,
+    applyHeaderSort: applyItemHeaderSort,
   } = useListTableConfig<DictItemInfo>({
     pageKey: PAGE_LIST_KEY_ITEMS,
     defaultColumns: itemDefaultColumns,
@@ -366,6 +370,7 @@ export default function SystemDictsPage() {
                 { key: 'enum', label: isMobile ? `选项(${enumCount})` : `固定选项 (${enumCount})` },
               ]}
             />
+            {typeColumnVisibilityButton}
             <Table
               size="small"
               rowKey="code"
@@ -373,7 +378,7 @@ export default function SystemDictsPage() {
               pagination={false}
               columns={typeColumns}
               components={typeTableComponents}
-              dataSource={filteredTypes}
+              dataSource={applyTypeHeaderSort(filteredTypes)}
               scroll={{
                 x: typeScrollX,
                 y: isMobile ? 280 : 'calc(100vh - 340px)',
@@ -422,13 +427,16 @@ export default function SystemDictsPage() {
               />
             }
           >
+            <div style={{ marginBottom: 8, display: 'flex', justifyContent: 'flex-end' }}>
+              {itemColumnVisibilityButton}
+            </div>
             <Table
               size="small"
               rowKey="id"
               loading={loadingItems}
               columns={itemColumns}
               components={itemTableComponents}
-              dataSource={items}
+              dataSource={applyItemHeaderSort(items)}
               pagination={{
                 pageSize: isMobile ? 20 : 50,
                 showSizeChanger: !isMobile,

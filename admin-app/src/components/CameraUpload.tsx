@@ -32,7 +32,8 @@ export default function CameraUpload({
         name: file.name,
         status: 'done',
         originFileObj: file as UploadFile['originFileObj'],
-        url: URL.createObjectURL(file),
+        // 仅预览；提交时走 originFileObj 上传 /images，不把 blob 当持久 URL
+        thumbUrl: URL.createObjectURL(file),
       });
     });
     onFiles(next);

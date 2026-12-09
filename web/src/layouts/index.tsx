@@ -2,7 +2,6 @@ import { useState } from 'react';
 import { Layout, Menu, Input, theme } from 'antd';
 import { Outlet, useNavigate, useLocation } from 'react-router-dom';
 import {
-  CarOutlined,
   SearchOutlined,
   FolderOpenOutlined,
   BarChartOutlined,
@@ -144,12 +143,12 @@ export default function AppLayout() {
               onClick={handleBackToApps}
             >
               <ArrowLeftOutlined style={{ fontSize: 16, color: '#666', marginRight: 8 }} />
-              <CarOutlined style={{ fontSize: 20, color: '#ff4d4f', marginRight: 8 }} />
+              <img src="/brand-logo.png" alt="" width={22} height={22} style={{ marginRight: 8, borderRadius: 4 }} />
               <span style={{ fontSize: 14, fontWeight: 500, color: '#333' }}>{appName}</span>
             </div>
           ) : (
             <div style={{ display: 'flex', alignItems: 'center', flex: 1 }}>
-              <CarOutlined style={{ fontSize: 20, color: '#ff4d4f', marginRight: 8 }} />
+              <img src="/brand-logo.png" alt="" width={22} height={22} style={{ marginRight: 8, borderRadius: 4 }} />
               <span style={{ fontSize: 14, fontWeight: 500, color: '#333' }}>我的应用</span>
             </div>
           )}

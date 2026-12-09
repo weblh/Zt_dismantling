@@ -1,4 +1,4 @@
-import { Routes, Route, Navigate, Outlet } from 'react-router-dom';
+import { Routes, Route, Navigate } from 'react-router-dom';
 import { PrivateRoute } from './PrivateRoute';
 import Login from '@/pages/login';
 import Layout from '@/layouts';
@@ -14,10 +14,16 @@ import SiteCompliance from '@/website/pages/Compliance';
 import SiteAbout from '@/website/pages/About';
 import SiteContact from '@/website/pages/Contact';
 import SiteInquiry from '@/website/pages/Inquiry';
-import { adminRouteDefs, h5TabRouteDefs, pricingChildDefs } from './adminRoutes';
+import SiteNews from '@/website/pages/News';
+import { isBargainApp } from '@/config/apps';
+import { adminRouteDefs, h5TabRouteDefs } from './adminRoutes';
+import PricingPathGuard from './PricingPathGuard';
 
 function renderAdminRoutes(h5: boolean) {
-  return adminRouteDefs.map((def) => (
+  const defs = isBargainApp()
+    ? adminRouteDefs.filter((def) => !def.path.startsWith('customer-service'))
+    : adminRouteDefs;
+  return defs.map((def) => (
     <Route
       key={`${h5 ? 'h5-' : 'pc-'}${def.path}`}
       path={h5 ? `H5/${def.path}` : def.path}
@@ -27,7 +33,10 @@ function renderAdminRoutes(h5: boolean) {
 }
 
 function renderH5TabRoutes() {
-  return h5TabRouteDefs.map((def) => (
+  const defs = isBargainApp()
+    ? h5TabRouteDefs.filter((def) => !def.path.startsWith('chat'))
+    : h5TabRouteDefs;
+  return defs.map((def) => (
     <Route
       key={`h5-tab-${def.path}`}
       path={`H5/${def.path}`}
@@ -36,21 +45,25 @@ function renderH5TabRoutes() {
   ));
 }
 
+/**
+ * 旧「收车站内 /pricing 镜像」已废弃：
+ * - 收车：外跳议价站，避免业务写进 dismantling_platform
+ * - 议价：/pricing/xxx → /xxx，与收车生产模块路径对齐
+ */
 function renderPricingRoutes(h5: boolean) {
+  if (h5) {
+    return (
+      <>
+        <Route path="H5/pricing" element={<PricingPathGuard />} />
+        <Route path="H5/pricing/*" element={<PricingPathGuard />} />
+      </>
+    );
+  }
   return (
-    <Route path={h5 ? 'H5/pricing' : 'pricing'} element={<Outlet />}>
-      <Route
-        index
-        element={<Navigate to={h5 ? '/H5/pricing/home' : '/pricing/home'} replace />}
-      />
-      {pricingChildDefs.map((def) => (
-        <Route
-          key={`${h5 ? 'h5-pricing-' : 'pc-pricing-'}${def.path}`}
-          path={def.path}
-          element={h5 ? (def.h5Element ?? def.element) : def.element}
-        />
-      ))}
-    </Route>
+    <>
+      <Route path="pricing" element={<PricingPathGuard />} />
+      <Route path="pricing/*" element={<PricingPathGuard />} />
+    </>
   );
 }
 
@@ -66,6 +79,7 @@ export default function Router() {
         <Route index element={<SiteHome />} />
         <Route path="process" element={<SiteProcess />} />
         <Route path="products" element={<SiteProducts />} />
+        <Route path="news" element={<SiteNews />} />
         <Route path="compliance" element={<SiteCompliance />} />
         <Route path="about" element={<SiteAbout />} />
         <Route path="inquiry" element={<SiteInquiry />} />

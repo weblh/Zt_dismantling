@@ -107,10 +107,10 @@ export function reparseFundUsageApplications() {
 }
 
 export interface KingdeeVoucherSaveResult {
-  savedMode?: 'created' | 'appended';
+  savedMode?: 'created' | 'appended' | 'multi';
   voucherId: string;
   voucherNumber: string;
-  explanation: string;
+  explanation?: string;
   voucherGroup: string;
   itemCount?: number;
 }

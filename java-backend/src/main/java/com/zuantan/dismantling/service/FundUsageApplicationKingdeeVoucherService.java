@@ -27,6 +27,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -123,16 +124,33 @@ public class FundUsageApplicationKingdeeVoucherService {
             headerMap.put(item.getId(), header);
         }
 
-        LocalDate voucherDate = null;
+        Map<LocalDate, List<FundUsageApplicationItem>> byDate = new LinkedHashMap<>();
         for (FundUsageApplicationItem item : items) {
             LocalDate importDate = resolveVoucherDate(item, headerMap.get(item.getId()));
-            if (voucherDate == null) {
-                voucherDate = importDate;
-            } else if (!voucherDate.equals(importDate)) {
-                throw new RuntimeException("批量写入要求所选明细的入库日期相同");
-            }
+            byDate.computeIfAbsent(importDate, key -> new ArrayList<>()).add(item);
+        }
+        if (byDate.size() == 1) {
+            Map.Entry<LocalDate, List<FundUsageApplicationItem>> only = byDate.entrySet().iterator().next();
+            return pushSameDateBatch(only.getValue(), headerMap, only.getKey(), accountId);
         }
 
+        List<KingdeeVoucherSaveResultVO> results = new ArrayList<>();
+        List<String> errors = new ArrayList<>();
+        for (Map.Entry<LocalDate, List<FundUsageApplicationItem>> entry : byDate.entrySet()) {
+            try {
+                results.add(pushSameDateBatch(entry.getValue(), headerMap, entry.getKey(), accountId));
+            } catch (RuntimeException e) {
+                log.warn("资金使用申请按日写入金蝶失败：date={}, count={}", entry.getKey(), entry.getValue().size(), e);
+                errors.add(entry.getKey() + "：" + e.getMessage());
+            }
+        }
+        return mergeMultiDateResults(results, errors);
+    }
+
+    private KingdeeVoucherSaveResultVO pushSameDateBatch(List<FundUsageApplicationItem> items,
+                                                         Map<Long, FundUsageApplication> headerMap,
+                                                         LocalDate voucherDate,
+                                                         Long accountId) {
         KingdeeAccountConfig account = resolveAccount(accountId);
         String orgCompanyCode = defaultIfBlank(account.getOrgCompanyCode(), "106");
         String useOrgCode = account.getUseOrgCode();
@@ -196,6 +214,37 @@ public class FundUsageApplicationKingdeeVoucherService {
         } catch (IOException e) {
             throw new RuntimeException("金蝶登录失败：" + e.getMessage(), e);
         }
+    }
+
+    private KingdeeVoucherSaveResultVO mergeMultiDateResults(List<KingdeeVoucherSaveResultVO> results,
+                                                             List<String> errors) {
+        if (results.isEmpty()) {
+            throw new RuntimeException(errors.isEmpty() ? "所选明细均无法写入金蝶" : String.join("；", errors));
+        }
+        int totalCount = 0;
+        List<String> voucherNos = new ArrayList<>();
+        for (KingdeeVoucherSaveResultVO result : results) {
+            if (result.getItemCount() != null) {
+                totalCount += result.getItemCount();
+            }
+            if (StringUtils.hasText(result.getVoucherNumber())) {
+                voucherNos.add(result.getVoucherNumber());
+            } else if (StringUtils.hasText(result.getVoucherId())) {
+                voucherNos.add(result.getVoucherId());
+            }
+        }
+        KingdeeVoucherSaveResultVO merged = new KingdeeVoucherSaveResultVO();
+        merged.setSavedMode(results.size() > 1 || !errors.isEmpty() ? "multi" : results.get(0).getSavedMode());
+        merged.setItemCount(totalCount);
+        merged.setVoucherNumber(voucherNos.isEmpty() ? "-" : String.join("、", voucherNos));
+        merged.setVoucherGroup(results.get(0).getVoucherGroup());
+        merged.setVoucherId(results.get(0).getVoucherId());
+        if (!errors.isEmpty()) {
+            merged.setExplanation("部分日期写入失败：" + String.join("；", errors));
+        } else {
+            merged.setExplanation("按入库日期分 " + results.size() + " 组写入");
+        }
+        return merged;
     }
 
     public KingdeeVoucherEntryBuildResult buildVoucherEntries(List<Long> itemIds,

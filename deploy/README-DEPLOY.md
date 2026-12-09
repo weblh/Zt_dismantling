@@ -150,6 +150,10 @@ server {
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        # 简道云全量同步可达数分钟，须 ≥ 前端 600s
+        proxy_connect_timeout 60s;
+        proxy_send_timeout 600s;
+        proxy_read_timeout 600s;
     }
 }
 ```
@@ -158,7 +162,9 @@ server {
 
 ```bash
 cd /opt/dismantling/backend
-nohup java -jar dismantling-backend-1.0.0.jar --spring.config.additional-location=./application-prod.yml > logs/backend.log 2>&1 &
+# 生产务必加堆上限，否则业务全量筛选易 OOM 导致整站打不开
+mkdir -p logs
+nohup java -Xms512m -Xmx2048m -XX:+UseG1GC -jar dismantling-backend-1.0.0.jar --spring.config.additional-location=./application-prod.yml > logs/backend.log 2>&1 &
 ```
 
 ## 常见问题

@@ -369,3 +369,13 @@ CREATE TABLE IF NOT EXISTS bank_statement_learn_rule (
     UNIQUE KEY uk_bank_learn (bank_source, counterparty_name, purpose_keyword)
 );
 
+CREATE TABLE IF NOT EXISTS open_json_inbox (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    type VARCHAR(32) NOT NULL,
+    content_type VARCHAR(128),
+    body LONGTEXT,
+    client_ip VARCHAR(64),
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_open_json_type_id (type, id)
+);
+

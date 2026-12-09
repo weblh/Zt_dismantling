@@ -159,7 +159,7 @@ export default function H5ScrappedVehiclePage() {
 
   return (
     <div className="h5-page h5-page--with-fab">
-      <div className="h5-tip">报废车辆。手机可查、可同步、可建单编辑；明细可回电脑端补全。</div>
+      <div className="h5-tip">报废车辆与电脑端共用同一数据。手机可查、可建单；「同步」仅拉取简道云；明细可回电脑端补全。</div>
       <H5ListToolbar
         placeholder="搜索编号 / 供应商 / 型号"
         searchValue={list.searchValue}

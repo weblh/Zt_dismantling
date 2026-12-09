@@ -6,10 +6,44 @@
 
 ```
 Zt_dismantling/
-├── admin-app/          # 前端 (React + Vite + Ant Design)
-├── java-backend/       # 后端 (Spring Boot + MyBatis-Plus + Flowable)
+├── admin-app/          # 前端 (React + Vite + Ant Design)，含 H5；支持 admin / bargain 双构建
+├── web/                # 轻量 H5 副本（同样支持 admin / bargain 构建）
+├── java-backend/       # 后端 (Spring Boot + MyBatis-Plus + Flowable)，同一 JAR 双 Profile
+├── SKILL-双环境议价.md # 双环境隔离约束与命令
 └── README.md
 ```
+
+## 双环境议价（admin / bargain）
+
+同一套源码、两套数据库、两个 Java 进程：
+
+| | 原后台 | 议价系统 |
+|--|--------|----------|
+| 数据库 | `dismantling_platform` | `dismantling_platform_yj` |
+| Profile | 默认 / `bendi` / `admin` | `bargain` |
+| 端口 | 8084（本地）/ 8086（生产） | 8085 |
+| API 前缀 | `/api` | `/bargain/api` |
+| 前端构建 | `npm run build:admin` | `npm run build:bargain` |
+
+本地议价：
+
+```bash
+# 库复制（仅创建/导入 yj，不改原库）
+powershell -ExecutionPolicy Bypass -File ./deploy/sql/copy-bargain-database.ps1
+
+# 若议价库已存在、只需对齐菜单/用户/系统管理（不覆盖业务表）
+powershell -ExecutionPolicy Bypass -File ./deploy/sql/sync-bargain-system-data.ps1
+
+cd java-backend
+mvn spring-boot:run "-Dspring-boot.run.profiles=bargain"
+
+cd admin-app
+npm run dev:bargain
+```
+
+生产启动议价进程见 `deploy/package/backend/start-bargain-backend.bat`，Nginx 示例已含 `/bargain/` 反代。
+
+华成攒碳合屏仅在收车端：每天 10:00 只读同步 `dismantling_platform_yj.jdy_pricing_form_data` → 收车库；议价端菜单为「议价数据大屏」（本端）。手动：`POST /api/jdy/dashboard/sync-pricing-mirror`。
 
 ## 功能特性
 

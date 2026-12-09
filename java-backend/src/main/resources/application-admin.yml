@@ -1,0 +1,14 @@
+# 原后台 Profile（可选）
+# 启动：java -jar app.jar --spring.profiles.active=admin
+# 或不指定 Profile，直接使用 application.yml / 外部 application-prod.yml / application-bendi.yml
+# 强制约束：本 Profile 只能连接 dismantling_platform，不得指向 dismantling_platform_yj
+
+spring:
+  application:
+    name: dismantling-platform-backend
+
+server:
+  # 沿用当前端口；生产由 SERVER_PORT / application-prod.yml 覆盖
+  port: ${SERVER_PORT:8084}
+
+# 数据源不在此覆盖：沿用 application.yml 或外部配置中的 dismantling_platform

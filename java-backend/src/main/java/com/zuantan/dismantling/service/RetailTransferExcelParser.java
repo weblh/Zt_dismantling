@@ -31,7 +31,8 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 散户业务结账台账：编号、回车日期、车牌号、供应商、业务员、合计。
+ * 散户业务结账台账：编号、过磅日期、车牌号、供应商、业务员、总价/合计。
+ * 交易日以「过磅日期」为准（与金蝶转字摘要「M月D日采购…」一致），无过磅日时回退回车日期。
  * 工商 HISTORYDETAIL / 晋商流水请走银行流水导入。
  */
 @Component
@@ -146,26 +147,33 @@ public class RetailTransferExcelParser {
         if (total == null || total.compareTo(BigDecimal.ZERO) == 0) {
             return null;
         }
-        LocalDateTime returnDate = dateTime(row, cols, "回车日期");
-        if (returnDate == null) {
-            returnDate = dateTime(row, cols, "过磅日期");
+        // 金蝶转字摘要按过磅日写「M月D日采购…」，查重/对照必须以过磅日为准
+        LocalDateTime weighDate = dateTime(row, cols, "过磅日期");
+        if (weighDate == null) {
+            weighDate = dateTime(row, cols, "回车日期");
         }
         String supplier = text(row, cols, "供应商");
         String plate = text(row, cols, "车牌号");
         String salesman = text(row, cols, "业务员");
         String place = text(row, cols, "回车地");
         String model = first(text(row, cols, "车辆型号"), text(row, cols, "车辆类型"));
+        String tonnage = text(row, cols, "吨位");
         String note = text(row, cols, "备注");
 
         RetailTransferVoucher item = new RetailTransferVoucher();
         item.setDirection(RetailTransferVoucher.DIRECTION_OUT);
         item.setAmount(total.abs().setScale(2, RoundingMode.HALF_UP));
-        item.setTradeTime(returnDate);
+        item.setTradeTime(weighDate);
         item.setCounterpartyName(supplier);
         item.setSerialNo(code.trim());
         item.setPurpose(plate);
         item.setSummary(model);
-        item.setRemark(join(sheetName != null ? "[" + sheetName + "]" : null, salesman, place, note));
+        item.setRemark(join(
+                sheetName != null ? "[" + sheetName + "]" : null,
+                StringUtils.hasText(tonnage) ? ("吨位" + tonnage) : null,
+                salesman,
+                place,
+                note));
         item.setRetailFlag(1);
         item.setFingerprint(fingerprint(item));
         return item;

@@ -377,7 +377,7 @@ export default function PaymentProcessAnalysisModal({
             );
           }}
         >
-          <Tag color="blue" style={{ marginInlineEnd: 0 }}>处理中</Tag>
+          <Tag color="blue" style={{ marginInlineEnd: 0 }}>进行中</Tag>
         </Checkbox>
         <Checkbox
           checked={filters.includes('finish')}

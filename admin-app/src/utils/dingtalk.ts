@@ -16,9 +16,27 @@ declare global {
   }
 }
 
+/** 是否在钉钉客户端（含 PC / 移动 WebView；部分 PC 版 UA 不含 dingtalk） */
 export function isDingTalkEnv() {
+  if (typeof window === 'undefined') return false;
   const ua = navigator.userAgent.toLowerCase();
-  return ua.includes('dingtalk') || typeof window.dd !== 'undefined';
+  if (
+    ua.includes('dingtalk') ||
+    ua.includes('aliapp(dingtalk') ||
+    ua.includes('dingtalk-win') ||
+    ua.includes('dingtalk-mac')
+  ) {
+    return true;
+  }
+  const w = window as Window & {
+    dd?: unknown;
+    DingTalkPC?: unknown;
+    __dingtalk_theme__?: unknown;
+  };
+  if (typeof w.dd !== 'undefined') return true;
+  if (typeof w.DingTalkPC !== 'undefined') return true;
+  if (w.__dingtalk_theme__ != null) return true;
+  return false;
 }
 
 /**

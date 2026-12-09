@@ -12,8 +12,10 @@ export type BankVoucherType =
   | 'REPAIR'
   | 'MATERIAL'
   | 'TAX'
+  | 'BANK_FEE'
   | 'TRANSFER'
   | 'PART_INCOME'
+  | 'RECEIVABLE'
   | 'RESIDUAL_FEE';
 
 export interface BankStatementItem {
@@ -97,7 +99,7 @@ export interface BankStatementDuplicateGroup {
 }
 
 export interface KingdeeVoucherSaveResult {
-  savedMode?: 'created' | 'appended' | 'synced';
+  savedMode?: 'created' | 'appended' | 'synced' | 'multi';
   voucherId: string;
   voucherNumber: string;
   explanation?: string;
@@ -106,13 +108,15 @@ export interface KingdeeVoucherSaveResult {
 }
 
 export const VOUCHER_TYPE_OPTIONS = [
-  { label: '费用报销', value: 'EXPENSE' },
-  { label: '修理费备品备件', value: 'REPAIR' },
-  { label: '采购材料', value: 'MATERIAL' },
-  { label: '税费', value: 'TAX' },
+  { label: '员工往来(2241.03)', value: 'EXPENSE' },
+  { label: '供应商往来(2241.01)', value: 'REPAIR' },
+  { label: '应付账款(2202.02)', value: 'MATERIAL' },
+  { label: '税费(2221)', value: 'TAX' },
+  { label: '手续费(6603.04)', value: 'BANK_FEE' },
   { label: '倒户', value: 'TRANSFER' },
-  { label: '配件收入', value: 'PART_INCOME' },
-  { label: '残值费', value: 'RESIDUAL_FEE' },
+  { label: '配件收入(6001)', value: 'PART_INCOME' },
+  { label: '收到应收(1122.01)', value: 'RECEIVABLE' },
+  { label: '残值费(已改2202.02)', value: 'RESIDUAL_FEE' },
 ];
 
 export function importBankStatement(file: File, bankSource?: BankSource) {

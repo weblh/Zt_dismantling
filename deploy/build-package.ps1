@@ -10,8 +10,7 @@ Write-Host "==> Project root: $Root"
 $env:VITE_BASE = '/'
 $env:VITE_API_BASE_URL = '/api'
 $env:VITE_APP_RECEIPT_URL = '/'
-$env:VITE_APP_PRICING_URL = '/pricing'
-$env:VITE_APP_INSPECTION_URL = '/inspection'
+$env:VITE_APP_PRICING_URL = '/bargain-web/login'
 
 Write-Host "`n==> Building frontend (base=/)..."
 Push-Location (Join-Path $Root "admin-app")

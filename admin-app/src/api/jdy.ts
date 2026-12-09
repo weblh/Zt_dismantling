@@ -137,6 +137,11 @@ export function syncJdyInspectionPhoto(mode: JdyBusinessSyncMode = 'auto') {
   return postBusinessSync('/jdy/business/inspection-photo/sync', mode);
 }
 
+/** 异地车回车照片：从简道云拉取并写入本地库 */
+export function syncJdyVehiclePhoto(mode: JdyBusinessSyncMode = 'auto') {
+  return postBusinessSync('/jdy/business/vehicle-photo/sync', mode);
+}
+
 /** 过磅查验：从简道云拉取并写入本地库 */
 export function syncJdyWeighingInspection(mode: JdyBusinessSyncMode = 'auto') {
   return postBusinessSync('/jdy/business/weighing-inspection/sync', mode);
@@ -198,17 +203,40 @@ export function getJdyFormDataDetail(id: number) {
   return request<JdyFormData>({ url: `/jdy/data/${id}`, method: 'get' });
 }
 
+/**
+ * 读本库业务数据（jdy 镜像表 + biz_local），不是实时打简道云。
+ * 入场编号选号、列表展示请走本接口；要更新简道云历史请点页面「同步」。
+ */
 export function getJdyBusinessData(
   bizKey: string,
-  params?: { pageNo?: number; pageSize?: number; keyword?: string },
+  params?: {
+    pageNo?: number;
+    pageSize?: number;
+    keyword?: string;
+    id?: number | string;
+    /** 选号瘦身：少字段、最多 2 张图 URL，避免 H5 超时 */
+    slim?: boolean;
+    /** 表头排序字段（对全量本库生效；兼容单列） */
+    sortField?: string;
+    /** ascend | descend */
+    sortOrder?: 'ascend' | 'descend';
+    /** JSON：[{ field, order }]，多列同时升/降序；优先于 sortField/sortOrder */
+    sorts?: string;
+    /** JSON：[{ field, op, value }]，分字段筛选，对全量本库生效 */
+    filters?: string;
+  },
 ) {
   return request<PageResult<Record<string, unknown>[]>>({
     url: `/jdy/business/${bizKey}`,
     method: 'get',
     params,
-    timeout: bizKey === 'weighing-sync' ? 300000 : undefined,
+    // 全量筛选/排序可能扫镜像全表，统一放宽超时
+    timeout: 300000,
   });
 }
+
+/** 与 getJdyBusinessData 相同：只读本库，语义更明确，选号/列表优先用此名 */
+export const getLocalBusinessData = getJdyBusinessData;
 
 export type SalesBizKey =
   | 'finished-product-approval'
@@ -249,6 +277,23 @@ export function updateWeighingSyncStatus(dataId: string, status: '0' | '1') {
     url: `/jdy/business/weighing-sync/${encodeURIComponent(dataId)}/status`,
     method: 'put',
     data: { status },
+  });
+}
+
+/** 过磅同步：编辑镜像字段（编号 / 议价销户 / 吨位 / 状态） */
+export function updateWeighingSyncRecord(
+  dataId: string,
+  data: {
+    code?: string;
+    negotiation?: string;
+    tonnage?: number | string;
+    status?: string;
+  },
+) {
+  return request<null>({
+    url: `/jdy/business/weighing-sync/${encodeURIComponent(dataId)}`,
+    method: 'put',
+    data,
   });
 }
 

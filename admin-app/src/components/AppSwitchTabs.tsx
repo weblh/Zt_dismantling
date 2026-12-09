@@ -20,7 +20,7 @@ export default function AppSwitchTabs({ currentApp, compact = false }: AppSwitch
         display: 'flex',
         alignItems: 'center',
         gap: compact ? 6 : 8,
-        flex: 1,
+        flex: compact ? '0 0 auto' : 1,
         minWidth: 0,
         overflowX: 'auto',
         WebkitOverflowScrolling: 'touch',
@@ -33,10 +33,11 @@ export default function AppSwitchTabs({ currentApp, compact = false }: AppSwitch
           <button
             key={app.code}
             type="button"
-            onClick={() => {
-              if (!active) {
-                openAppInNewWindow(app.url);
-              }
+            onClick={(e) => {
+              if (active) return;
+              // 阻止默认外链行为；钉钉/同域走当前页跳转，不新开系统浏览器
+              e.preventDefault();
+              openAppInNewWindow(app.url);
             }}
             style={{
               border: active ? '1px solid #13227a' : '1px solid #d9d9d9',
@@ -52,9 +53,9 @@ export default function AppSwitchTabs({ currentApp, compact = false }: AppSwitch
               transition: 'all 0.2s',
               flexShrink: 0,
             }}
-            title={active ? '当前应用' : `新窗口打开：${app.name}`}
+            title={active ? '当前应用' : `切换到：${app.name}`}
           >
-            {app.name}
+            {compact ? app.shortName : app.name}
           </button>
         );
       })}

@@ -1,13 +1,18 @@
 import { useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
-import { ICP } from '@/config/icp';
+import { ICP, MPS } from '@/config/icp';
+import { isBargainApp } from '@/config/apps';
+import WeChatCS from './components/WeChatCS';
+import { SITE_MEDIA } from './media';
 import { WebsiteI18n, useSite } from './WebsiteI18n';
+import { localBusinessJsonLd } from './seo';
 import './website.css';
 
 const LINKS = [
   { to: '/', key: 'home', end: true },
   { to: '/process', key: 'process', end: false },
   { to: '/products', key: 'products', end: false },
+  { to: '/news', key: 'news', end: false },
   { to: '/compliance', key: 'compliance', end: false },
   { to: '/about', key: 'about', end: false },
   { to: '/inquiry', key: 'inquiry', end: false },
@@ -34,11 +39,23 @@ function Shell() {
     return () => seen.disconnect();
   }, [location.pathname, copy.brand]);
 
+  useEffect(() => {
+    const id = 'zt-localbusiness-jsonld';
+    let script = document.getElementById(id) as HTMLScriptElement | null;
+    if (!script) {
+      script = document.createElement('script');
+      script.id = id;
+      script.type = 'application/ld+json';
+      document.head.appendChild(script);
+    }
+    script.textContent = JSON.stringify(localBusinessJsonLd());
+  }, []);
+
   return (
     <div className="site motion">
       <header className="site-header">
         <Link className="site-brand" to="/" onClick={() => setOpen(false)}>
-          <span className="site-mark" aria-hidden="true" />
+          <img className="site-logo" src={SITE_MEDIA.logo} alt={copy.brand} width={44} height={44} />
           <span>
             <strong>{copy.brand}</strong>
             <em>{copy.brandEn}</em>
@@ -81,26 +98,38 @@ function Shell() {
           <div>
             <strong>{copy.brand}</strong>
             <p>{copy.footer.blurb}</p>
+            <p className="site-footer-phones">
+              <a href="tel:13593526880">13593526880</a>
+              <span>·</span>
+              <a href="tel:15340913366">15340913366</a>
+            </p>
           </div>
-          <div>
+          <div className="site-footer-nav">
             <span>{copy.footer.visit}</span>
-            {LINKS.map((item) => (
-              <Link key={item.to} to={item.to}>
-                {nav[item.key]}
-              </Link>
-            ))}
+            <div className="site-footer-nav-grid">
+              {LINKS.map((item) => (
+                <Link key={item.to} to={item.to}>
+                  {nav[item.key]}
+                </Link>
+              ))}
+            </div>
           </div>
           <div className="site-footer-meta">
             <span>© {new Date().getFullYear()} {copy.footer.rights}</span>
-            <Link to="/login">{copy.footer.staff}</Link>
           </div>
         </div>
         <div className="site-footer-beian">
+          <a className="site-footer-mps" href={MPS.queryUrl} target="_blank" rel="noreferrer">
+            <img src={MPS.iconUrl} alt="" width={16} height={16} />
+            {copy.footer.mps}
+          </a>
           <a href={ICP.queryUrl} target="_blank" rel="noreferrer">
             {copy.footer.icp}
           </a>
         </div>
       </footer>
+      {/* 议价站不做官网客服聊天 */}
+      {!isBargainApp() && <WeChatCS />}
     </div>
   );
 }

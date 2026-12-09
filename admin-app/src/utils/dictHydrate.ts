@@ -12,6 +12,7 @@ import type {
 } from '@/utils/dictStore';
 import type { SupplierRecord } from '@/utils/supplierStore';
 import type { PayeeRecord } from '@/utils/payeeStore';
+import { getToken } from '@/utils/authStorage';
 
 /**
  * 字典灌水时保留「仅本地新增」的行（id 不在字典结果中）。
@@ -199,6 +200,8 @@ export type HydrateDictOptions = {
   conflict?: 'preferLocal' | 'preferDict';
 };
 
+const hydrateBizInflight = new Map<string, Promise<boolean>>();
+
 /** 从 sys_dict 拉取并写入本地基础资料缓存；有数据返回 true */
 export async function hydrateBizFromDictServer(
   bizKey: string,
@@ -206,34 +209,60 @@ export async function hydrateBizFromDictServer(
 ): Promise<boolean> {
   const typeCode = BIZ_KEY_TO_DICT_TYPE[bizKey];
   if (!typeCode) return false;
+  const inflightKey = `${bizKey}:${options?.conflict || 'preferLocal'}`;
+  const existing = hydrateBizInflight.get(inflightKey);
+  if (existing) return existing;
+
+  const task = (async () => {
+    try {
+      const res = await listDictItems(typeCode);
+      const items = res.data || [];
+      if (items.length === 0) return false;
+      const rows = mapToBizRows(bizKey, items);
+      if (rows.length === 0) return false;
+      // 页面「添加/编辑」只写本地；若此处整表覆盖，新增后 refresh / 刷新页面会立刻查不到
+      const local = getLocalBizRows<{ id: number }>(bizKey);
+      const merged =
+        options?.conflict === 'preferDict'
+          ? mergeDictRowsPreferDict(local, rows)
+          : mergeLocalRemoteRows(local, rows);
+      setLocalBizRows(bizKey, merged);
+      return true;
+    } catch {
+      return false;
+    }
+  })();
+
+  hydrateBizInflight.set(inflightKey, task);
   try {
-    const res = await listDictItems(typeCode);
-    const items = res.data || [];
-    if (items.length === 0) return false;
-    const rows = mapToBizRows(bizKey, items);
-    if (rows.length === 0) return false;
-    // 页面「添加/编辑」只写本地；若此处整表覆盖，新增后 refresh / 刷新页面会立刻查不到
-    const local = getLocalBizRows<{ id: number }>(bizKey);
-    const merged =
-      options?.conflict === 'preferDict'
-        ? mergeDictRowsPreferDict(local, rows)
-        : mergeLocalRemoteRows(local, rows);
-    setLocalBizRows(bizKey, merged);
-    return true;
-  } catch {
-    return false;
+    return await task;
+  } finally {
+    hydrateBizInflight.delete(inflightKey);
   }
 }
 
 let hydrateAllPromise: Promise<void> | null = null;
+/** 本会话已成功预热过则跳过，避免 refresh/storage 连环打满 /dicts/items */
+let hydrateAllDoneForToken: string | null = null;
 
-/** 登录后预热全部已知字典（并发，失败忽略） */
+/** 登出后允许下次登录重新预热 */
+export function resetDictHydrateSession() {
+  hydrateAllDoneForToken = null;
+  hydrateAllPromise = null;
+}
+
+/** 登录后预热全部已知字典（并发，失败忽略；同 token 只跑一轮） */
 export function hydrateAllDictsFromServer(): Promise<void> {
+  const token = getToken() || '';
+  if (token && hydrateAllDoneForToken === token) {
+    return Promise.resolve();
+  }
   if (hydrateAllPromise) return hydrateAllPromise;
   hydrateAllPromise = (async () => {
     await Promise.all(
       Object.keys(BIZ_KEY_TO_DICT_TYPE).map((bizKey) => hydrateBizFromDictServer(bizKey)),
     );
+    if (token) hydrateAllDoneForToken = token;
   })().finally(() => {
     hydrateAllPromise = null;
   });

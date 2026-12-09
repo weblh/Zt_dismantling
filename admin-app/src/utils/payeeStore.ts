@@ -1,4 +1,11 @@
-import { getLocalBizRows, addLocalBizRow, updateLocalBizRow, deleteLocalBizRows, formatBizDateTime } from './localBizStore';
+import {
+  getLocalBizRows,
+  addLocalBizRow,
+  updateLocalBizRow,
+  deleteLocalBizRows,
+  formatBizDateTime,
+  bizLocalStorageKey,
+} from './localBizStore';
 import { getStoredUser } from '@/config/apps';
 
 export interface PayeeRecord {
@@ -23,7 +30,7 @@ const SEED: PayeeRecord[] = [
 
 function ensureSeed() {
   if (getLocalBizRows<PayeeRecord>(BIZ_KEY).length === 0) {
-    localStorage.setItem(`biz-local-${BIZ_KEY}`, JSON.stringify(SEED));
+    localStorage.setItem(bizLocalStorageKey(BIZ_KEY), JSON.stringify(SEED));
   }
 }
 

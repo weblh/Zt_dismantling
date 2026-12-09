@@ -162,7 +162,8 @@ export default function SystemMenusPage() {
         title: '类型',
         dataIndex: 'menuType',
         width: 80,
-        render: (t?: string) => (t === 'D' ? <Tag>目录</Tag> : <Tag color="blue">菜单</Tag>),
+        render: (t?: string) =>
+          t === 'D' ? <Tag>目录</Tag> : t === 'B' ? <Tag color="orange">按钮</Tag> : <Tag color="blue">菜单</Tag>,
       },
     ];
     if (!isMobile) {
@@ -216,8 +217,11 @@ export default function SystemMenusPage() {
     columns,
     components: tableComponents,
     scrollX,
+    sticky,
     resetColumnSettings,
-  } = useListTableConfig<MenuRow>({
+    columnVisibilityButton,
+    applyHeaderSort,
+    } = useListTableConfig<MenuRow>({
     pageKey: PAGE_LIST_KEY,
     defaultColumns,
     minScrollX: isMobile ? 720 : 1000,
@@ -241,6 +245,7 @@ export default function SystemMenusPage() {
                 重置列设置
               </Button>
             </Tooltip>
+            {columnVisibilityButton}
             <Button icon={<ReloadOutlined />} onClick={load} loading={loading}>
               刷新
             </Button>
@@ -254,11 +259,12 @@ export default function SystemMenusPage() {
       <Table<MenuRow>
         rowKey="id"
         loading={loading}
-        dataSource={rows}
+        dataSource={applyHeaderSort(rows)}
         columns={columns}
         components={tableComponents}
         pagination={false}
         scroll={{ x: scrollX }}
+          sticky={sticky}
       />
 
       <Modal
@@ -284,6 +290,7 @@ export default function SystemMenusPage() {
               options={[
                 { value: 'D', label: '目录' },
                 { value: 'M', label: '菜单' },
+                { value: 'B', label: '按钮权限' },
               ]}
             />
           </Form.Item>

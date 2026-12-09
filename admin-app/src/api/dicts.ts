@@ -51,6 +51,39 @@ export function listDictItems(typeCode: string, keyword?: string) {
   });
 }
 
+export function createDictItem(payload: {
+  typeCode: string;
+  itemLabel: string;
+  itemValue?: string;
+  extraJson?: string;
+}) {
+  return request<DictItemInfo>({
+    url: '/dicts/items',
+    method: 'post',
+    data: payload,
+  });
+}
+
+export function updateDictItem(
+  id: number,
+  payload: { itemLabel?: string; itemValue?: string; extraJson?: string },
+) {
+  return request<DictItemInfo>({
+    url: `/dicts/items/${id}`,
+    method: 'put',
+    data: payload,
+  });
+}
+
+/** 本系统软删除字典项（同步不会恢复） */
+export function deactivateDictItems(ids: number[]) {
+  return request<{ removed: number; skipped?: number; missing?: number }>({
+    url: '/dicts/items/deactivate',
+    method: 'post',
+    data: { ids },
+  });
+}
+
 export function syncDictsFromJdy() {
   return request<DictSyncResult>({ url: '/dicts/sync', method: 'post', timeout: 300000 });
 }

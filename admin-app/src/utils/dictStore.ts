@@ -4,11 +4,17 @@ import {
   updateLocalBizRow,
   deleteLocalBizRows,
   formatBizDateTime,
-  setLocalBizRows,
+  bizLocalStorageKey,
 } from './localBizStore';
 import { getStoredUser } from '@/config/apps';
 import { listPayees, type PayeeRecord } from './payeeStore';
-import { listSuppliers, createSupplier, updateSupplier, removeSuppliers, type SupplierRecord } from './supplierStore';
+import {
+  listSuppliers,
+  createSupplier,
+  updateSupplier,
+  removeSuppliers,
+  type SupplierRecord,
+} from './supplierStore';
 
 export type DictKey = 'supplier' | 'payee' | 'salesman' | 'vehicleModel' | 'warehouse' | 'productName' | 'staff';
 
@@ -28,12 +34,6 @@ function meta() {
   };
 }
 
-function ensureSeed<T extends { id: number }>(bizKey: string, seed: T[]) {
-  if (getLocalBizRows<T>(bizKey).length === 0 && seed.length > 0) {
-    setLocalBizRows(bizKey, seed);
-  }
-}
-
 /** ---------- 业务员 ---------- */
 export interface SalesmanRecord {
   id: number;
@@ -45,15 +45,9 @@ export interface SalesmanRecord {
 }
 
 const SALESMAN_KEY = 'salesman';
-const SALESMAN_SEED: SalesmanRecord[] = [
-  { id: 1, key: '1', salesman: '张经理', submitter: '系统', submitTime: '2026-01-01 00:00:00', updateTime: '2026-01-01 00:00:00' },
-  { id: 2, key: '2', salesman: '王经理', submitter: '系统', submitTime: '2026-01-01 00:00:00', updateTime: '2026-01-01 00:00:00' },
-  { id: 3, key: '3', salesman: '赵经理', submitter: '系统', submitTime: '2026-01-01 00:00:00', updateTime: '2026-01-01 00:00:00' },
-  { id: 4, key: '4', salesman: '孙经理', submitter: '系统', submitTime: '2026-01-01 00:00:00', updateTime: '2026-01-01 00:00:00' },
-];
 
 export function listSalesmen(): SalesmanRecord[] {
-  ensureSeed(SALESMAN_KEY, SALESMAN_SEED);
+  // 以 sys_dict / 简道云为准，不写演示种子（避免删除后 refresh 又冒出种子数据）
   return getLocalBizRows<SalesmanRecord>(SALESMAN_KEY);
 }
 
@@ -81,19 +75,8 @@ export interface VehicleModelRecord {
 }
 
 const VEHICLE_MODEL_KEY = 'vehicle-model';
-const VEHICLE_MODEL_SEED: VehicleModelRecord[] = [
-  '星马', '程力', '德龙', '开瑞', '五菱', '长城', '大众', '奥迪', '比亚迪', '长安',
-].map((name, i) => ({
-  id: i + 1,
-  key: String(i + 1),
-  vehicleModel: name,
-  submitter: '系统',
-  submitTime: '2026-01-01 00:00:00',
-  updateTime: '2026-01-01 00:00:00',
-}));
 
 export function listVehicleModels(): VehicleModelRecord[] {
-  ensureSeed(VEHICLE_MODEL_KEY, VEHICLE_MODEL_SEED);
   return getLocalBizRows<VehicleModelRecord>(VEHICLE_MODEL_KEY);
 }
 
@@ -126,6 +109,7 @@ export interface WarehouseRecord {
 const WAREHOUSE_KEY = 'warehouse';
 
 try {
+  localStorage.removeItem(bizLocalStorageKey('warehouse'));
   localStorage.removeItem('biz-local-warehouse');
 } catch {
   // ignore
@@ -163,16 +147,8 @@ export interface ProductNameRecord {
 }
 
 const PRODUCT_NAME_KEY = 'product-name';
-const PRODUCT_NAME_SEED: ProductNameRecord[] = [
-  { id: 1, key: '1', productName: '废钢', proportion: 0.1456, submitter: '系统', submitTime: '2026-01-01 00:00:00', updateTime: '2026-01-01 00:00:00' },
-  { id: 2, key: '2', productName: '撕碎料', proportion: 0.4516, submitter: '系统', submitTime: '2026-01-01 00:00:00', updateTime: '2026-01-01 00:00:00' },
-  { id: 3, key: '3', productName: '铝件', proportion: 0.0204, submitter: '系统', submitTime: '2026-01-01 00:00:00', updateTime: '2026-01-01 00:00:00' },
-  { id: 4, key: '4', productName: '铜线', proportion: 0.0098, submitter: '系统', submitTime: '2026-01-01 00:00:00', updateTime: '2026-01-01 00:00:00' },
-  { id: 5, key: '5', productName: '塑料', proportion: 0.0356, submitter: '系统', submitTime: '2026-01-01 00:00:00', updateTime: '2026-01-01 00:00:00' },
-];
 
 export function listProductNames(): ProductNameRecord[] {
-  ensureSeed(PRODUCT_NAME_KEY, PRODUCT_NAME_SEED);
   return getLocalBizRows<ProductNameRecord>(PRODUCT_NAME_KEY);
 }
 
@@ -209,20 +185,8 @@ export interface StaffRecord {
 }
 
 const STAFF_KEY = 'staff';
-const STAFF_SEED: StaffRecord[] = [
-  '齐志江', '翟鑫鑫', '王瑞', '樊志强', '张绒斌', '李闯闯', '张鹤鸣', '范亚飞',
-].map((name, i) => ({
-  id: i + 1,
-  key: String(i + 1),
-  staffName: name,
-  roleType: i < 2 ? '司磅员' : '拆解员',
-  submitter: '系统',
-  submitTime: '2026-01-01 00:00:00',
-  updateTime: '2026-01-01 00:00:00',
-}));
 
 export function listStaff(): StaffRecord[] {
-  ensureSeed(STAFF_KEY, STAFF_SEED);
   return getLocalBizRows<StaffRecord>(STAFF_KEY);
 }
 

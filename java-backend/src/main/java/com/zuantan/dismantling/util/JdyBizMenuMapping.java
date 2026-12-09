@@ -32,6 +32,7 @@ public final class JdyBizMenuMapping {
     static {
         Map<String, String> paths = new LinkedHashMap<>();
         paths.put("receipt", "/business/receipt");
+        paths.put("vehicle-photo", "/business/vehicle-photo");
         paths.put("settlement", "/business/settlement");
         paths.put("payment-application", "/business/payment-application");
         paths.put("weighing-inspection", "/production/weighing-inspection");
@@ -64,7 +65,7 @@ public final class JdyBizMenuMapping {
 
         Map<String, List<String>> groups = new LinkedHashMap<>();
         groups.put("business", Arrays.asList(
-                "receipt", "settlement", "payment-application",
+                "receipt", "vehicle-photo", "settlement", "payment-application",
                 "salesman", "supplier", "vehicle-model", "payee-info"));
         groups.put("production", Arrays.asList(
                 "weighing-inspection", "inspection-photo", "scrapped-vehicle",

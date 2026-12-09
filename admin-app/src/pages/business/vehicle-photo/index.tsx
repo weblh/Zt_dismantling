@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, useMemo } from 'react';
+﻿import { useCallback, useEffect, useState, useMemo } from 'react';
 import {
   Card,
   Table,
@@ -26,6 +26,7 @@ import {
   ColumnWidthOutlined,
 } from '@ant-design/icons';
 import BizExcelImportModal from '@/components/BizExcelImportModal';
+import BusinessJdySyncButtons from '@/components/BusinessJdySyncButtons';
 import {
   type ExcelColumn,
   type ImportMode,
@@ -43,16 +44,21 @@ import { withMobilePagination } from '@/utils/mobileUi';
 import { getStoredUser } from '@/config/apps';
 import { useListTableConfig } from '@/hooks/useListTableConfig';
 import { getPageListConfig, setPageSearchFieldKeys } from '@/utils/listUiConfig';
+import { syncJdyVehiclePhoto } from '@/api/jdy';
+import { loadMergedBizRows } from '@/utils/loadMergedBizRows';
 import {
   addLocalBizRow,
-  deleteLocalBizRows,
+  flushBizLocalServerSync,
   formatBizDateTime,
   getLocalBizRows,
   setLocalBizRows,
   upsertLocalBizRow,
 } from '@/utils/localBizStore';
-import { filesToDataUrls } from '@/utils/fileDataUrl';
+import { moveBizRowsToRecycleBin } from '@/utils/bizSoftDelete';
+import { useMenuAccess } from '@/contexts/MenuAccessContext';
+import { collectUploadImages, resolvePersistableImageUrl } from '@/utils/h5Upload';
 import dayjs from 'dayjs';
+import type { FieldFilterOp } from '@/utils/fieldFilterOps';
 
 const PAGE_LIST_KEY = 'business.vehicle-photo';
 const BIZ_KEY = 'vehicle-photo';
@@ -74,6 +80,7 @@ const PHOTO_EXCEL_COLUMNS: ExcelColumn[] = [
 
 interface PhotoItem {
   id: number;
+  dataId?: string;
   photoDate: string;
   images: string[];
   plateNo?: string;
@@ -83,9 +90,26 @@ interface PhotoItem {
   updateTime: string;
 }
 
-function isViewableUrl(url: string) {
-  return /^(data:|https?:|blob:)/i.test(url);
+function mapVehiclePhotoRow(row: Record<string, unknown>): PhotoItem | null {
+  const idNum = Number(row.id);
+  if (!Number.isFinite(idNum)) return null;
+  const images = Array.isArray(row.images)
+    ? row.images.map((u) => String(u || '')).filter(Boolean)
+    : [];
+  const photoDateRaw = String(row.photoDate ?? '');
+  return {
+    id: idNum,
+    dataId: row.dataId != null ? String(row.dataId) : undefined,
+    photoDate: photoDateRaw.length >= 10 ? photoDateRaw.slice(0, 10) : photoDateRaw,
+    images,
+    plateNo: String(row.plateNo ?? '') || undefined,
+    remark: String(row.remark ?? '') || undefined,
+    submitter: String(row.submitter ?? '') || '-',
+    submitTime: String(row.submitTime ?? ''),
+    updateTime: String(row.updateTime ?? ''),
+  };
 }
+
 
 interface AddFormData {
   photoDate: string;
@@ -180,7 +204,7 @@ const baseColumns: ColumnsType<PhotoItem> = [
     dataIndex: 'images',
     width: 220,
     render: (images: string[] = [], record: PhotoItem) => {
-      const urls = (images || []).filter(isViewableUrl);
+      const urls = (images || []).map((u) => resolvePersistableImageUrl(u)).filter(Boolean);
       if (urls.length === 0) {
         return (
           <div style={{ display: 'flex', gap: 8 }}>
@@ -228,14 +252,21 @@ const baseColumns: ColumnsType<PhotoItem> = [
 
 export default function VehiclePhotoPage() {
   const isMobile = useIsMobile();
+  const { canDeleteBiz } = useMenuAccess();
+  const canDelete = canDeleteBiz('vehicle-photo');
   const [dataSource, setDataSource] = useState<PhotoItem[]>([]);
 
-  const handleRefreshList = () => {
-    setDataSource(getLocalBizRows<PhotoItem>(BIZ_KEY));
+  const handleRefreshList = async () => {
+    const rows = await loadMergedBizRows(BIZ_KEY, { maxPages: 10, pageSize: 100 });
+    setDataSource(
+      rows
+        .map((r) => mapVehiclePhotoRow(r))
+        .filter((r): r is PhotoItem => r != null),
+    );
   };
 
   useEffect(() => {
-    handleRefreshList();
+    void handleRefreshList();
   }, []);
   const [pageNo, setPageNo] = useState(1);
   const [pageSize, setPageSize] = useState(20);
@@ -247,6 +278,7 @@ export default function VehiclePhotoPage() {
     const keys = getPageListConfig(PAGE_LIST_KEY).searchFieldKeys || [];
     return Object.fromEntries(keys.map((key) => [key, '']));
   });
+  const [fieldOps, setFieldOps] = useState<Record<string, FieldFilterOp>>({});
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [editing, setEditing] = useState<PhotoItem | null>(null);
@@ -257,10 +289,11 @@ export default function VehiclePhotoPage() {
 
   const displayData = useMemo(() => {
     if (selectedFields.length > 0) {
-      return filterBasicRowsByFieldValues(dataSource, fieldValues, selectedFields);
+      return filterBasicRowsByFieldValues(dataSource, fieldValues, selectedFields, undefined, fieldOps);
     }
     return filterBasicRows(dataSource, searchValue, selectedFields);
-  }, [dataSource, searchValue, selectedFields, fieldValues]);
+  }, [dataSource, searchValue, selectedFields, fieldValues, fieldOps]);
+
 
   const handleAdd = () => {
     setEditing(null);
@@ -277,13 +310,15 @@ export default function VehiclePhotoPage() {
       remark: record.remark,
     } as never);
     setFileList(
-      (record.images || []).map((img, idx) => ({
-        uid: `${record.id}-${idx}`,
-        name: `图片${idx + 1}`,
-        status: 'done' as const,
-        url: isViewableUrl(img) ? img : undefined,
-        thumbUrl: isViewableUrl(img) ? img : undefined,
-      })),
+      (record.images || []).map((img, idx) => {
+        const url = resolvePersistableImageUrl(img);
+        return {
+          uid: `${record.id}-${idx}`,
+          name: `图片${idx + 1}`,
+          status: 'done' as const,
+          url: url || undefined,
+        };
+      }),
     );
     setAddModalOpen(true);
   }, [addForm]);
@@ -297,24 +332,37 @@ export default function VehiclePhotoPage() {
     columns,
     components: tableComponents,
     scrollX,
+    sticky,
     resetColumnSettings,
-  } = useListTableConfig<PhotoItem>({
+    columnVisibilityButton,
+    applyHeaderSort,
+    } = useListTableConfig<PhotoItem>({
     pageKey: PAGE_LIST_KEY,
     defaultColumns,
     minScrollX: 800,
+  
+    headerMenu: {
+      fieldValues,
+      onFieldValuesChange: setFieldValues,
+      selectedFields,
+      onSelectedFieldsChange: (nextKeys) => {
+        setSelectedFields(nextKeys);
+        setFieldOps((prev) => {
+          const keep: Record<string, FieldFilterOp> = {};
+          nextKeys.forEach((k) => {
+            if (prev[k]) keep[k] = prev[k];
+          });
+          return keep;
+        });
+      },
+      fieldOps,
+      onFieldOpsChange: setFieldOps,
+      optionSource: dataSource,
+      excludeKeys: ['action'],
+    },
   });
 
-  const collectImages = async (): Promise<string[]> => {
-    const existing = fileList
-      .map((f) => f.url || f.thumbUrl || '')
-      .filter((u) => isViewableUrl(u));
-    const fresh = fileList
-      .map((f) => f.originFileObj as File | undefined)
-      .filter((f): f is File => !!f && typeof f.size === 'number');
-    if (fresh.length === 0) return existing.slice(0, 9);
-    const urls = await filesToDataUrls(fresh, 9);
-    return [...existing.filter((u) => !urls.includes(u)), ...urls].slice(0, 9);
-  };
+  const collectImages = async (): Promise<string[]> => collectUploadImages(fileList, 9);
 
   const handleAddSubmit = async () => {
     try {
@@ -328,8 +376,9 @@ export default function VehiclePhotoPage() {
       const now = formatBizDateTime();
       const plateNo = values.plateNo || '';
       const remark = values.remark || '';
+      let saved: PhotoItem;
       if (editing) {
-        const saved = upsertLocalBizRow<PhotoItem>(BIZ_KEY, {
+        saved = upsertLocalBizRow<PhotoItem>(BIZ_KEY, {
           ...editing,
           photoDate,
           images,
@@ -338,11 +387,10 @@ export default function VehiclePhotoPage() {
           updateTime: now,
         });
         setDataSource((prev) => prev.map((row) => (row.id === saved.id ? saved : row)));
-        message.success('修改成功！');
       } else {
         const user = getStoredUser();
         const operator = user.nickname || user.username || '系统';
-        const saved = addLocalBizRow<PhotoItem>(BIZ_KEY, {
+        saved = addLocalBizRow<PhotoItem>(BIZ_KEY, {
           photoDate,
           images,
           plateNo,
@@ -352,7 +400,12 @@ export default function VehiclePhotoPage() {
           updateTime: now,
         } as PhotoItem);
         setDataSource((prev) => [saved, ...prev]);
-        message.success('提交成功！');
+      }
+      const synced = await flushBizLocalServerSync(BIZ_KEY, [saved]);
+      if (synced) {
+        message.success(editing ? '修改成功！' : '提交成功！');
+      } else {
+        message.warning('已保存在本机，但同步服务器失败，其他端暂时看不到，请检查网络后重试');
       }
       setEditing(null);
       setFileList([]);
@@ -443,15 +496,32 @@ export default function VehiclePhotoPage() {
   };
 
   const handleDelete = () => {
+    if (!canDelete) {
+      message.warning('无删除权限');
+      return;
+    }
     if (selectedRowKeys.length === 0) {
       message.warning('请先选择要删除的数据');
       return;
     }
-    const ids = selectedRowKeys.map((k) => Number(k)).filter((n) => Number.isFinite(n));
-    deleteLocalBizRows(BIZ_KEY, ids);
-    setDataSource(getLocalBizRows<PhotoItem>(BIZ_KEY));
-    message.success(`已删除 ${ids.length} 条数据`);
-    setSelectedRowKeys([]);
+    const idSet = new Set(selectedRowKeys.map(String));
+    const rows = dataSource.filter((r) => idSet.has(String(r.id)));
+    if (!rows.length) {
+      message.warning('勾选的数据不在当前列表中，请重新勾选');
+      return;
+    }
+    Modal.confirm({
+      title: '确认删除',
+      content: `将选中的 ${rows.length} 条数据移入回收站，可在「系统管理 → 回收站」恢复。`,
+      okText: '移入回收站',
+      okType: 'danger',
+      onOk: async () => {
+        const count = await moveBizRowsToRecycleBin(BIZ_KEY, rows);
+        message.success(`已移入回收站 ${count} 条`);
+        setSelectedRowKeys([]);
+        void handleRefreshList();
+      },
+    });
   };
 
   const handleUploadChange: UploadProps['onChange'] = ({ fileList: newList }) => {
@@ -492,17 +562,27 @@ export default function VehiclePhotoPage() {
             <Button type="primary" icon={<PlusOutlined />} onClick={handleAdd}>
               添加
             </Button>
+            <BusinessJdySyncButtons
+              syncFn={syncJdyVehiclePhoto}
+              overwriteLocalBizKey={BIZ_KEY}
+              onSynced={() => {
+                setPageNo(1);
+                void handleRefreshList();
+              }}
+            />
             <Button icon={<ImportOutlined />} onClick={handleImport}>
               导入
             </Button>
-            <Tooltip title={selectedRowKeys.length ? `导出勾选的 ${selectedRowKeys.length} 条` : '未勾选时导出当前筛选数据'}>
+            <Tooltip title={selectedRowKeys.length ? `导出勾选的 ${selectedRowKeys.length} 条` : '未勾选时导出当前筛选的全部数据'}>
               <Button icon={<ExportOutlined />} loading={exporting} onClick={handleExport}>
                 {selectedRowKeys.length ? `导出(${selectedRowKeys.length})` : '导出'}
               </Button>
             </Tooltip>
-            <Button icon={<DeleteOutlined />} onClick={handleDelete}>
-              删除
-            </Button>
+            {canDelete ? (
+              <Button icon={<DeleteOutlined />} onClick={handleDelete}>
+                删除
+              </Button>
+            ) : null}
             <Button
               icon={<MoreOutlined />}
               type="text"
@@ -531,7 +611,13 @@ export default function VehiclePhotoPage() {
             onSelectedFieldsChange={(next) => {
               setSelectedFields(next);
               setPageSearchFieldKeys(PAGE_LIST_KEY, next);
-              setPageNo(1);
+              setFieldOps((prev) => {
+                const keep: Record<string, FieldFilterOp> = {};
+                next.forEach((k) => {
+                  if (prev[k]) keep[k] = prev[k];
+                });
+                return keep;
+              });
             }}
             fieldValues={fieldValues}
             onFieldValuesChange={(next) => {
@@ -543,6 +629,7 @@ export default function VehiclePhotoPage() {
             includeMetaFields={false}
             onRefresh={handleRefreshList}
           />
+            {columnVisibilityButton}
         </div>
 
         {/* 数据表格 */}
@@ -551,8 +638,9 @@ export default function VehiclePhotoPage() {
             rowKey="id"
             columns={columns}
             components={tableComponents}
-            dataSource={displayData}
+            dataSource={applyHeaderSort(displayData)}
             scroll={{ x: scrollX }}
+          sticky={sticky}
             rowSelection={{
               selectedRowKeys,
               onChange: setSelectedRowKeys,

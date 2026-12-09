@@ -9,8 +9,17 @@ import {
   type ReactNode,
 } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { AUTH_CHANGED_EVENT, getToken } from '@/utils/authStorage';
+import {
+  AUTH_CHANGED_EVENT,
+  getToken,
+  LEGACY_TOKEN_KEY,
+  LEGACY_USER_KEY,
+  TOKEN_KEY,
+  USER_KEY,
+} from '@/utils/authStorage';
 import { getStoredUser } from '@/config/apps';
+
+const AUTH_STORAGE_KEYS = new Set([TOKEN_KEY, USER_KEY, LEGACY_TOKEN_KEY, LEGACY_USER_KEY]);
 
 export type VisitedView = {
   path: string;
@@ -136,11 +145,15 @@ export function VisitedViewsProvider({ children, titleMap }: ProviderProps) {
         setViews([HOME_VIEW]);
       }
     };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key && !AUTH_STORAGE_KEYS.has(e.key)) return;
+      onAuth();
+    };
     window.addEventListener(AUTH_CHANGED_EVENT, onAuth);
-    window.addEventListener('storage', onAuth);
+    window.addEventListener('storage', onStorage);
     return () => {
       window.removeEventListener(AUTH_CHANGED_EVENT, onAuth);
-      window.removeEventListener('storage', onAuth);
+      window.removeEventListener('storage', onStorage);
     };
   }, []);
 

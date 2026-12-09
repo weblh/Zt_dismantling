@@ -46,22 +46,40 @@ public class DingtalkApprovalStartupSync implements ApplicationRunner {
         }
     }
 
+    /** 启动时最多补拉条数，避免整表扫 + 钉钉 QPS 打爆堆/接口 */
+    private static final int STARTUP_REFRESH_MAX = 5;
+
     private void syncIncompleteApprovals() {
-        List<DingtalkApprovalForm> forms = approvalFormMapper.selectList(null);
+        List<DingtalkApprovalForm> forms = approvalFormMapper.selectList(
+                new LambdaQueryWrapper<DingtalkApprovalForm>()
+                        .orderByDesc(DingtalkApprovalForm::getId)
+                        .last("LIMIT 200"));
         int refreshed = 0;
+        int scanned = 0;
         for (DingtalkApprovalForm form : forms) {
+            if (refreshed >= STARTUP_REFRESH_MAX) {
+                break;
+            }
+            scanned++;
             if (!needsRefresh(form)) {
                 continue;
             }
             try {
                 approvalFormService.refreshApprovalDetail(form.getProcessInstanceId());
                 refreshed++;
+                try {
+                    Thread.sleep(300L);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
             } catch (Exception e) {
                 log.warn("启动补全审批数据失败: processInstanceId={}", form.getProcessInstanceId(), e);
             }
         }
         if (refreshed > 0) {
-            log.info("启动时已自动补全 {} 条不完整审批数据", refreshed);
+            log.info("启动时已自动补全 {} 条不完整审批数据（扫描最近 {} 条，上限 {}）",
+                    refreshed, scanned, STARTUP_REFRESH_MAX);
         }
     }
 

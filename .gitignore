@@ -12,11 +12,21 @@ java-backend/src/main/resources/application-local.yml
 # Node
 **/node_modules/
 **/dist/
+**/dist-admin/
+**/dist-bargain/
 **/.env
 **/.env.*
 !**/.env.development
 !**/.env.production
+!**/.env.admin
+!**/.env.bargain
+!**/.env.development.bargain
 !**/.env.example
+
+# DB dumps（勿提交；GitHub 单文件上限 100MB）
+data-backups/
+deploy/sql/backups/dismantling_platform_before_wipe_*.sql
+dismantling_platform_*_mysql_data_*/
 
 # Archives / local packs (do not push)
 *.zip

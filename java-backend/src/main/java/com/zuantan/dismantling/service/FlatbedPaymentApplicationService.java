@@ -3,9 +3,6 @@ package com.zuantan.dismantling.service;
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.zuantan.dismantling.entity.JdyFormData;
-import com.zuantan.dismantling.mapper.JdyFormDataMapper;
 import com.zuantan.dismantling.util.DingtalkFormType;
 import com.zuantan.dismantling.util.JdyBusinessForms;
 import org.slf4j.Logger;
@@ -31,14 +28,14 @@ public class FlatbedPaymentApplicationService {
     private static final String FORM_NAME = "大板车业务结账付款申请";
     private static final DateTimeFormatter DT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
-    private final JdyFormDataMapper jdyFormDataMapper;
+    private final JdyMirrorRepository mirrorRepository;
     private final BizOaInstanceService bizOaInstanceService;
     private final FlatbedSettlementService flatbedSettlementService;
 
-    public FlatbedPaymentApplicationService(JdyFormDataMapper jdyFormDataMapper,
+    public FlatbedPaymentApplicationService(JdyMirrorRepository mirrorRepository,
                                             BizOaInstanceService bizOaInstanceService,
                                             FlatbedSettlementService flatbedSettlementService) {
-        this.jdyFormDataMapper = jdyFormDataMapper;
+        this.mirrorRepository = mirrorRepository;
         this.bizOaInstanceService = bizOaInstanceService;
         this.flatbedSettlementService = flatbedSettlementService;
     }
@@ -96,7 +93,7 @@ public class FlatbedPaymentApplicationService {
     @Transactional
     public Map<String, Object> submitTail(String dataId, Map<String, Object> body,
                                           String operator, Long operatorUserId) {
-        JdyFormData row = requireRow(dataId);
+        JdyMirrorRepository.Row row = requireRow(dataId);
         JSONObject raw = parseRaw(row.getRawData());
         String status = str(raw.get("paymentFlowStatus"));
         if (!"prepay_approved".equals(status)) {
@@ -130,9 +127,7 @@ public class FlatbedPaymentApplicationService {
         raw.put("currentNode", "尾款钉钉OA审批中");
         raw.put("updateTime", LocalDateTime.now().format(DT));
         raw.put("operatorName", operator);
-        row.setRawData(raw.toJSONString());
-        row.setJdyUpdateTime(LocalDateTime.now().format(DT));
-        jdyFormDataMapper.updateById(row);
+        mirrorRepository.updateRawData(row.getId(), raw.toJSONString(), LocalDateTime.now().format(DT));
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("dataId", dataId);
@@ -144,11 +139,8 @@ public class FlatbedPaymentApplicationService {
 
     @Transactional
     public void applyOaResult(String dataId, String phase, String approvalResult) {
-        JdyFormData row = jdyFormDataMapper.selectOne(
-                new LambdaQueryWrapper<JdyFormData>()
-                        .eq(JdyFormData::getEntryId, JdyBusinessForms.entryIdOf(BIZ_KEY))
-                        .eq(JdyFormData::getDataId, dataId)
-                        .last("LIMIT 1"));
+        JdyMirrorRepository.Row row = mirrorRepository.findByDataId(
+                JdyBusinessForms.entryIdOf(BIZ_KEY), dataId);
         if (row == null) {
             return;
         }
@@ -184,9 +176,7 @@ public class FlatbedPaymentApplicationService {
         raw.put("paymentFlowStatus", next);
         raw.put("processStatus", next);
         raw.put("updateTime", LocalDateTime.now().format(DT));
-        row.setRawData(raw.toJSONString());
-        row.setJdyUpdateTime(LocalDateTime.now().format(DT));
-        jdyFormDataMapper.updateById(row);
+        mirrorRepository.updateRawData(row.getId(), raw.toJSONString(), LocalDateTime.now().format(DT));
         log.info("大板付款OA写回: dataId={}, phase={}, status={}", dataId, phase, next);
     }
 
@@ -195,12 +185,9 @@ public class FlatbedPaymentApplicationService {
     }
 
     public List<Map<String, Object>> listAll() {
-        List<JdyFormData> rows = jdyFormDataMapper.selectList(
-                new LambdaQueryWrapper<JdyFormData>()
-                        .eq(JdyFormData::getEntryId, JdyBusinessForms.entryIdOf(BIZ_KEY))
-                        .orderByDesc(JdyFormData::getId));
+        List<JdyMirrorRepository.Row> rows = mirrorRepository.listByEntry(JdyBusinessForms.entryIdOf(BIZ_KEY));
         List<Map<String, Object>> out = new java.util.ArrayList<>();
-        for (JdyFormData row : rows) {
+        for (JdyMirrorRepository.Row row : rows) {
             JSONObject raw = parseRaw(row.getRawData());
             Map<String, Object> m = new LinkedHashMap<>(raw);
             m.put("dataId", row.getDataId());
@@ -211,10 +198,8 @@ public class FlatbedPaymentApplicationService {
     }
 
     private void assertSettlementNotLinked(String settlementDataId) {
-        List<JdyFormData> rows = jdyFormDataMapper.selectList(
-                new LambdaQueryWrapper<JdyFormData>()
-                        .eq(JdyFormData::getEntryId, JdyBusinessForms.entryIdOf(BIZ_KEY)));
-        for (JdyFormData row : rows) {
+        List<JdyMirrorRepository.Row> rows = mirrorRepository.listByEntry(JdyBusinessForms.entryIdOf(BIZ_KEY));
+        for (JdyMirrorRepository.Row row : rows) {
             JSONObject raw = parseRaw(row.getRawData());
             if (!settlementDataId.equals(str(raw.get("settlementDataId")))) {
                 continue;
@@ -247,8 +232,8 @@ public class FlatbedPaymentApplicationService {
         raw.put("updateTime", now);
         raw.put("isFlatbed", true);
 
-        JdyFormData row = new JdyFormData();
-        row.setAppId(JdyBusinessForms.APP_ID);
+        JdyMirrorRepository.Row row = new JdyMirrorRepository.Row();
+        row.setAppId(mirrorRepository.appId());
         row.setEntryId(JdyBusinessForms.entryIdOf(BIZ_KEY));
         row.setDataId(dataId);
         row.setFormName(FORM_NAME);
@@ -258,15 +243,12 @@ public class FlatbedPaymentApplicationService {
         row.setJdyUpdateTime(now);
         row.setSubmitDate(now.substring(0, 10));
         row.setRawData(raw.toJSONString());
-        jdyFormDataMapper.insert(row);
+        mirrorRepository.insert(row);
     }
 
-    private JdyFormData requireRow(String dataId) {
-        JdyFormData row = jdyFormDataMapper.selectOne(
-                new LambdaQueryWrapper<JdyFormData>()
-                        .eq(JdyFormData::getEntryId, JdyBusinessForms.entryIdOf(BIZ_KEY))
-                        .eq(JdyFormData::getDataId, dataId)
-                        .last("LIMIT 1"));
+    private JdyMirrorRepository.Row requireRow(String dataId) {
+        JdyMirrorRepository.Row row = mirrorRepository.findByDataId(
+                JdyBusinessForms.entryIdOf(BIZ_KEY), dataId);
         if (row == null) {
             throw new RuntimeException("大板付款申请不存在: " + dataId);
         }

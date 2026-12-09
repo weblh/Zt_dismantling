@@ -85,3 +85,39 @@ export function appendBizDataLog(
     data: payload,
   });
 }
+
+/** 单条发起审批流程（写流程动态） */
+export function startBizProcess(
+  bizKey: string,
+  recordKey: string,
+  payload?: {
+    operatorName?: string;
+    currentNode?: string;
+    processStatus?: string;
+  },
+) {
+  return request<void>({
+    url: `/business/record/${encodeURIComponent(bizKey)}/${encodeURIComponent(recordKey)}/timeline/start`,
+    method: 'post',
+    data: payload || {},
+  });
+}
+
+/** 导入后批量发起审批流程 */
+export function batchStartBizProcess(
+  bizKey: string,
+  payload: {
+    recordKeys: string[];
+    operatorName?: string;
+    currentNode?: string;
+    processStatus?: string;
+    /** 覆盖同编号旧流程（新建/导入用） */
+    forceRestart?: boolean;
+  },
+) {
+  return request<{ started: number; failed: number }>({
+    url: `/business/process/${encodeURIComponent(bizKey)}/batch-start`,
+    method: 'post',
+    data: payload,
+  });
+}

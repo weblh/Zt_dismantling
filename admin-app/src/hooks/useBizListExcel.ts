@@ -13,7 +13,9 @@ import {
   mergeLocalRemoteRows,
   setLocalBizRows,
 } from '@/utils/localBizStore';
+import { batchStartImportProcesses, resolveImportRecordKey } from '@/utils/bizImportProcess';
 import { getStoredUser } from '@/config/apps';
+import type { BizExcelImportOptions } from '@/components/BizExcelImportModal';
 
 type Options<T extends { id: number }> = {
   bizKey: string;
@@ -31,6 +33,11 @@ type Options<T extends { id: number }> = {
     row: Record<string, unknown>,
     meta: { operator: string; now: string },
   ) => Record<string, unknown>;
+  /**
+   * 导入后批量发起审批（与 BizExcelImportModal.enableTriggerProcess 配合）。
+   * 返回要发起流程的 recordKey 列表；不传则不发起。
+   */
+  resolveProcessRecordKeys?: (rows: T[]) => string[];
 };
 
 /** 有勾选则导出勾选，否则导出传入的全部行 */
@@ -57,6 +64,7 @@ export function useBizListExcel<T extends { id: number }>(options: Options<T>) {
     filterExportRows,
     getSelectedRows,
     normalizeImportRow,
+    resolveProcessRecordKeys,
   } = options;
 
   const [importOpen, setImportOpen] = useState(false);
@@ -104,7 +112,7 @@ export function useBizListExcel<T extends { id: number }>(options: Options<T>) {
   }, [bizKey, columns, fetchRemote, fileName, filterExportRows, getSelectedRows]);
 
   const handleImportRows = useCallback(
-    async (rows: Record<string, unknown>[], mode: ImportMode) => {
+    async (rows: Record<string, unknown>[], mode: ImportMode, options?: BizExcelImportOptions) => {
       const user = getStoredUser();
       const now = formatBizDateTime();
       const operator = user.nickname || user.username || '系统';
@@ -121,34 +129,51 @@ export function useBizListExcel<T extends { id: number }>(options: Options<T>) {
         return base;
       });
 
+      let savedRows: T[] = [];
+      let added = 0;
+      let updated = 0;
+
       if (mode === 'overwrite') {
-        const next = normalized.map((r, i) => ({ ...r, id: Date.now() + i })) as T[];
-        setLocalBizRows(bizKey, next);
-        message.success(`已覆盖导入 ${next.length} 条（仅影响本地库）`);
-        setImportOpen(false);
-        return { added: next.length, updated: 0 };
+        savedRows = normalized.map((r, i) => ({ ...r, id: Date.now() + i })) as T[];
+        setLocalBizRows(bizKey, savedRows);
+        added = savedRows.length;
+        message.success(`已覆盖导入 ${savedRows.length} 条（仅影响本地库）`);
+      } else {
+        const merged = mergeImportedRows(
+          existing as unknown as Record<string, unknown>[],
+          normalized,
+          mode,
+          matchKeys,
+        );
+        added = merged.added;
+        updated = merged.updated;
+        savedRows = merged.next.map((r, i) => {
+          if (r.id != null) return r as unknown as T;
+          return { ...r, id: Date.now() + i } as unknown as T;
+        });
+        setLocalBizRows(bizKey, savedRows);
+        message.success(
+          mode === 'update'
+            ? `导入完成：新增 ${added}，更新 ${updated}`
+            : `导入完成：新增 ${added} 条`,
+        );
       }
 
-      const { next, added, updated } = mergeImportedRows(
-        existing as unknown as Record<string, unknown>[],
-        normalized,
-        mode,
-        matchKeys,
-      );
-      const withIds = next.map((r, i) => {
-        if (r.id != null) return r as unknown as T;
-        return { ...r, id: Date.now() + i } as unknown as T;
-      });
-      setLocalBizRows(bizKey, withIds);
-      message.success(
-        mode === 'update'
-          ? `导入完成：新增 ${added}，更新 ${updated}`
-          : `导入完成：新增 ${added} 条`,
-      );
+      if (options?.triggerProcess) {
+        const keys = resolveProcessRecordKeys
+          ? resolveProcessRecordKeys(savedRows)
+          : savedRows.map((r) => resolveImportRecordKey(r as unknown as Record<string, unknown>));
+        await batchStartImportProcesses({
+          bizKey,
+          recordKeys: keys.filter(Boolean),
+          operatorName: operator,
+        });
+      }
+
       setImportOpen(false);
       return { added, updated };
     },
-    [bizKey, matchKeys, normalizeImportRow],
+    [bizKey, matchKeys, normalizeImportRow, resolveProcessRecordKeys],
   );
 
   return {

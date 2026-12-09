@@ -45,18 +45,20 @@ export default function QrPhotoUpload({
   const fileListRef = useRef(fileList);
   fileListRef.current = fileList;
 
+  // 仅在打开「扫码上传」二维码时创建会话并轮询；弹窗开着但不看码时不要狂打 /open/qr-photo
   useEffect(() => {
-    if (!active) return;
+    if (!active || !qrOpen) return undefined;
     const nextId = createQrPhotoSessionId();
     setSessionId(nextId);
     knownUrlsRef.current = new Set();
     void createQrPhotoSession(nextId, { title, bizKey }).catch(() => {
       message.warning('扫码上传会话创建失败，仍可本机拍照/选图');
     });
-  }, [active, title, bizKey]);
+    return undefined;
+  }, [active, qrOpen, title, bizKey]);
 
   useEffect(() => {
-    if (!active || !sessionId) return undefined;
+    if (!active || !qrOpen || !sessionId) return undefined;
 
     let cancelled = false;
     const poll = async () => {
@@ -69,7 +71,6 @@ export default function QrPhotoUpload({
         fresh.forEach((u) => knownUrlsRef.current.add(u));
         const incoming = urlsToUploadFiles(fresh);
         const map = new Map(fileListRef.current.map((f) => [f.uid, f]));
-        // 也按 url 去重
         const byUrl = new Set(
           fileListRef.current.map((f) => f.url || f.thumbUrl || '').filter(Boolean),
         );
@@ -90,13 +91,13 @@ export default function QrPhotoUpload({
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [active, sessionId]);
+  }, [active, qrOpen, sessionId]);
 
   useEffect(() => {
-    if (active) return;
+    if (active && qrOpen) return;
     if (!sessionId) return;
     void clearQrPhotoSessionApi(sessionId).catch(() => {});
-  }, [active, sessionId]);
+  }, [active, qrOpen, sessionId]);
 
   const uploadUrl = useMemo(
     () => buildQrPhotoUploadUrl({ sessionId, title, bizKey }),

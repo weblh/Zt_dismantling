@@ -23,6 +23,8 @@ public class KingdeeVoucherSaveService {
             "Kingdee.BOS.WebApi.ServicesStub.DynamicFormService.Save.common.kdsvc";
     private static final String VIEW_PATH =
             "Kingdee.BOS.WebApi.ServicesStub.DynamicFormService.View.common.kdsvc";
+    private static final String DELETE_PATH =
+            "Kingdee.BOS.WebApi.ServicesStub.DynamicFormService.Delete.common.kdsvc";
 
     private final OkHttpClient client;
 
@@ -66,6 +68,38 @@ public class KingdeeVoucherSaveService {
     public KingdeeVoucherSaveResultVO save(String kingdeeUrl, String sessionId, String formId,
                                            JSONObject model, String explanation, String voucherGroup) {
         return save(kingdeeUrl, sessionId, formId, model, explanation, voucherGroup, true);
+    }
+
+    /**
+     * 按内码删除金蝶凭证（试写回滚用）。成功返回 true。
+     */
+    public boolean deleteById(String kingdeeUrl, String sessionId, String formId, String voucherId) {
+        if (voucherId == null || voucherId.trim().isEmpty()) {
+            return false;
+        }
+        try {
+            JSONObject requestBody = new JSONObject();
+            requestBody.put("formid", formId);
+            JSONObject data = new JSONObject();
+            data.put("CreateOrgId", 0);
+            data.put("Numbers", new String[]{});
+            data.put("Ids", voucherId.trim());
+            requestBody.put("data", data);
+
+            String responseBody = executePostRequest(
+                    kingdeeUrl + DELETE_PATH, sessionId, requestBody.toJSONString());
+            JSONObject result = extractResultObject(responseBody);
+            if (result == null) {
+                throw new RuntimeException("删除金蝶凭证失败：" + responseBody);
+            }
+            JSONObject status = result.getJSONObject("ResponseStatus");
+            if (status != null && !status.getBooleanValue("IsSuccess")) {
+                throw new RuntimeException("删除金蝶凭证失败：" + extractErrorMessage(status));
+            }
+            return true;
+        } catch (IOException e) {
+            throw new RuntimeException("删除金蝶凭证网络失败：" + e.getMessage(), e);
+        }
     }
 
     public KingdeeVoucherSaveResultVO save(String kingdeeUrl, String sessionId, String formId,

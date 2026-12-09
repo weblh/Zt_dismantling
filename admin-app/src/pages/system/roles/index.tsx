@@ -170,8 +170,11 @@ export default function SystemRolesPage() {
     columns,
     components: tableComponents,
     scrollX,
+    sticky,
     resetColumnSettings,
-  } = useListTableConfig<RoleInfo>({
+    columnVisibilityButton,
+    applyHeaderSort,
+    } = useListTableConfig<RoleInfo>({
     pageKey: PAGE_LIST_KEY,
     defaultColumns,
     minScrollX: isMobile ? 640 : 900,
@@ -205,13 +208,15 @@ export default function SystemRolesPage() {
         }
       />
 
-      <Table
+      {columnVisibilityButton}
+          <Table
         rowKey="id"
         loading={loading}
         dataSource={roles}
         columns={columns}
         components={tableComponents}
         scroll={{ x: scrollX }}
+          sticky={sticky}
         pagination={{
           size: isMobile ? 'small' : 'middle',
           simple: isMobile,

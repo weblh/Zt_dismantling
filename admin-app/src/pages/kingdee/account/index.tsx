@@ -276,8 +276,11 @@ export default function KingdeeAccountPage() {
     columns,
     components: tableComponents,
     scrollX,
+    sticky,
     resetColumnSettings,
-  } = useListTableConfig<KingdeeAccountConfig>({
+    columnVisibilityButton,
+    applyHeaderSort,
+    } = useListTableConfig<KingdeeAccountConfig>({
     pageKey: PAGE_LIST_KEY,
     defaultColumns,
     minScrollX: 1600,
@@ -307,7 +310,8 @@ export default function KingdeeAccountPage() {
           </Space>
         }
       >
-        <Table
+        {columnVisibilityButton}
+          <Table
           rowKey="id"
           columns={columns}
           components={tableComponents}
@@ -315,6 +319,7 @@ export default function KingdeeAccountPage() {
           loading={loading}
           size={isMobile ? 'small' : 'middle'}
           scroll={{ x: scrollX }}
+          sticky={sticky}
           pagination={false}
         />
       </Card>

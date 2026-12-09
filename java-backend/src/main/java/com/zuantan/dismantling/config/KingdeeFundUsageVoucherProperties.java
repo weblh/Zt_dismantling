@@ -22,15 +22,22 @@ public class KingdeeFundUsageVoucherProperties {
     private String exchangeRateType = "HLTX01_SYS";
     private String exchangeRate = "1";
 
-    private String repairDebitAccount = "2241.02";
+    /** 其他支付/供应商往来（含修理费备品备件） */
+    private String repairDebitAccount = "2241.01";
+    /** 应付账款-明细应付款（货款等） */
     private String materialDebitAccount = "2202.02";
     private String taxDebitAccount = "2221.16";
+    /** 财务费用-手续费 */
+    private String bankFeeDebitAccount = "6603.04";
     private String transferDebitAccount = "1002.14";
     /** 配件收入贷方科目（收单归集） */
     private String partIncomeCreditAccount = "6001.02";
-    /** 车辆残值费借方科目，写入转字凭证（该科目启用数量金额核算，须带单位） */
+    /** 收到应收（货款/废钢/定金等收入） */
+    private String receivableCreditAccount = "1122.01";
+    /** 车辆残值费借方科目（数量金额核算须带单位；银行流水凭证字仍为银） */
     private String residualFeeDebitAccount = "1403.03.01";
-    private String residualFeeVoucherGroup = "转";
+    /** 已废弃：银行流水残值费也写银字；转字仅用于台账转字号。保留配置兼容旧 yml。 */
+    private String residualFeeVoucherGroup = "银";
     /**
      * 残值费借方计量单位编码。
      * 金蝶历史转字借 1403.03.01 均用 T（名称「吨」）；同名还有 ton/001，勿按名称盲查。
@@ -38,8 +45,8 @@ public class KingdeeFundUsageVoucherProperties {
     private String residualFeeUnitNumber = "T";
     /** 残值费借方计量单位名称；仅在 unitNumber 为空时用于 BD_UNIT 查询 */
     private String residualFeeUnitName = "吨";
-    /** 残值费数量；银行流水无吨位时默认 0，仅满足科目必录 */
-    private String residualFeeQty = "0";
+    /** 残值费数量；空或≤0 时按数量=1、单价=金额写入（流水无吨位） */
+    private String residualFeeQty = "";
 
     private Map<String, String> transferBankDebitAccountMap = new LinkedHashMap<>();
 
@@ -164,6 +171,14 @@ public class KingdeeFundUsageVoucherProperties {
         this.taxDebitAccount = taxDebitAccount;
     }
 
+    public String getBankFeeDebitAccount() {
+        return bankFeeDebitAccount;
+    }
+
+    public void setBankFeeDebitAccount(String bankFeeDebitAccount) {
+        this.bankFeeDebitAccount = bankFeeDebitAccount;
+    }
+
     public String getTransferDebitAccount() {
         return transferDebitAccount;
     }
@@ -178,6 +193,14 @@ public class KingdeeFundUsageVoucherProperties {
 
     public void setPartIncomeCreditAccount(String partIncomeCreditAccount) {
         this.partIncomeCreditAccount = partIncomeCreditAccount;
+    }
+
+    public String getReceivableCreditAccount() {
+        return receivableCreditAccount;
+    }
+
+    public void setReceivableCreditAccount(String receivableCreditAccount) {
+        this.receivableCreditAccount = receivableCreditAccount;
     }
 
     public String getResidualFeeDebitAccount() {

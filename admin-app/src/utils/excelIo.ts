@@ -1,17 +1,34 @@
 import type { Key } from 'react';
-import { message } from 'antd';
+import { appMessage as message } from '@/components/AntdAppBridge';
 import dayjs from 'dayjs';
 import * as XLSX from 'xlsx';
 
 export type ExcelColumn = {
   /** 字段 key，对应行对象属性 */
   key: string;
-  /** Excel 表头 */
+  /** Excel 表头（导出用；导入时也会匹配） */
   title: string;
+  /**
+   * 导入时额外可识别的表头别名（如简道云导出的「单价 (RMB/吨含税)」）。
+   * 匹配顺序：title / aliases 精确匹配 → 表头以 title/alias 开头。
+   */
+  aliases?: string[];
+  /**
+   * 可选列：Excel 没有也不告警（编号可自动生成、提交人/时间系统补齐、仓库等业务可空）。
+   */
+  optional?: boolean;
   /** 导出时格式化；默认取 row[key] */
   exportValue?: (row: Record<string, unknown>) => string | number | boolean | null | undefined;
   /** 导入时解析单元格 */
   importParse?: (raw: unknown) => unknown;
+};
+
+export type ExcelParseResult = {
+  rows: Record<string, unknown>[];
+  /** 表头成功匹配到的列 key（不论单元格是否为空） */
+  matchedKeys: string[];
+  /** 必填列中未匹配到表头的 title */
+  missingRequiredTitles: string[];
 };
 
 export type ImportMode = 'only_add' | 'update' | 'overwrite';
@@ -61,6 +78,35 @@ function normalizeHeader(h: unknown): string {
     .trim();
 }
 
+/** 数值单元格；空返回 ''，便于后续 Number(x)||0 */
+export function parseNumberCell(raw: unknown): number | '' {
+  if (raw == null || raw === '') return '';
+  if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+  const s = String(raw).trim().replace(/,/g, '');
+  if (!s) return '';
+  const n = Number(s);
+  return Number.isFinite(n) ? n : '';
+}
+
+/** 在表头行中定位列：精确匹配 title/aliases，否则表头以候选开头（兼容「单价 (RMB/吨含税)」） */
+export function findExcelHeaderIndex(normHeaders: string[], col: ExcelColumn): number {
+  const candidates = [col.title, ...(col.aliases || [])]
+    .map((t) => normalizeHeader(t))
+    .filter(Boolean);
+  for (const want of candidates) {
+    const exact = normHeaders.findIndex((h) => h === want);
+    if (exact >= 0) return exact;
+  }
+  for (const want of candidates) {
+    if (want.length < 2) continue;
+    const prefix = normHeaders.findIndex(
+      (h) => h.startsWith(want) || (want.length >= 4 && h.includes(want)),
+    );
+    if (prefix >= 0) return prefix;
+  }
+  return -1;
+}
+
 /** 导出当前行到 xlsx 并触发下载 */
 export function exportRowsToExcel(
   rows: Record<string, unknown>[],
@@ -91,7 +137,33 @@ export function downloadExcelTemplate(columns: ExcelColumn[], fileName: string) 
   exportRowsToExcel([], columns, fileName.includes('模板') ? fileName : `${fileName}-模板`);
 }
 
-/** 解析 Excel 为首行表头 + 数据行 */
+/** 简道云导出模板常见：首行为 HiddenHeader:_widget_xxx，真正中文表头在下一行 */
+function isHiddenOrWidgetHeaderRow(cells: unknown[]): boolean {
+  const texts = cells.map((c) => String(c ?? '').trim()).filter(Boolean);
+  if (!texts.length) return false;
+  return texts.every(
+    (t) =>
+      /^HiddenHeader:/i.test(t) ||
+      /^_widget_/i.test(t) ||
+      /^widget_/i.test(t) ||
+      /^_widget\d+/i.test(t),
+  );
+}
+
+/** 在前几行中定位真实表头行（跳过空行 / HiddenHeader） */
+export function findExcelHeaderRowIndex(aoa: unknown[][]): number {
+  const limit = Math.min(aoa.length, 12);
+  for (let i = 0; i < limit; i += 1) {
+    const row = aoa[i] || [];
+    const texts = row.map((c) => String(c ?? '').trim()).filter(Boolean);
+    if (!texts.length) continue;
+    if (isHiddenOrWidgetHeaderRow(row)) continue;
+    return i;
+  }
+  return 0;
+}
+
+/** 解析 Excel 为表头 + 数据行（自动跳过简道云 HiddenHeader 行） */
 export async function parseExcelFile(file: File): Promise<{ headers: string[]; rows: unknown[][] }> {
   const buf = await file.arrayBuffer();
   const book = XLSX.read(buf, { type: 'array', cellDates: true });
@@ -104,25 +176,34 @@ export async function parseExcelFile(file: File): Promise<{ headers: string[]; r
     raw: true,
   }) as unknown[][];
   if (!aoa.length) return { headers: [], rows: [] };
-  const headers = (aoa[0] || []).map((h) => String(h ?? '').trim());
-  const rows = aoa.slice(1).filter((r) => r.some((c) => c != null && String(c).trim() !== ''));
+  const headerIdx = findExcelHeaderRowIndex(aoa);
+  const headers = (aoa[headerIdx] || []).map((h) => String(h ?? '').trim());
+  const rows = aoa
+    .slice(headerIdx + 1)
+    .filter((r) => r.some((c) => c != null && String(c).trim() !== ''));
   return { headers, rows };
 }
 
-/** 按列定义把 Excel 行映射为对象（表头匹配 title，忽略空格差异） */
+function buildHeaderIndexMap(headers: string[], columns: ExcelColumn[]) {
+  const normHeaders = headers.map(normalizeHeader);
+  const usedHeaderIdx = new Set<number>();
+  const indexByKey = new Map<string, number>();
+  columns.forEach((col) => {
+    const idx = findExcelHeaderIndex(normHeaders, col);
+    if (idx < 0 || usedHeaderIdx.has(idx)) return;
+    usedHeaderIdx.add(idx);
+    indexByKey.set(col.key, idx);
+  });
+  return indexByKey;
+}
+
+/** 按列定义把 Excel 行映射为对象（表头匹配 title / aliases，忽略空格与全角括号差异） */
 export function mapExcelRowsToObjects(
   headers: string[],
   rows: unknown[][],
   columns: ExcelColumn[],
 ): Record<string, unknown>[] {
-  const normHeaders = headers.map(normalizeHeader);
-  const indexByKey = new Map<string, number>();
-  columns.forEach((col) => {
-    const want = normalizeHeader(col.title);
-    const idx = normHeaders.findIndex((h) => h === want);
-    if (idx >= 0) indexByKey.set(col.key, idx);
-  });
-
+  const indexByKey = buildHeaderIndexMap(headers, columns);
   return rows.map((cells) => {
     const obj: Record<string, unknown> = {};
     columns.forEach((col) => {
@@ -139,12 +220,56 @@ export function mapExcelRowsToObjects(
   });
 }
 
+/** 解析后哪些列实际匹配到了 Excel 表头（用于预览提示） */
+export function resolveMatchedExcelColumns(
+  headers: string[],
+  columns: ExcelColumn[],
+): ExcelColumn[] {
+  const indexByKey = buildHeaderIndexMap(headers, columns);
+  return columns.filter((col) => indexByKey.has(col.key));
+}
+
+export function analyzeExcelParse(
+  headers: string[],
+  rows: unknown[][],
+  columns: ExcelColumn[],
+): ExcelParseResult {
+  const indexByKey = buildHeaderIndexMap(headers, columns);
+  const matchedKeys = columns.filter((c) => indexByKey.has(c.key)).map((c) => c.key);
+  const missingRequiredTitles = columns
+    .filter((c) => !c.optional && !indexByKey.has(c.key))
+    .map((c) => c.title);
+  const mapped = rows.map((cells) => {
+    const obj: Record<string, unknown> = {};
+    columns.forEach((col) => {
+      const idx = indexByKey.get(col.key);
+      if (idx == null) return;
+      const raw = cells[idx];
+      if (col.importParse) {
+        obj[col.key] = col.importParse(raw);
+      } else {
+        obj[col.key] = cellToString(raw);
+      }
+    });
+    return obj;
+  });
+  return { rows: mapped, matchedKeys, missingRequiredTitles };
+}
+
 export async function parseExcelToObjects(
   file: File,
   columns: ExcelColumn[],
 ): Promise<Record<string, unknown>[]> {
+  const result = await parseExcelFileDetailed(file, columns);
+  return result.rows;
+}
+
+export async function parseExcelFileDetailed(
+  file: File,
+  columns: ExcelColumn[],
+): Promise<ExcelParseResult> {
   const { headers, rows } = await parseExcelFile(file);
-  return mapExcelRowsToObjects(headers, rows, columns);
+  return analyzeExcelParse(headers, rows, columns);
 }
 
 /**
@@ -195,44 +320,58 @@ export function mergeImportedRows<T extends Record<string, unknown>>(
 }
 
 /**
- * 列表导出：有勾选则导勾选，否则导 allRows。
+ * 列表导出：有勾选则导勾选；未勾选时若提供 fetchAllRows 则拉当前筛选全部，否则导 allRows。
  * @returns 导出条数；无数据返回 0
  */
-export function exportListRows<T>(options: {
+export async function exportListRows<T>(options: {
   allRows: T[];
   selectedRowKeys: Key[];
   columns: ExcelColumn[];
   fileName: string;
   rowKey?: (row: T) => Key;
-}): number {
+  /** 未勾选时拉取当前筛选的全部数据（服务端分页列表应传入） */
+  fetchAllRows?: () => Promise<T[]>;
+}): Promise<number> {
   const {
     allRows,
     selectedRowKeys,
     columns,
     fileName,
     rowKey = (r) => (r as { id?: Key }).id ?? '',
+    fetchAllRows,
   } = options;
   let rows = allRows;
   let selectedOnly = false;
-  if (selectedRowKeys.length > 0) {
-    const keySet = new Set(selectedRowKeys.map(String));
-    rows = allRows.filter((r) => keySet.has(String(rowKey(r))));
-    selectedOnly = true;
+  let hideLoading: (() => void) | undefined;
+  try {
+    if (selectedRowKeys.length > 0) {
+      const keySet = new Set(selectedRowKeys.map(String));
+      rows = allRows.filter((r) => keySet.has(String(rowKey(r))));
+      selectedOnly = true;
+      if (!rows.length) {
+        message.warning('勾选的数据不在当前列表中，请重新勾选');
+        return 0;
+      }
+    } else if (fetchAllRows) {
+      hideLoading = message.loading('正在导出全部筛选数据…', 0);
+      rows = await fetchAllRows();
+    }
     if (!rows.length) {
-      message.warning('勾选的数据不在当前列表中，请重新勾选');
+      message.warning('没有可导出的数据');
       return 0;
     }
-  }
-  if (!rows.length) {
-    message.warning('没有可导出的数据');
+    const stamp = dayjs().format('YYYYMMDD-HHmmss');
+    exportRowsToExcel(
+      rows as unknown as Record<string, unknown>[],
+      columns,
+      `${fileName}-${stamp}`,
+    );
+    message.success(selectedOnly ? `已导出勾选 ${rows.length} 条` : `已导出 ${rows.length} 条`);
+    return rows.length;
+  } catch (e: unknown) {
+    message.error(e instanceof Error ? e.message : '导出失败');
     return 0;
+  } finally {
+    hideLoading?.();
   }
-  const stamp = dayjs().format('YYYYMMDD-HHmmss');
-  exportRowsToExcel(
-    rows as unknown as Record<string, unknown>[],
-    columns,
-    `${fileName}-${stamp}`,
-  );
-  message.success(selectedOnly ? `已导出勾选 ${rows.length} 条` : `已导出 ${rows.length} 条`);
-  return rows.length;
 }

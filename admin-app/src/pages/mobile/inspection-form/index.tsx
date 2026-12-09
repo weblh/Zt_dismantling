@@ -2,6 +2,7 @@ import { useState, useRef } from 'react';
 import { Form, Input, DatePicker, Button, Radio, message, Image } from 'antd';
 import { CameraOutlined, PictureOutlined } from '@ant-design/icons';
 import zhCN from 'antd/es/date-picker/locale/zh_CN';
+import { uploadBizImages } from '@/api/files';
 
 const { TextArea } = Input;
 
@@ -10,23 +11,33 @@ const statusOptions = [
   { value: 'abnormal', label: '异常' },
 ];
 
+type LocalPick = { id: string; file: File; preview: string };
+
 export default function InspectionFormPage() {
   const [form] = Form.useForm();
   const [loading, setLoading] = useState(false);
-  const [images, setImages] = useState<string[]>([]);
+  const [picks, setPicks] = useState<LocalPick[]>([]);
+  const [imageUrls, setImageUrls] = useState<string[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const handleSubmit = () => {
-    form.validateFields().then((values) => {
+    form.validateFields().then(async (values) => {
       setLoading(true);
-      setTimeout(() => {
+      try {
+        const uploaded = picks.length ? await uploadBizImages(picks.map((p) => p.file)) : [];
+        const images = [...imageUrls, ...uploaded];
         console.log('表单数据:', values);
         console.log('图片:', images);
         message.success('提交成功！');
         form.resetFields();
-        setImages([]);
+        picks.forEach((p) => URL.revokeObjectURL(p.preview));
+        setPicks([]);
+        setImageUrls([]);
+      } catch (e) {
+        message.error(e instanceof Error ? e.message : '图片上传失败');
+      } finally {
         setLoading(false);
-      }, 1000);
+      }
     }).catch((errorInfo) => {
       console.log('表单验证失败:', errorInfo);
     });
@@ -37,29 +48,40 @@ export default function InspectionFormPage() {
       const input = document.createElement('input');
       input.type = 'file';
       input.accept = 'image/*';
-      input.capture = type === 'camera' ? 'environment' : undefined as unknown as string;
       input.multiple = true;
       input.onchange = (e) => {
         const target = e.target as HTMLInputElement;
         const files = target.files;
         if (files) {
-          Array.from(files).forEach(file => {
-            const reader = new FileReader();
-            reader.onload = (event) => {
-              setImages(prev => [...prev, event.target?.result as string]);
-            };
-            reader.readAsDataURL(file);
+          const next: LocalPick[] = [];
+          Array.from(files).forEach((file, index) => {
+            if (!file.type.startsWith('image/')) return;
+            next.push({
+              id: `${Date.now()}-${index}-${file.name}`,
+              file,
+              preview: URL.createObjectURL(file),
+            });
           });
+          setPicks((prev) => [...prev, ...next].slice(0, 9));
         }
+        target.value = '';
       };
       fileInputRef.current = input;
     }
-    fileInputRef.current.capture = type === 'camera' ? 'environment' : undefined as unknown as string;
+    if (type === 'camera') {
+      fileInputRef.current.setAttribute('capture', 'environment');
+    } else {
+      fileInputRef.current.removeAttribute('capture');
+    }
     fileInputRef.current.click();
   };
 
   const removeImage = (index: number) => {
-    setImages(prev => prev.filter((_, i) => i !== index));
+    setPicks((prev) => {
+      const target = prev[index];
+      if (target) URL.revokeObjectURL(target.preview);
+      return prev.filter((_, i) => i !== index);
+    });
   };
 
   return (
@@ -264,17 +286,27 @@ export default function InspectionFormPage() {
             </div>
 
             {/* 已上传图片展示 */}
-            {images.length > 0 && (
+            {(imageUrls.length > 0 || picks.length > 0) && (
               <div style={{
                 marginTop: '16px',
                 display: 'flex',
                 flexWrap: 'wrap',
                 gap: '12px',
               }}>
-                {images.map((img, index) => (
-                  <div key={index} style={{ position: 'relative', width: '100px', height: '100px' }}>
+                {imageUrls.map((img, index) => (
+                  <div key={`u-${img}-${index}`} style={{ position: 'relative', width: '100px', height: '100px' }}>
                     <Image
                       src={img}
+                      width={100}
+                      height={100}
+                      style={{ objectFit: 'cover', borderRadius: '8px' }}
+                    />
+                  </div>
+                ))}
+                {picks.map((pick, index) => (
+                  <div key={pick.id} style={{ position: 'relative', width: '100px', height: '100px' }}>
+                    <Image
+                      src={pick.preview}
                       width={100}
                       height={100}
                       style={{ objectFit: 'cover', borderRadius: '8px' }}

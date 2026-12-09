@@ -1,17 +1,17 @@
+# 本地原后台 Profile
+# 启动：mvn spring-boot:run -Dspring-boot.run.profiles=bendi
+# 或：java -jar app.jar --spring.profiles.active=bendi
+# 强制约束：只能连接 dismantling_platform
+# 议价本地实例请用：--spring.profiles.active=bargain（见 application-bargain.yml）
+
 spring:
   application:
-#    name: dismantling-platform-backend
-#  datasource:
-#    driver-class-name: com.mysql.cj.jdbc.Driver
-#    url: jdbc:mysql://localhost:3306/dismantling_platform?useUnicode=true&characterEncoding=utf-8&useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&createDatabaseIfNotExist=true
-#    username: root
-#    password: 123456
     name: dismantling-platform-backend
-    datasource:
+  datasource:
     driver-class-name: com.mysql.cj.jdbc.Driver
     url: jdbc:mysql://localhost:3306/dismantling_platform?useUnicode=true&characterEncoding=utf-8&useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&createDatabaseIfNotExist=true
-    username: dismantling_platform_user
-    password: 123456
+    username: ${ADMIN_DB_USERNAME:root}
+    password: ${ADMIN_DB_PASSWORD:123456}
   sql:
     init:
       mode: always
@@ -35,6 +35,15 @@ hub:
     exchange-secret: ${HUB_EXCHANGE_SECRET:gongcheng-hub-exchange-2026}
     display-username: admin
 
+# 本地收车：开启议价库→合屏镜像（需已存在 dismantling_platform_yj）
+dashboard:
+  pricing-mirror:
+    enabled: ${PRICING_MIRROR_SYNC_ENABLED:true}
+    cron: ${PRICING_MIRROR_SYNC_CRON:0 0 10 * * ?}
+    url: jdbc:mysql://127.0.0.1:3306/dismantling_platform_yj?useUnicode=true&characterEncoding=utf-8&useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
+    username: ${PRICING_MIRROR_DB_USERNAME:${ADMIN_DB_USERNAME:${DB_USERNAME:root}}}
+    password: ${PRICING_MIRROR_DB_PASSWORD:${ADMIN_DB_PASSWORD:${DB_PASSWORD:123456}}}
+
 dingtalk:
   stream:
     client-id: ${DINGTALK_CLIENT_ID:dinge2crzcy7wrhadluq}
@@ -51,9 +60,11 @@ dingtalk:
       cron: "0 30 16 * * ?"
       recent-days: 2
 
-# 地磅「上报程序」入库（替换简道云开放接口目标）
+# 地磅上报：本地收件箱 + 小磅过磅同步 + 大磅出库成品销售审批（默认不转发简道云）
 weighing:
   inbound-api-key: ${WEIGHING_INBOUND_API_KEY:zt-weighing-inbound-change-me}
+  bargain-inbound-url: ${WEIGHING_BARGAIN_INBOUND_URL:http://127.0.0.1:8085/bargain/api/open/weighing-sync}
+  bargain-fpa-inbound-url: ${WEIGHING_BARGAIN_FPA_INBOUND_URL:http://127.0.0.1:8085/bargain/api/open/finished-product-approval}
 
 # 简道云镜像：收车 + 议价双应用（大屏合并统计）
 jiandaoyun:
@@ -117,16 +128,18 @@ kingdee:
       bank-dimension-number: YH01
       bank-dimension-key: FDETAILID__FFLEX14
       supplier-dimension-key: FDETAILID__FFLEX4
-      repair-debit-account: 2241.02
+      repair-debit-account: 2241.01
       material-debit-account: 2202.02
       tax-debit-account: 2221.16
+      bank-fee-debit-account: 6603.04
       transfer-debit-account: 1002.14
       part-income-credit-account: 6001.02
+      receivable-credit-account: 1122.01
       residual-fee-debit-account: 1403.03.01
-      residual-fee-voucher-group: 转
+      residual-fee-voucher-group: 银
       residual-fee-unit-number: T
       residual-fee-unit-name: 吨
-      residual-fee-qty: "0"
+      residual-fee-qty: ""
       transfer-bank-debit-account-map:
         "[晋商]": "1002.14"
       currency-id: PRE001

@@ -95,11 +95,33 @@ public class MenuService {
                 .collect(Collectors.toList());
     }
 
-    /** 用户级菜单优先；无记录时回退角色菜单。 */
+    /**
+     * 用户级菜单优先；无记录时回退角色菜单。
+     * <p>临时策略：除「钉钉」「系统管理」整棵菜单树外，其余启用菜单对登录用户全部放开；
+     * 这两块仍按用户/角色原有授权，未授权则不可见。
+     */
     public Set<Long> resolveMenuIdsForUser(SysUser user) {
         if (user == null || user.getId() == null) {
             return new HashSet<>();
         }
+        Set<Long> granted = loadGrantedMenuIds(user);
+        Set<Long> restricted = collectRestrictedMenuIds();
+        Set<Long> open = new HashSet<>();
+        for (SysMenu m : menuMapper.selectList(new LambdaQueryWrapper<SysMenu>().eq(SysMenu::getStatus, 1))) {
+            if (m.getId() != null && !restricted.contains(m.getId())) {
+                open.add(m.getId());
+            }
+        }
+        Set<Long> result = new HashSet<>(open);
+        for (Long id : granted) {
+            if (restricted.contains(id)) {
+                result.add(id);
+            }
+        }
+        return result;
+    }
+
+    private Set<Long> loadGrantedMenuIds(SysUser user) {
         Set<Long> userMenus = userMenuMapper.selectList(new LambdaQueryWrapper<SysUserMenu>()
                         .eq(SysUserMenu::getUserId, user.getId()))
                 .stream()
@@ -111,12 +133,115 @@ public class MenuService {
         return resolveMenuIdsByRoleCode(user.getRole());
     }
 
-    /** 路由守卫：allowed + 全库受保护 path */
+    /** 「钉钉」「系统管理」顶层目录及其全部子孙菜单 ID；按钮权限（action: / menu_type=B）也需显式授权。 */
+    private Set<Long> collectRestrictedMenuIds() {
+        List<SysMenu> all = menuMapper.selectList(null);
+        Map<Long, List<Long>> childrenByParent = new HashMap<>();
+        Set<Long> roots = new HashSet<>();
+        for (SysMenu m : all) {
+            Long pid = m.getParentId() == null ? 0L : m.getParentId();
+            childrenByParent.computeIfAbsent(pid, k -> new ArrayList<>()).add(m.getId());
+            String path = m.getPath() == null ? "" : m.getPath().trim();
+            if (pid == 0L && ("dingtalk".equals(path) || "system".equals(path))) {
+                roots.add(m.getId());
+            }
+            // 兜底：历史/异常挂载的钉钉、系统管理路径
+            if (path.equals("/dingtalk") || path.startsWith("/dingtalk/")
+                    || path.equals("/system") || path.startsWith("/system/")) {
+                roots.add(m.getId());
+            }
+        }
+        Set<Long> restricted = new HashSet<>();
+        List<Long> stack = new ArrayList<>(roots);
+        while (!stack.isEmpty()) {
+            Long id = stack.remove(stack.size() - 1);
+            if (id == null || !restricted.add(id)) {
+                continue;
+            }
+            List<Long> kids = childrenByParent.get(id);
+            if (kids != null) {
+                stack.addAll(kids);
+            }
+        }
+        // 各环节删除等按钮权限：不走「临时全开」，必须角色/用户显式勾选
+        for (SysMenu m : all) {
+            if (m.getId() == null) {
+                continue;
+            }
+            String path = m.getPath() == null ? "" : m.getPath().trim();
+            String type = m.getMenuType() == null ? "" : m.getMenuType().trim();
+            if ("B".equalsIgnoreCase(type) || path.startsWith("action:")) {
+                restricted.add(m.getId());
+            }
+        }
+        return restricted;
+    }
+
+    /** 路由守卫：allowed + 全库受保护 path + 按钮操作权限 */
     public MenuAccessPaths getAccessPaths(Long userId) {
         MenuAccessPaths result = new MenuAccessPaths();
         result.setProtectedPaths(collectRoutePaths(listTree(true)));
         result.setAllowedPaths(collectRoutePaths(listMyMenus(userId)));
+        result.setAllowedActions(resolveAllowedActions(userId));
         return result;
+    }
+
+    /** 校验按钮/操作权限；超管放行。actionPath 如 action:settlement:delete 或 /system/recycle-bin */
+    public void requireAction(Long userId, String actionPath) {
+        if (!StringUtils.hasText(actionPath)) {
+            throw new RuntimeException("无操作权限");
+        }
+        SysUser user = authService.requireUser(userId);
+        if (AppPermissionUtil.isSuperAdmin(user.getRole())) {
+            return;
+        }
+        String want = actionPath.trim();
+        for (String path : resolveAllowedActions(user)) {
+            if (want.equals(path)) {
+                return;
+            }
+        }
+        throw new RuntimeException("无操作权限：" + want);
+    }
+
+    private List<String> resolveAllowedActions(Long userId) {
+        SysUser user = authService.requireUser(userId);
+        return resolveAllowedActions(user);
+    }
+
+    private List<String> resolveAllowedActions(SysUser user) {
+        List<SysMenu> all = menuMapper.selectList(new LambdaQueryWrapper<SysMenu>()
+                .eq(SysMenu::getStatus, 1));
+        if (AppPermissionUtil.isSuperAdmin(user.getRole())) {
+            return collectActionAndSpecialPaths(all, null);
+        }
+        Set<Long> allowed = resolveMenuIdsForUser(user);
+        return collectActionAndSpecialPaths(all, allowed);
+    }
+
+    /**
+     * 收集 action:* 按钮，以及回收站等需前端/后端共同鉴权的特殊路由。
+     * allowedIds == null 表示全部。
+     */
+    private List<String> collectActionAndSpecialPaths(List<SysMenu> menus, Set<Long> allowedIds) {
+        List<String> out = new ArrayList<>();
+        for (SysMenu m : menus) {
+            if (m == null || m.getId() == null) {
+                continue;
+            }
+            if (allowedIds != null && !allowedIds.contains(m.getId())) {
+                continue;
+            }
+            String path = m.getPath() == null ? "" : m.getPath().trim();
+            if (!StringUtils.hasText(path)) {
+                continue;
+            }
+            String type = m.getMenuType() == null ? "" : m.getMenuType().trim();
+            if (path.startsWith("action:") || "B".equalsIgnoreCase(type) || "/system/recycle-bin".equals(path)) {
+                out.add(path);
+            }
+        }
+        return out.stream().distinct().sorted().collect(Collectors.toList());
     }
 
     public MenuVO create(Long operatorId, MenuSaveRequest req) {
@@ -212,6 +337,10 @@ public class MenuService {
 
     private MenuVO filterVisible(MenuVO node) {
         if (node.getVisible() != null && node.getVisible() == 0) {
+            return null;
+        }
+        // 按钮权限不进侧栏
+        if (node.getMenuType() != null && "B".equalsIgnoreCase(node.getMenuType().trim())) {
             return null;
         }
         if (node.getChildren() != null && !node.getChildren().isEmpty()) {

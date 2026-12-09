@@ -230,8 +230,11 @@ export default function DingtalkFormConfigPage() {
     columns,
     components: tableComponents,
     scrollX,
+    sticky,
     resetColumnSettings,
-  } = useListTableConfig<DingtalkFormConfig>({
+    columnVisibilityButton,
+    applyHeaderSort,
+    } = useListTableConfig<DingtalkFormConfig>({
     pageKey: PAGE_LIST_KEY,
     defaultColumns,
     minScrollX: 1100,
@@ -304,13 +307,15 @@ export default function DingtalkFormConfigPage() {
           已登记资金使用申请（工商银行 / 其他）、散户收车付款申请（晋商银行）等钉钉
           OA。列表字段不变；在操作列点「字段映射」可预览发起审批时本系统字段如何填入 OA 控件。
         </Paragraph>
-        <Table
+        {columnVisibilityButton}
+          <Table
           rowKey="id"
           columns={columns}
           components={tableComponents}
           dataSource={configs}
           loading={loading}
           scroll={{ x: scrollX }}
+          sticky={sticky}
           pagination={false}
         />
       </Card>

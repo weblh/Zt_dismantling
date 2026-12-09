@@ -500,7 +500,7 @@ export default function WeighingInspection() {
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: '0 16px' }}>
               <Form.Item name="iron" label="铁">
                 <Select placeholder="请选择">
-                  {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => (
+                  {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => (
                     <Select.Option key={n} value={n}>{n}</Select.Option>
                   ))}
                 </Select>
@@ -508,7 +508,7 @@ export default function WeighingInspection() {
 
               <Form.Item name="aluminum" label="铝">
                 <Select placeholder="请选择">
-                  {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => (
+                  {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => (
                     <Select.Option key={n} value={n}>{n}</Select.Option>
                   ))}
                 </Select>
@@ -532,7 +532,7 @@ export default function WeighingInspection() {
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 3fr', gap: '0 16px' }}>
               <Form.Item name="tire" label="轮胎">
                 <Select placeholder="请选择">
-                  {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => (
+                  {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => (
                     <Select.Option key={n} value={n}>{n}</Select.Option>
                   ))}
                 </Select>

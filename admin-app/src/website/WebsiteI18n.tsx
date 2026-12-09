@@ -1,5 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useLocation } from 'react-router-dom';
 import { COPY, type Lang, type SiteCopy } from './content';
+import { applyPageSeo } from './seo';
 
 const STORAGE_KEY = 'zt-site-lang';
 
@@ -21,6 +23,7 @@ function readLang(): Lang {
 
 export function WebsiteI18n({ children }: { children: ReactNode }) {
   const [lang, setLang] = useState<Lang>(readLang);
+  const { pathname } = useLocation();
 
   useEffect(() => {
     try {
@@ -29,8 +32,8 @@ export function WebsiteI18n({ children }: { children: ReactNode }) {
       /* ignore private mode */
     }
     document.documentElement.lang = lang === 'en' ? 'en' : 'zh-CN';
-    document.title = COPY[lang].brand;
-  }, [lang]);
+    applyPageSeo(pathname, lang);
+  }, [lang, pathname]);
 
   const value = useMemo<SiteContextValue>(
     () => ({

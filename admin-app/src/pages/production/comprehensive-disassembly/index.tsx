@@ -1,4 +1,4 @@
-﻿import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import DictSelect from '@/components/DictSelect';
 import {
   Card,
@@ -15,6 +15,7 @@ import {
   InputNumber,
   Image,
   Tooltip,
+  Tabs,
 } from 'antd';
 import type { UploadFile } from 'antd';
 import {
@@ -28,11 +29,9 @@ import {
 import type { ColumnsType } from 'antd/es/table';
 import BusinessJdySyncButtons from '@/components/BusinessJdySyncButtons';
 import { makeEditColumn } from '@/components/TableEditColumn';
-import BasicFuzzyFilter, {
-  filterBasicRows,
-  filterBasicRowsByFieldValues,
-} from '@/components/BasicFuzzyFilter';
+import BasicFuzzyFilter from '@/components/BasicFuzzyFilter';
 import BizRecordSidePanel from '@/components/BizRecordSidePanel';
+import EntryRelatedProductionView from '@/components/EntryRelatedProductionView';
 import BizExcelImportModal from '@/components/BizExcelImportModal';
 import BizFormMetaFooter, { bizRecordKey } from '@/components/BizFormMetaFooter';
 import QrPhotoUpload from '@/components/QrPhotoUpload';
@@ -40,10 +39,14 @@ import { appendBizDataLog } from '@/api/bizRecordMeta';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { withMobilePagination } from '@/utils/mobileUi';
 import { getJdyBusinessData, syncJdyComprehensiveDisassembly } from '@/api/jdy';
+import { loadWeighingSelectableRows } from '@/utils/loadWeighingSelectable';
+import { collectUploadImages } from '@/utils/h5Upload';
 import {
   addLocalBizRow,
+  flushBizLocalServerSync,
   formatBizDateTime,
   getLocalBizRows,
+  hydrateLocalBizRowsFromServer,
   mergeLocalRemoteRows,
   setLocalBizRows,
   upsertLocalBizRow,
@@ -54,13 +57,19 @@ import {
   exportListRows,
   mergeImportedRows,
 } from '@/utils/excelIo';
+import { fetchAllFilteredBizRows } from '@/utils/fetchAllFilteredBizRows';
 import { getStoredUser } from '@/config/apps';
+import { confirmMoveToRecycleBin } from '@/utils/bizSoftDelete';
+import { useMenuAccess } from '@/contexts/MenuAccessContext';
 import { useListTableConfig } from '@/hooks/useListTableConfig';
+import { useServerListQuery } from '@/hooks/useServerListQuery';
 import { getPageListConfig, setPageSearchFieldKeys } from '@/utils/listUiConfig';
 import dayjs from 'dayjs';
+import type { FieldFilterOp } from '@/utils/fieldFilterOps';
 
 const BIZ_KEY = 'comprehensive-disassembly';
 const PAGE_LIST_KEY = 'production.comprehensive-disassembly';
+const DEFAULT_SORT = { key: 'disassemblyDate', order: 'descend' as const };
 
 const COMP_EXCEL_COLUMNS: ExcelColumn[] = [
   { key: 'entryCode', title: '入场编号' },
@@ -188,8 +197,8 @@ function urlsToFileList(urls: string[] = []): UploadFile[] {
   }));
 }
 
-function fileListToUrls(list: UploadFile[]): string[] {
-  return list.map((f) => f.url || f.thumbUrl || '').filter(Boolean);
+async function fileListToUrls(list: UploadFile[]): Promise<string[]> {
+  return collectUploadImages(list, 9);
 }
 
 function renderNum(val: unknown) {
@@ -319,6 +328,8 @@ function toWeighEntryOption(row: Record<string, unknown>): WeighEntryOption | nu
 
 export default function ComprehensiveDisassembly() {
   const isMobile = useIsMobile();
+  const { canDeleteBiz } = useMenuAccess();
+  const canDelete = canDeleteBiz(BIZ_KEY);
   const [dataSource, setDataSource] = useState<ComprehensiveDisassemblyItem[]>([]);
   const [total, setTotal] = useState(0);
   const [pageNo, setPageNo] = useState(1);
@@ -333,43 +344,64 @@ export default function ComprehensiveDisassembly() {
     const keys = getPageListConfig(PAGE_LIST_KEY).searchFieldKeys || [];
     return Object.fromEntries(keys.map((key) => [key, '']));
   });
+  const [fieldOps, setFieldOps] = useState<Record<string, FieldFilterOp>>({});
+
+  const resetToFirstPage = useCallback(() => setPageNo(1), []);
+  const { onSortChange, listQuery } = useServerListQuery({
+    defaultSort: DEFAULT_SORT,
+    selectedFields,
+    fieldValues,
+    fieldOps,
+    onFiltersChangeResetPage: resetToFirstPage,
+  });
+
   const [reloadKey, setReloadKey] = useState(0);
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [addModalOpen, setAddModalOpen] = useState(false);
+  const [modalMode, setModalMode] = useState<'create' | 'edit' | 'view'>('create');
+  const [formTab, setFormTab] = useState<'info' | 'related'>('info');
   const [editing, setEditing] = useState<ComprehensiveDisassemblyItem | null>(null);
   const [metaTick, setMetaTick] = useState(0);
   const [form] = Form.useForm();
   const [fileList, setFileList] = useState<UploadFile[]>([]);
   const [weighEntryOptions, setWeighEntryOptions] = useState<WeighEntryOption[]>([]);
   const [linkOptionsLoading, setLinkOptionsLoading] = useState(false);
+  const lockUpstream = modalMode !== 'create';
+  const isViewMode = modalMode === 'view';
+  const watchedEntryCode = Form.useWatch('entryCode', form) as string | undefined;
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       setLoading(true);
       try {
+        if (pageNo === 1) {
+          await hydrateLocalBizRowsFromServer<ComprehensiveDisassemblyItem>(BIZ_KEY);
+        }
+        if (cancelled) return;
         const res = await getJdyBusinessData(BIZ_KEY, {
           pageNo,
           pageSize,
           keyword: keyword || undefined,
+        ...listQuery,
         });
         if (cancelled) return;
         const remote = ((res.data?.records || []) as Record<string, unknown>[]).map(mapRow);
+        const localAll = getLocalBizRows<ComprehensiveDisassemblyItem>(BIZ_KEY).map((r) =>
+          mapRow(r as unknown as Record<string, unknown>),
+        );
         const local = keyword
-          ? []
-          : getLocalBizRows<ComprehensiveDisassemblyItem>(BIZ_KEY).map((r) =>
-              mapRow(r as unknown as Record<string, unknown>),
-            );
+          ? localAll.filter((row) => JSON.stringify(row).toLowerCase().includes(keyword.toLowerCase()))
+          : localAll;
+        const idEq = (a: { id?: number | string }, b: { id?: number | string }) =>
+          a.id != null && b.id != null && String(a.id) === String(b.id);
         const merged =
           pageNo === 1
             ? mergeLocalRemoteRows(local, remote)
-            : remote.map((r) => local.find((l) => l.id === r.id) || r);
-        setDataSource(merged);
-        setTotal(
-          (res.data?.total || 0) +
-            (keyword ? 0 : local.filter((l) => !remote.some((r) => r.id === l.id)).length),
-        );
+            : remote.map((r) => local.find((l) => idEq(l, r)) || r);
+        setDataSource(remote);
+        setTotal(res.data?.total || 0);
       } catch {
         if (!cancelled) {
           message.error('综合拆解数据加载失败，请稍后重试');
@@ -383,7 +415,7 @@ export default function ComprehensiveDisassembly() {
     return () => {
       cancelled = true;
     };
-  }, [pageNo, pageSize, keyword, reloadKey]);
+  }, [pageNo, pageSize, keyword, reloadKey, listQuery]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -395,32 +427,43 @@ export default function ComprehensiveDisassembly() {
     return () => clearTimeout(timer);
   }, [searchValue, keyword]);
 
-  const displayData = useMemo(() => {
-    if (selectedFields.length > 0) {
-      return filterBasicRowsByFieldValues(dataSource, fieldValues, selectedFields);
-    }
-    return filterBasicRows(dataSource, searchValue, selectedFields);
-  }, [dataSource, searchValue, selectedFields, fieldValues]);
 
-  const loadWeighEntryOptions = async () => {
+
+  const loadWeighEntryOptions = async (keepCode?: string, keyword?: string) => {
     setLinkOptionsLoading(true);
     try {
+      const keep = (keepCode ?? editing?.entryCode)?.trim() || '';
+      const rows = await loadWeighingSelectableRows({
+        keyword,
+        keepEntryCode: keep,
+        excludeUsedBizKey: BIZ_KEY,
+        extraUsedCodes: dataSource.map((r) => String(r.entryCode || '').trim()).filter(Boolean),
+      });
       const map = new Map<string, WeighEntryOption>();
-      const push = (row: Record<string, unknown>) => {
+      rows.forEach((row) => {
         const opt = toWeighEntryOption(row);
         if (opt) map.set(opt.value, opt);
-      };
-      getLocalBizRows<Record<string, unknown>>('weighing-inspection').forEach(push);
-      const res = await getJdyBusinessData('weighing-inspection', { pageNo: 1, pageSize: 500 });
-      ((res.data?.records || []) as Record<string, unknown>[]).forEach(push);
+      });
       setWeighEntryOptions(Array.from(map.values()));
     } catch {
       message.warning('入场编号加载失败，可手动填写或稍后重试');
-      setWeighEntryOptions([]);
     } finally {
       setLinkOptionsLoading(false);
     }
   };
+
+  const entrySearchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const handleEntrySearch = useCallback(
+    (kw: string) => {
+      if (entrySearchTimer.current) clearTimeout(entrySearchTimer.current);
+      entrySearchTimer.current = setTimeout(() => {
+        void loadWeighEntryOptions(editing?.entryCode, kw.trim() || undefined);
+      }, 300);
+    },
+    // loadWeighEntryOptions 每次渲染新建；仅随编辑编号变化重建搜索防抖
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [editing?.entryCode],
+  );
 
   const entryCodeSelectOptions = useMemo(() => {
     const list = [...weighEntryOptions];
@@ -460,11 +503,32 @@ export default function ComprehensiveDisassembly() {
 
   const closeModal = () => {
     setEditing(null);
+    setModalMode('create');
+    setFormTab('info');
     setAddModalOpen(false);
     setFileList([]);
   };
 
+  const openRecordModal = useCallback(
+    (record: ComprehensiveDisassemblyItem, mode: 'edit' | 'view') => {
+      setModalMode(mode);
+      setFormTab('info');
+      setEditing(record);
+      form.setFieldsValue({
+        ...record,
+        weighDate: record.weighDate ? dayjs(record.weighDate) : undefined,
+        disassemblyDate: record.disassemblyDate ? dayjs(record.disassemblyDate) : undefined,
+      });
+      setFileList(urlsToFileList(record.photos));
+      setAddModalOpen(true);
+      if (mode === 'edit') void loadWeighEntryOptions(record.entryCode);
+    },
+    [form],
+  );
+
   const handleAdd = () => {
+    setModalMode('create');
+    setFormTab('info');
     setEditing(null);
     form.resetFields();
     form.setFieldsValue({
@@ -474,20 +538,18 @@ export default function ComprehensiveDisassembly() {
     });
     setFileList([]);
     setAddModalOpen(true);
-    void loadWeighEntryOptions();
+    void loadWeighEntryOptions('');
   };
 
-  const handleEdit = useCallback((record: ComprehensiveDisassemblyItem) => {
-    setEditing(record);
-    form.setFieldsValue({
-      ...record,
-      weighDate: record.weighDate ? dayjs(record.weighDate) : undefined,
-      disassemblyDate: record.disassemblyDate ? dayjs(record.disassemblyDate) : undefined,
-    });
-    setFileList(urlsToFileList(record.photos));
-    setAddModalOpen(true);
-    void loadWeighEntryOptions();
-  }, [form]);
+  const handleEdit = useCallback(
+    (record: ComprehensiveDisassemblyItem) => openRecordModal(record, 'edit'),
+    [openRecordModal],
+  );
+
+  const handleView = useCallback(
+    (record: ComprehensiveDisassemblyItem) => openRecordModal(record, 'view'),
+    [openRecordModal],
+  );
 
   const defaultColumns: ColumnsType<ComprehensiveDisassemblyItem> = useMemo(
     () => [
@@ -498,7 +560,7 @@ export default function ComprehensiveDisassembly() {
             render: (val: string, record: ComprehensiveDisassemblyItem) => (
               <span
                 style={{ color: '#1890ff', cursor: 'pointer' }}
-                onClick={() => handleEdit(record)}
+                onClick={() => handleView(record)}
               >
                 {val}
               </span>
@@ -509,38 +571,91 @@ export default function ComprehensiveDisassembly() {
       }),
       makeEditColumn<ComprehensiveDisassemblyItem>(handleEdit),
     ],
-    [handleEdit],
+    [handleEdit, handleView],
   );
 
   const {
     columns,
     components: tableComponents,
     scrollX,
+    sticky,
     resetColumnSettings,
+    columnVisibilityButton,
   } = useListTableConfig<ComprehensiveDisassemblyItem>({
     pageKey: PAGE_LIST_KEY,
     defaultColumns,
     minScrollX: 1600,
+    defaultSort: DEFAULT_SORT,
+    onSortChange,
+    headerMenu: {
+      fieldValues,
+      onFieldValuesChange: setFieldValues,
+      selectedFields,
+      onSelectedFieldsChange: (nextKeys) => {
+        setSelectedFields(nextKeys);
+        setFieldOps((prev) => {
+          const keep: Record<string, FieldFilterOp> = {};
+          nextKeys.forEach((k) => {
+            if (prev[k]) keep[k] = prev[k];
+          });
+          return keep;
+        });
+      },
+      fieldOps,
+      onFieldOpsChange: setFieldOps,
+      optionSource: dataSource,
+      excludeKeys: ['action'],
+    },
   });
 
   const handleAddSubmit = async () => {
     try {
+      if (modalMode === 'view') return;
       const values = await form.validateFields();
+      const entryCode = String(
+        (editing ? editing.entryCode : values.entryCode) || editing?.entryCode || '',
+      ).trim();
+      const keep = editing?.entryCode?.trim() || '';
+      const duplicated =
+        !!entryCode &&
+        entryCode !== keep &&
+        (getLocalBizRows<ComprehensiveDisassemblyItem>(BIZ_KEY).some(
+          (r) => String(r.entryCode || '').trim() === entryCode,
+        ) ||
+          dataSource.some((r) => String(r.entryCode || '').trim() === entryCode && r.id !== editing?.id));
+      if (duplicated) {
+        message.warning('该入场编号已添加过综合拆解，请选择其他编号');
+        return;
+      }
       const user = getStoredUser();
       const now = formatBizDateTime();
       const operator = user.nickname || user.username || '系统';
+      // 编辑时过磅带入字段以原单为准，避免 disabled 控件未回传导致冲掉
+      const upstream = editing
+        ? {
+            entryCode: editing.entryCode,
+            weighDate: editing.weighDate,
+            netWeight: editing.netWeight,
+            weighmaster: editing.weighmaster,
+            vehicleModel: editing.vehicleModel,
+          }
+        : {};
       const payload = {
         ...values,
-        entryCode: values.entryCode || editing?.entryCode || `ZH${Date.now()}`,
-        weighDate: values.weighDate?.format?.('YYYY-MM-DD') || values.weighDate || '',
+        ...upstream,
+        entryCode: entryCode || `ZH${Date.now()}`,
+        weighDate: editing
+          ? editing.weighDate
+          : values.weighDate?.format?.('YYYY-MM-DD') || values.weighDate || '',
         disassemblyDate:
           values.disassemblyDate?.format?.('YYYY-MM-DD') || values.disassemblyDate || '',
-        photos: fileListToUrls(fileList),
+        photos: await fileListToUrls(fileList),
         submitter: editing?.submitter || operator,
         submitTime: editing?.submitTime || now,
         updateTime: now,
       };
       const summary = buildChangeSummary(editing, payload);
+      const wasEditing = !!editing;
       let saved: ComprehensiveDisassemblyItem;
       if (editing) {
         saved = upsertLocalBizRow<ComprehensiveDisassemblyItem>(BIZ_KEY, {
@@ -548,10 +663,14 @@ export default function ComprehensiveDisassembly() {
           id: editing.id,
           dataId: editing.dataId,
         });
-        message.success('修改成功');
       } else {
         saved = addLocalBizRow<ComprehensiveDisassemblyItem>(BIZ_KEY, payload);
-        message.success('综合拆解完成，已写入列表');
+      }
+      const synced = await flushBizLocalServerSync(BIZ_KEY, [saved]);
+      if (synced) {
+        message.success(wasEditing ? '修改成功' : '综合拆解完成，已写入列表');
+      } else {
+        message.warning('已写入本机；写入本库失败，其它端暂时看不到（与「同步简道云」无关），请检查网络后重试');
       }
       const recordKey = bizRecordKey(saved);
       if (recordKey) {
@@ -622,11 +741,17 @@ export default function ComprehensiveDisassembly() {
   };
 
   const handleDelete = () => {
-    if (selectedRowKeys.length === 0) {
-      message.warning('请先选择要删除的数据');
-      return;
-    }
-    message.info('简道云同步数据请在简道云中删除');
+    confirmMoveToRecycleBin({
+      bizKey: BIZ_KEY,
+      selectedKeys: selectedRowKeys as Array<string | number>,
+      dataSource,
+      label: '综合拆解',
+      canDelete,
+      onDone: () => {
+        setSelectedRowKeys([]);
+        setReloadKey((k) => k + 1);
+      },
+    });
   };
 
   const moreMenuItems = [
@@ -671,24 +796,32 @@ export default function ComprehensiveDisassembly() {
             <Button icon={<ImportOutlined />} onClick={() => setImportModalOpen(true)}>
               导入
             </Button>
-            <Tooltip title={selectedRowKeys.length ? `导出勾选的 ${selectedRowKeys.length} 条` : '未勾选时导出当前筛选数据'}>
+            <Tooltip title={selectedRowKeys.length ? `导出勾选的 ${selectedRowKeys.length} 条` : '未勾选时导出当前筛选的全部数据'}>
               <Button
                 icon={<ExportOutlined />}
                 onClick={() =>
-                  exportListRows({
-                    allRows: displayData,
+                  void exportListRows({
+                    allRows: dataSource,
                     selectedRowKeys,
                     columns: COMP_EXCEL_COLUMNS,
                     fileName: '综合拆解',
+                    fetchAllRows: () =>
+                      fetchAllFilteredBizRows(
+                        BIZ_KEY,
+                        { keyword: keyword || undefined, ...listQuery },
+                        mapRow,
+                      ),
                   })
                 }
               >
                 {selectedRowKeys.length ? `导出(${selectedRowKeys.length})` : '导出'}
               </Button>
             </Tooltip>
-            <Button icon={<DeleteOutlined />} onClick={handleDelete}>
-              删除
-            </Button>
+            {canDelete ? (
+              <Button icon={<DeleteOutlined />} onClick={handleDelete}>
+                删除
+              </Button>
+            ) : null}
             <Dropdown menu={{ items: moreMenuItems }}>
               <Button>
                 <MoreOutlined />
@@ -714,7 +847,13 @@ export default function ComprehensiveDisassembly() {
             onSelectedFieldsChange={(next) => {
               setSelectedFields(next);
               setPageSearchFieldKeys(PAGE_LIST_KEY, next);
-              setPageNo(1);
+              setFieldOps((prev) => {
+                const keep: Record<string, FieldFilterOp> = {};
+                next.forEach((k) => {
+                  if (prev[k]) keep[k] = prev[k];
+                });
+                return keep;
+              });
             }}
             fieldValues={fieldValues}
             onFieldValuesChange={(next) => {
@@ -726,6 +865,7 @@ export default function ComprehensiveDisassembly() {
             onRefresh={() => setReloadKey((k) => k + 1)}
             refreshLoading={loading}
           />
+            {columnVisibilityButton}
         </div>
 
         <div style={{ background: '#fff', padding: '0 16px' }}>
@@ -733,9 +873,10 @@ export default function ComprehensiveDisassembly() {
             rowKey="id"
             columns={columns}
             components={tableComponents}
-            dataSource={displayData}
+            dataSource={dataSource}
             loading={loading}
             scroll={{ x: scrollX }}
+          sticky={sticky}
             rowSelection={{ selectedRowKeys, onChange: setSelectedRowKeys }}
             pagination={withMobilePagination(isMobile, {
               current: pageNo,
@@ -773,7 +914,7 @@ export default function ComprehensiveDisassembly() {
               }}
             >
               <span style={{ fontSize: 18, fontWeight: 500 }}>
-                {editing ? '编辑综合拆解' : '综合拆解'}
+                {isViewMode ? '查看综合拆解' : editing ? '编辑综合拆解' : '综合拆解'}
               </span>
               <span
                 onClick={closeModal}
@@ -786,12 +927,15 @@ export default function ComprehensiveDisassembly() {
             <Form
               form={form}
               layout="vertical"
-              requiredMark
+              requiredMark={!isViewMode}
               initialValues={{
                 weighmaster: '齐志江',
                 disassembler: defaultDisassembler(),
               }}
             >
+              {(() => {
+                const infoFields = (
+                  <>
               <div
                 style={{
                   display: 'grid',
@@ -803,16 +947,28 @@ export default function ComprehensiveDisassembly() {
                   label={<span style={{ fontWeight: 500 }}>入场编号</span>}
                   name="entryCode"
                   rules={[{ required: true, message: '请选择入场编号' }]}
+                  extra={
+                    lockUpstream
+                      ? '过磅查验带入，不可修改；关联生产请切「关联信息」'
+                      : undefined
+                  }
                 >
                   <Select
-                    placeholder="请选择过磅查验编号"
+                    placeholder="请选择或搜索过磅查验编号"
                     showSearch
-                    allowClear
+                    allowClear={!lockUpstream}
+                    disabled={lockUpstream}
                     loading={linkOptionsLoading}
                     optionFilterProp="label"
+                    filterOption={false}
                     options={entryCodeSelectOptions}
+                    onSearch={handleEntrySearch}
                     onChange={handleEntryCodeChange}
-                    notFoundContent={linkOptionsLoading ? '加载中…' : '暂无过磅查验编号'}
+                    notFoundContent={
+                      linkOptionsLoading
+                        ? '加载中…'
+                        : '暂无可选编号（可输入搜索；已添加过的不可再选）'
+                    }
                   />
                 </Form.Item>
 
@@ -821,7 +977,7 @@ export default function ComprehensiveDisassembly() {
                   name="weighDate"
                   rules={[{ required: true, message: '请选择过磅日期' }]}
                 >
-                  <DatePicker style={{ width: '100%' }} placeholder="选择日期" />
+                  <DatePicker style={{ width: '100%' }} placeholder="选择日期" disabled={lockUpstream} />
                 </Form.Item>
 
                 <Form.Item
@@ -835,6 +991,7 @@ export default function ComprehensiveDisassembly() {
                     min={0}
                     precision={2}
                     step={0.01}
+                    disabled={lockUpstream}
                   />
                 </Form.Item>
 
@@ -843,33 +1000,37 @@ export default function ComprehensiveDisassembly() {
                   name="weighmaster"
                   rules={[{ required: true, message: '请选择司磅员' }]}
                 >
-                  <DictSelect dict="staff" placeholder="请选择司磅员（基础资料）" />
+                  <DictSelect dict="staff" placeholder="请选择司磅员（基础资料）" disabled={lockUpstream} />
                 </Form.Item>
 
                 <Form.Item
                   label={<span style={{ fontWeight: 500 }}>综合拆解日期</span>}
                   name="disassemblyDate"
                 >
-                  <DatePicker style={{ width: '100%' }} placeholder="选择日期" />
+                  <DatePicker style={{ width: '100%' }} placeholder="选择日期" disabled={isViewMode} />
                 </Form.Item>
 
                 <Form.Item
                   label={<span style={{ fontWeight: 500 }}>综合拆解人员</span>}
                   name="disassembler"
                 >
-                  <DictSelect dict="staff" placeholder="请选择拆解人员（基础资料）" />
+                  <DictSelect
+                    dict="staff"
+                    placeholder="请选择拆解人员（基础资料）"
+                    disabled={isViewMode}
+                  />
                 </Form.Item>
 
                 <Form.Item label={<span style={{ fontWeight: 500 }}>车辆型号</span>} name="vehicleModel">
-                  <Input placeholder="请选择" />
+                  <Input placeholder="请选择" disabled={lockUpstream} />
                 </Form.Item>
 
                 <Form.Item label={<span style={{ fontWeight: 500 }}>车辆照片</span>}>
                   <QrPhotoUpload
                     fileList={fileList}
-                    onFiles={setFileList}
+                    onFiles={isViewMode ? () => undefined : setFileList}
                     label="拍照/选图/扫码上传"
-                    active={addModalOpen}
+                    active={addModalOpen && !isViewMode}
                     title="综合拆解照片上传"
                     bizKey="comprehensive-disassembly"
                   />
@@ -883,6 +1044,7 @@ export default function ComprehensiveDisassembly() {
                   min={0}
                   precision={0}
                   step={100}
+                  disabled={isViewMode}
                 />
               </Form.Item>
 
@@ -892,24 +1054,62 @@ export default function ComprehensiveDisassembly() {
                 updateTime={formMeta.updateTime}
               />
 
-              <Form.Item style={{ marginBottom: 0, marginTop: 8 }}>
-                <Button
-                  type="primary"
-                  size="large"
-                  onClick={handleAddSubmit}
-                  style={{
-                    background: '#52c41a',
-                    borderColor: '#52c41a',
-                    color: '#fff',
-                    width: 160,
-                    height: 48,
-                    fontSize: 16,
-                    borderRadius: 8,
-                  }}
-                >
-                  综合拆解完成
-                </Button>
-              </Form.Item>
+              {!isViewMode ? (
+                <Form.Item style={{ marginBottom: 0, marginTop: 8 }}>
+                  <Button
+                    type="primary"
+                    size="large"
+                    onClick={handleAddSubmit}
+                    style={{
+                      background: '#52c41a',
+                      borderColor: '#52c41a',
+                      color: '#fff',
+                      width: 160,
+                      height: 48,
+                      fontSize: 16,
+                      borderRadius: 8,
+                    }}
+                  >
+                    综合拆解完成
+                  </Button>
+                </Form.Item>
+              ) : (
+                <Form.Item style={{ marginBottom: 16, marginTop: 8 }}>
+                  <Space>
+                    <Button type="primary" onClick={() => openRecordModal(editing!, 'edit')}>
+                      去编辑
+                    </Button>
+                    <Button onClick={closeModal}>关闭</Button>
+                  </Space>
+                </Form.Item>
+              )}
+                  </>
+                );
+
+                if (!lockUpstream) return infoFields;
+
+                return (
+                  <Tabs
+                    activeKey={formTab}
+                    onChange={(k) => setFormTab(k as 'info' | 'related')}
+                    items={[
+                      { key: 'info', label: '综合拆解信息', children: infoFields },
+                      {
+                        key: 'related',
+                        label: '关联信息',
+                        children: (
+                          <div style={{ paddingBottom: 16 }}>
+                            <EntryRelatedProductionView
+                              entryCode={watchedEntryCode || editing?.entryCode}
+                              excludeBizKey={BIZ_KEY}
+                            />
+                          </div>
+                        ),
+                      },
+                    ]}
+                  />
+                );
+              })()}
             </Form>
           </div>
 

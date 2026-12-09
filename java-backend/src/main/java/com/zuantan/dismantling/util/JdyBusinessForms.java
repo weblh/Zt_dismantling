@@ -34,6 +34,7 @@ public final class JdyBusinessForms {
         entries.put("receipt", "662dc1c2e0555ac4e79278c3");
         entries.put("weighing-inspection", "662dc4486b4c3bc965464bae");
         entries.put("inspection-photo", "663b1e88ba845cf48827ee01");
+        entries.put("vehicle-photo", "663b2edc056afeba75ade772");
         entries.put("scrapped-vehicle", "662dc901bcd3aaaab61ba2c5");
         entries.put("pick-top-photo", "662df863bf6b4a2bd11c9bc1");
         entries.put("disassembly", "662df865bf6b4a2bd11c9d6e");
@@ -63,6 +64,7 @@ public final class JdyBusinessForms {
         maps.put("receipt", receiptFields());
         maps.put("weighing-inspection", weighingInspectionFields());
         maps.put("inspection-photo", inspectionPhotoFields());
+        maps.put("vehicle-photo", vehiclePhotoFields());
         maps.put("scrapped-vehicle", scrappedVehicleFields());
         maps.put("pick-top-photo", pickTopPhotoFields());
         maps.put("disassembly", disassemblyFields());
@@ -196,6 +198,14 @@ public final class JdyBusinessForms {
         Map<String, String> m = new LinkedHashMap<>();
         m.put("入场编号", "entryCode");
         m.put("车牌号", "plateNumber");
+        m.put("图片", "images");
+        return withSys(m);
+    }
+
+    /** 异地车回车照片：简道云仅「日期时间」「图片」；车牌号/备注为本端扩展字段 */
+    private static Map<String, String> vehiclePhotoFields() {
+        Map<String, String> m = new LinkedHashMap<>();
+        m.put("日期时间", "photoDate");
         m.put("图片", "images");
         return withSys(m);
     }
@@ -442,6 +452,7 @@ public final class JdyBusinessForms {
         m.put("皮重", "tareWeight");
         m.put("净重", "netWeight");
         m.put("合同编号", "contractNo");
+        m.put("合同号", "contractNo");
         m.put("单价 (RMB/吨不含税)", "unitPrice");
         m.put("单价", "unitPrice");
         m.put("总价 （含税）", "totalPrice");
@@ -452,6 +463,7 @@ public final class JdyBusinessForms {
         m.put("回款情况", "paymentStatus");
         m.put("出库吨重", "outWeight");
         m.put("实际到账金额", "actualAmount");
+        m.put("时间到账金额", "actualAmount");
         m.put("情况说明", "remark");
         // 简道云英文/控件名兜底（widget_schema 未刷新时直接从 raw_data 取值）
         m.put("number", "code");
@@ -494,8 +506,10 @@ public final class JdyBusinessForms {
         m.put("型号", "model");
         m.put("毛重", "grossWeight");
         m.put("皮重", "tareWeight");
+        m.put("扣重", "deductWeight");
         m.put("净重", "netWeight");
         m.put("合同编号", "contractNo");
+        m.put("合同号", "contractNo");
         m.put("单价 (RMB/吨含税)", "unitPrice");
         m.put("单价 (RMB/吨不含税)", "unitPrice");
         m.put("单价", "unitPrice");
@@ -527,6 +541,7 @@ public final class JdyBusinessForms {
         m.put("_widget_1721894434076", "model");
         m.put("gross_weight", "grossWeight");
         m.put("tare_weight", "tareWeight");
+        m.put("deduct_weight", "deductWeight");
         m.put("net_weight", "netWeight");
         m.put("contract_number", "contractNo");
         m.put("unit_price", "unitPrice");
@@ -557,6 +572,7 @@ public final class JdyBusinessForms {
         m.put("皮重", "tareWeight");
         m.put("净重", "netWeight");
         m.put("合同编号", "contractNo");
+        m.put("合同号", "contractNo");
         m.put("单价 (RMB/吨不含税)", "unitPrice");
         m.put("单价", "unitPrice");
         m.put("总价 （含税）", "totalPrice");
@@ -567,6 +583,7 @@ public final class JdyBusinessForms {
         m.put("回款情况", "paymentStatus");
         m.put("出库吨重", "outWeight");
         m.put("实际到账金额", "actualAmount");
+        m.put("时间到账金额", "actualAmount");
         m.put("情况说明", "remark");
         // 简道云控件名兜底（API 实测：entry 67b585f3e7521f1d18cd0cf2）
         m.put("number", "code");
@@ -609,6 +626,7 @@ public final class JdyBusinessForms {
         m.put("皮重", "tareWeight");
         m.put("净重", "netWeight");
         m.put("合同编号", "contractNo");
+        m.put("合同号", "contractNo");
         m.put("单价 (RMB/吨不含税)", "unitPrice");
         m.put("单价", "unitPrice");
         m.put("总价 （不含税）", "totalPrice");
@@ -620,6 +638,7 @@ public final class JdyBusinessForms {
         m.put("回款情况", "paymentStatus");
         m.put("出库吨重", "outWeight");
         m.put("实际到账金额", "actualAmount");
+        m.put("时间到账金额", "actualAmount");
         m.put("情况说明", "remark");
         m.put("图片", "image");
         m.put("附件", "attachment");

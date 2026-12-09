@@ -1,10 +1,10 @@
 import { Button, Pagination, Spin, Tag, message } from 'antd';
-import { SyncOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import { syncJdyFinishedProductApproval } from '@/api/jdy';
 import H5ListCard from '@app/components/H5ListCard';
 import H5ListToolbar from '@app/components/H5ListToolbar';
 import { fmtNum, statusTag, useH5BizList } from '@app/hooks/useH5BizList';
+import { buildH5BizMoreItems } from '@app/utils/h5BizOps';
 import { h5OpenDetail } from '@app/utils/h5Nav';
 
 type Item = {
@@ -72,27 +72,17 @@ export default function H5FinishedProductApprovalPage() {
 
   return (
     <div className="h5-page">
-      <div className="h5-tip">成品销售审批：手机可查、可同步、可看流程图。完整填报请用电脑端。</div>
+      <div className="h5-tip">成品销售审批与电脑端共用同一数据。手机可查、可看流程；「同步」仅拉取简道云；完整填报请用电脑端。</div>
       <H5ListToolbar
         placeholder="搜索编号 / 车号 / 品名"
         searchValue={list.searchValue}
         onSearchValueChange={list.setSearchValue}
         onSearch={list.handleSearch}
         onFilterClick={() => message.info('请用搜索框按关键字筛选')}
-        moreItems={[
-          {
-            key: 'sync',
-            icon: <SyncOutlined spin={list.syncing} />,
-            label: '同步',
-            onClick: () => void list.handleSync('auto'),
-          },
-          {
-            key: 'full',
-            icon: <SyncOutlined spin={list.syncing} />,
-            label: '重新同步所有',
-            onClick: () => void list.handleSync('full'),
-          },
-        ]}
+        moreItems={buildH5BizMoreItems({
+          syncing: list.syncing,
+          onSync: list.handleSync,
+        })}
         onRefresh={list.reload}
         refreshLoading={list.loading}
       />

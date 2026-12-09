@@ -1,10 +1,10 @@
 import { Button, Pagination, Spin, Tag, message } from 'antd';
-import { SyncOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import { syncJdyPartApproval } from '@/api/jdy';
 import H5ListCard from '@app/components/H5ListCard';
 import H5ListToolbar from '@app/components/H5ListToolbar';
 import { fmtNum, statusTag, useH5BizList } from '@app/hooks/useH5BizList';
+import { buildH5BizMoreItems } from '@app/utils/h5BizOps';
 import { h5OpenDetail } from '@app/utils/h5Nav';
 
 type Item = {
@@ -28,6 +28,15 @@ type Item = {
   [key: string]: unknown;
 };
 
+function normalizeProcessStatus(raw: unknown): string {
+  const text = String(raw ?? '').trim();
+  if (!text) return '审批中';
+  if (text === 'completed' || text === '已完成' || text === '流转完成') return '已通过';
+  if (text === 'rejected') return '已驳回';
+  if (text === 'processing' || text === '进行中') return '审批中';
+  return text;
+}
+
 function mapRow(r: Record<string, unknown>): Item {
   const key = String(r.id ?? r.dataId ?? r.key ?? '');
   return {
@@ -44,7 +53,7 @@ function mapRow(r: Record<string, unknown>): Item {
     model: String(r.model || ''),
     netWeight: (r.netWeight as number | string) ?? '',
     totalPrice: (r.totalPrice as number | string) ?? '',
-    processStatus: String(r.processStatus || ''),
+    processStatus: normalizeProcessStatus(r.processStatus),
     currentNode: String(r.currentNode || ''),
     updateTime: String(r.updateTime || ''),
     submitTime: String(r.submitTime || ''),
@@ -54,8 +63,7 @@ function mapRow(r: Record<string, unknown>): Item {
 function processTag(status: string) {
   if (status === '已通过' || status === '已完成') return statusTag(status, 'success');
   if (status === '已驳回') return statusTag(status, 'danger');
-  if (status) return statusTag(status, 'info');
-  return null;
+  return statusTag(status || '审批中', 'info');
 }
 
 const BIZ = '/sales/part-approval';
@@ -71,27 +79,17 @@ export default function H5PartApprovalPage() {
 
   return (
     <div className="h5-page">
-      <div className="h5-tip">配件销售审批：手机可查、可同步、可看流程图。完整填报请用电脑端。</div>
+      <div className="h5-tip">配件销售审批与电脑端共用同一数据。手机可查、可看流程；「同步」仅拉取简道云；完整填报请用电脑端。</div>
       <H5ListToolbar
         placeholder="搜索编号 / 车号 / 品名"
         searchValue={list.searchValue}
         onSearchValueChange={list.setSearchValue}
         onSearch={list.handleSearch}
         onFilterClick={() => message.info('请用搜索框按关键字筛选')}
-        moreItems={[
-          {
-            key: 'sync',
-            icon: <SyncOutlined spin={list.syncing} />,
-            label: '同步',
-            onClick: () => void list.handleSync('auto'),
-          },
-          {
-            key: 'full',
-            icon: <SyncOutlined spin={list.syncing} />,
-            label: '重新同步所有',
-            onClick: () => void list.handleSync('full'),
-          },
-        ]}
+        moreItems={buildH5BizMoreItems({
+          syncing: list.syncing,
+          onSync: list.handleSync,
+        })}
         onRefresh={list.reload}
         refreshLoading={list.loading}
       />
@@ -117,6 +115,7 @@ export default function H5PartApprovalPage() {
                 </>
               }
               fields={[
+                { label: '流程状态', value: item.processStatus || '审批中' },
                 { label: '出货日期', value: item.deliveryDate || '—' },
                 { label: '车号', value: item.carNo || '—' },
                 { label: '收货单位', value: item.receiver || '—' },

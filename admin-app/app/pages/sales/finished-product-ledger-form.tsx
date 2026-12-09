@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
-import { DatePicker, Form, Input, InputNumber, Select, message } from 'antd';
+import { DatePicker, Form, Input, InputNumber, message } from 'antd';
 import dayjs from 'dayjs';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { appendBizDataLog } from '@/api/bizRecordMeta';
+import MobileSearchSelect from '@/components/MobileSearchSelect';
 import { getStoredUser } from '@/config/apps';
 import {
   addLocalBizRow,
+  flushBizLocalServerSync,
   formatBizDateTime,
   getLocalBizRows,
   upsertLocalBizRow,
@@ -95,10 +97,14 @@ export default function H5FinishedProductLedgerFormPage() {
       let saved: Item;
       if (editing) {
         saved = upsertLocalBizRow<Item>(BIZ_KEY, { ...editing, ...payload });
-        message.success('修改成功');
       } else {
         saved = addLocalBizRow<Item>(BIZ_KEY, payload as Item);
-        message.success('添加成功');
+      }
+      const synced = await flushBizLocalServerSync(BIZ_KEY, [saved]);
+      if (synced) {
+        message.success(editing ? '修改成功' : '添加成功');
+      } else {
+        message.warning('已保存在本机，但同步服务器失败，其他端暂时看不到，请检查网络后重试');
       }
       void appendBizDataLog(BIZ_KEY, saved.dataId || String(saved.id), {
         action: editing ? '更新' : '创建',
@@ -144,7 +150,7 @@ export default function H5FinishedProductLedgerFormPage() {
           <InputNumber style={{ width: '100%' }} min={0} step={0.01} />
         </Form.Item>
         <Form.Item name="paymentStatus" label="付款状态">
-          <Select
+          <MobileSearchSelect
             options={[
               { value: '未付款', label: '未付款' },
               { value: '已付款', label: '已付款' },

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { DatePicker, Select } from 'antd';
+import { DatePicker } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
 import type { Dayjs } from 'dayjs';
+import { useLocation } from 'react-router-dom';
 import {
   getDigitalDashboard,
   type DashboardKpiCard,
@@ -11,7 +12,9 @@ import {
   type SourcePeriodStats,
   type StaffRankingItem,
 } from '@/api/dashboard';
+import MobileSearchSelect from '@/components/MobileSearchSelect';
 import SourceBreakdownModal from '@/components/SourceBreakdownModal';
+import { isBargainApp } from '@/config/apps';
 import {
   DASHBOARD_DATE_PRESET_OPTIONS,
   periodCompareLabels,
@@ -21,22 +24,22 @@ import {
 import './mobile-screen.css';
 
 const emptyKpi: DashboardKpiCard[] = [
-  { title: '入库车辆', value: 0, unit: '辆', sub: '', color: '#4ea1e8' },
-  { title: '收货车辆', value: 0, unit: '辆', sub: '', color: '#6ec6ff' },
-  { title: '拆解车辆', value: 0, unit: '辆', sub: '', color: '#9ec0e6' },
-  { title: '销售金额', value: 0, unit: '万元', sub: '', color: '#4caf82' },
-  { title: '放油', value: 0, unit: '辆', sub: '', color: '#4ea1e8' },
-  { title: '拆解', value: 0, unit: '辆', sub: '', color: '#6ec6ff' },
-  { title: '综合拆解', value: 0, unit: '辆', sub: '', color: '#9ec0e6' },
+  { title: '收货车辆', value: 0, unit: '辆', sub: '', color: '#ffffff' },
+  { title: '入库车辆', value: 0, unit: '辆', sub: '', color: '#7ec8ff' },
+  { title: '拆解车辆', value: 0, unit: '辆', sub: '', color: '#c5e3f6' },
+  { title: '销售金额', value: 0, unit: '万元', sub: '', color: '#ffd666' },
+  { title: '放油', value: 0, unit: '辆', sub: '', color: '#ffffff' },
+  { title: '拆解', value: 0, unit: '辆', sub: '', color: '#7ec8ff' },
+  { title: '综合拆解', value: 0, unit: '辆', sub: '', color: '#c5e3f6' },
 ];
 
-const KPI_ORDER = ['入库车辆', '收货车辆', '拆解车辆', '销售金额', '放油', '拆解', '综合拆解'];
+const KPI_ORDER = ['收货车辆', '入库车辆', '拆解车辆', '销售金额', '放油', '拆解', '综合拆解'];
 const KPI_ALIASES: Record<string, string[]> = {
   放油: ['放油', '月度放油', '累计放油'],
   拆解: ['拆解', '月度拆解', '累计拆解'],
   综合拆解: ['综合拆解', '月度综合拆解', '累计综合拆解'],
 };
-const KPI_COLORS = ['#4ea1e8', '#6ec6ff', '#9ec0e6', '#4caf82', '#4ea1e8', '#6ec6ff', '#9ec0e6'];
+const KPI_COLORS = ['#ffffff', '#7ec8ff', '#c5e3f6', '#ffd666', '#ffffff', '#7ec8ff', '#c5e3f6'];
 
 function mergeKpi(data: DashboardKpiCard[] | undefined) {
   const filtered = (data || []).filter((item) => item?.title && !String(item.title).includes('库存总价'));
@@ -61,6 +64,14 @@ function fmtKpi(v: number) {
 
 /** 手机端经营大屏（独立布局，不复用 PC 大屏 DOM） */
 export default function MobileScreen() {
+  const location = useLocation();
+  const dashboardSource = useMemo<'all' | 'receipt' | 'pricing'>(() => {
+    if (isBargainApp()) return 'pricing';
+    const path = location.pathname.replace(/\/+$/, '');
+    if (path.endsWith('/home/receipt') || path.endsWith('/H5/home/receipt')) return 'receipt';
+    return 'all';
+  }, [location.pathname]);
+  const isReceiptOnly = dashboardSource === 'receipt';
   const [datePreset, setDatePreset] = useState<DateRangePreset>('thisYear');
   const [customRange, setCustomRange] = useState<[Dayjs, Dayjs] | null>(null);
   const [rangeLabel, setRangeLabel] = useState('今年');
@@ -95,6 +106,7 @@ export default function MobileScreen() {
   });
   const [sourcePeriodStats, setSourcePeriodStats] = useState<SourcePeriodStats | null>(null);
   const [staffRanking, setStaffRanking] = useState<StaffRankingItem[]>([]);
+  const [salespersonRanking, setSalespersonRanking] = useState<StaffRankingItem[]>([]);
   const [breakdown, setBreakdown] = useState<{
     title: string;
     total: number;
@@ -112,6 +124,7 @@ export default function MobileScreen() {
       const res = await getDigitalDashboard({
         startDate: range.start,
         endDate: range.end,
+        source: dashboardSource,
       });
       const data = res.data;
       setKpiCards(mergeKpi(data.kpiCards));
@@ -146,14 +159,23 @@ export default function MobileScreen() {
             ? data.staffRankingYear
             : data.staffRanking || [];
       setStaffRanking(ranking.slice(0, 5));
+      const salesRanking =
+        data.salespersonRankingMonth?.length
+          ? data.salespersonRankingMonth
+          : data.salespersonRankingYear?.length
+            ? data.salespersonRankingYear
+            : data.salespersonRanking || [];
+      setSalespersonRanking(salesRanking.slice(0, 5));
       setLastUpdated(new Date());
     } catch {
       setKpiCards(emptyKpi);
+      setStaffRanking([]);
+      setSalespersonRanking([]);
       setLastUpdated(new Date());
     } finally {
       setLoading(false);
     }
-  }, [datePreset, customRange]);
+  }, [datePreset, customRange, dashboardSource]);
 
   useEffect(() => {
     load();
@@ -187,20 +209,24 @@ export default function MobileScreen() {
       <header className="m-screen__hero">
         <div className="m-screen__glow" aria-hidden />
         <div className="m-screen__brand">
-          <div className="m-screen__mark" aria-hidden />
+          <img className="m-screen__mark" src="/brand-logo.png" alt="" width={34} height={34} />
           <div>
-            <strong>华成攒碳</strong>
-            <em>经营可视大屏</em>
+            <strong>
+              {isBargainApp() ? '议价数据大屏' : isReceiptOnly ? '收车数据大屏' : '华成攒碳'}
+            </strong>
+            <em>
+              {isBargainApp() || isReceiptOnly ? '本端经营数据' : '经营可视大屏'}
+            </em>
           </div>
         </div>
         <div className="m-screen__toolbar">
-          <Select
+          <MobileSearchSelect
             value={datePreset}
-            onChange={(v: DateRangePreset) => setDatePreset(v)}
+            onChange={(v) => setDatePreset((v as DateRangePreset) || 'thisYear')}
             options={DASHBOARD_DATE_PRESET_OPTIONS}
-            size="small"
+            allowClear={false}
             className="m-screen__select"
-            popupMatchSelectWidth={false}
+            title="选择时间范围"
           />
           {datePreset === 'custom' && (
             <DatePicker.RangePicker
@@ -278,11 +304,14 @@ export default function MobileScreen() {
       </section>
 
       <section className="m-screen__sources">
-        {(
-          [
-            { key: 'receipt' as const, title: '收车系统' },
-            { key: 'pricing' as const, title: '议价系统' },
-          ] as const
+        {(isBargainApp()
+          ? ([{ key: 'pricing' as const, title: '议价系统' }] as const)
+          : isReceiptOnly
+            ? ([{ key: 'receipt' as const, title: '收车系统' }] as const)
+            : ([
+                { key: 'receipt' as const, title: '收车系统' },
+                { key: 'pricing' as const, title: '议价系统' },
+              ] as const)
         ).map((src) => {
           const receipt = sourcePeriodStats?.receipt?.[src.key];
           const inbound = sourcePeriodStats?.inbound?.[src.key];
@@ -371,7 +400,37 @@ export default function MobileScreen() {
 
       <section className="m-screen__panel">
         <div className="m-screen__panel-title">
-          <span>业务员排行</span>
+          <span>业务员收车排行</span>
+          <em>TOP {salespersonRanking.length || 5}</em>
+        </div>
+        {salespersonRanking.length === 0 ? (
+          <div className="m-screen__empty">暂无排行数据</div>
+        ) : (
+          <ol className="m-screen__rank">
+            {salespersonRanking.map((item, idx) => {
+              const max = Math.max(...salespersonRanking.map((r) => Number(r.monthly) || 0), 1);
+              const count = Number(item.monthly) || 0;
+              const pct = Math.round((count / max) * 100);
+              return (
+                <li key={`sp-${item.name}-${idx}`}>
+                  <div className="m-screen__rank-row">
+                    <span className={`m-screen__badge${idx < 3 ? ' is-top' : ''}`}>{idx + 1}</span>
+                    <span className="name">{item.name || '-'}</span>
+                    <span className="amt">{count.toLocaleString()} 辆</span>
+                  </div>
+                  <div className="m-screen__bar">
+                    <i style={{ width: `${pct}%` }} />
+                  </div>
+                </li>
+              );
+            })}
+          </ol>
+        )}
+      </section>
+
+      <section className="m-screen__panel">
+        <div className="m-screen__panel-title">
+          <span>拆解人员排行</span>
           <em>TOP {staffRanking.length || 5}</em>
         </div>
         {staffRanking.length === 0 ? (
@@ -383,7 +442,7 @@ export default function MobileScreen() {
               const count = Number(item.monthly) || 0;
               const pct = Math.round((count / max) * 100);
               return (
-                <li key={`${item.name}-${idx}`}>
+                <li key={`st-${item.name}-${idx}`}>
                   <div className="m-screen__rank-row">
                     <span className={`m-screen__badge${idx < 3 ? ' is-top' : ''}`}>{idx + 1}</span>
                     <span className="name">{item.name || '-'}</span>

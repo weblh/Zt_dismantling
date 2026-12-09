@@ -1,4 +1,4 @@
-﻿import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Card,
   Table,
@@ -26,10 +26,7 @@ import {
 } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
-import BasicFuzzyFilter, {
-  filterBasicRows,
-  filterBasicRowsByFieldValues,
-} from '@/components/BasicFuzzyFilter';
+import BasicFuzzyFilter from '@/components/BasicFuzzyFilter';
 import BizRecordSidePanel from '@/components/BizRecordSidePanel';
 import BizFormMetaFooter, { bizRecordKey } from '@/components/BizFormMetaFooter';
 import { appendBizDataLog } from '@/api/bizRecordMeta';
@@ -43,20 +40,28 @@ import BizExcelImportModal from '@/components/BizExcelImportModal';
 import {
   type ExcelColumn,
   type ImportMode,
-  exportRowsToExcel,
+  exportListRows,
   mergeImportedRows,
 } from '@/utils/excelIo';
+import { fetchAllFilteredBizRows } from '@/utils/fetchAllFilteredBizRows';
+import { loadWeighingSelectableRows } from '@/utils/loadWeighingSelectable';
 import {
   addLocalBizRow,
+  flushBizLocalServerSync,
   formatBizDateTime,
   getLocalBizRows,
+  hydrateLocalBizRowsFromServer,
   mergeLocalRemoteRows,
   setLocalBizRows,
   upsertLocalBizRow,
 } from '@/utils/localBizStore';
 import { getStoredUser } from '@/config/apps';
+import { confirmMoveToRecycleBin } from '@/utils/bizSoftDelete';
+import { useMenuAccess } from '@/contexts/MenuAccessContext';
 import { useListTableConfig } from '@/hooks/useListTableConfig';
+import { useServerListQuery } from '@/hooks/useServerListQuery';
 import { getPageListConfig, setPageSearchFieldKeys } from '@/utils/listUiConfig';
+import type { FieldFilterOp } from '@/utils/fieldFilterOps';
 
 const BIZ_KEY = 'scrapped-vehicle';
 const PAGE_LIST_KEY = 'production.scrapped-vehicle';
@@ -317,6 +322,8 @@ function mapRemoteRow(row: Record<string, unknown>): ScrappedVehicleItem {
 
 export default function ScrappedVehicle() {
   const isMobile = useIsMobile();
+  const { canDeleteBiz } = useMenuAccess();
+  const canDelete = canDeleteBiz(BIZ_KEY);
   const [dataSource, setDataSource] = useState<ScrappedVehicleItem[]>([]);
   const [total, setTotal] = useState(0);
   const [pageNo, setPageNo] = useState(1);
@@ -331,6 +338,16 @@ export default function ScrappedVehicle() {
     const keys = getPageListConfig(PAGE_LIST_KEY).searchFieldKeys || [];
     return Object.fromEntries(keys.map((key) => [key, '']));
   });
+  const [fieldOps, setFieldOps] = useState<Record<string, FieldFilterOp>>({});
+
+  const resetToFirstPage = useCallback(() => setPageNo(1), []);
+  const { onSortChange, listQuery } = useServerListQuery({
+    selectedFields,
+    fieldValues,
+    fieldOps,
+    onFiltersChangeResetPage: resetToFirstPage,
+  });
+
   const [reloadKey, setReloadKey] = useState(0);
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const [importModalOpen, setImportModalOpen] = useState(false);
@@ -347,10 +364,16 @@ export default function ScrappedVehicle() {
     (async () => {
       setLoading(true);
       try {
+        // 本地新增在 biz_local_store，先拉回再合并，否则别的账号看不到
+        if (pageNo === 1) {
+          await hydrateLocalBizRowsFromServer<ScrappedVehicleItem>(BIZ_KEY);
+        }
+        if (cancelled) return;
         const res = await getJdyBusinessData('scrapped-vehicle', {
           pageNo,
           pageSize,
           keyword: keyword || undefined,
+        ...listQuery,
         });
         if (cancelled) return;
         const remote = ((res.data?.records || []) as Record<string, unknown>[]).map(mapRemoteRow);
@@ -361,11 +384,8 @@ export default function ScrappedVehicle() {
           pageNo === 1
             ? mergeLocalRemoteRows(local, remote)
             : remote.map((r) => local.find((l) => l.id === r.id) || r);
-        setDataSource(merged);
-        setTotal(
-          (res.data?.total || 0) +
-            (keyword ? 0 : local.filter((l) => !remote.some((r) => r.id === l.id)).length),
-        );
+        setDataSource(remote);
+        setTotal(res.data?.total || 0);
       } catch {
         if (!cancelled) {
           message.error('报废车入库加载失败，请稍后重试');
@@ -379,7 +399,7 @@ export default function ScrappedVehicle() {
     return () => {
       cancelled = true;
     };
-  }, [pageNo, pageSize, keyword, reloadKey]);
+  }, [pageNo, pageSize, keyword, reloadKey, listQuery]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -391,35 +411,32 @@ export default function ScrappedVehicle() {
     return () => clearTimeout(timer);
   }, [searchValue, keyword]);
 
-  const displayData = useMemo(() => {
-    if (selectedFields.length > 0) {
-      return filterBasicRowsByFieldValues(dataSource, fieldValues, selectedFields);
-    }
-    return filterBasicRows(dataSource, searchValue, selectedFields);
-  }, [dataSource, searchValue, selectedFields, fieldValues]);
 
-  const loadInspectionOptions = async () => {
+
+  const loadInspectionOptions = async (keyword?: string) => {
     setInspectionOptionsLoading(true);
     try {
+      const rows = await loadWeighingSelectableRows({ keyword });
       const map = new Map<string, WeighInspectionOption>();
-      const push = (row: Record<string, unknown>) => {
+      rows.forEach((row) => {
         const opt = toWeighInspectionOption(row);
         if (opt) map.set(opt.value, opt);
-      };
-      getLocalBizRows<Record<string, unknown>>('weighing-inspection').forEach(push);
-      const res = await getJdyBusinessData('weighing-inspection', {
-        pageNo: 1,
-        pageSize: 500,
       });
-      ((res.data?.records || []) as Record<string, unknown>[]).forEach(push);
       setInspectionOptions(Array.from(map.values()));
     } catch {
       message.warning('过磅查验编号加载失败，可手动填写或稍后重试');
-      setInspectionOptions([]);
     } finally {
       setInspectionOptionsLoading(false);
     }
   };
+
+  const entrySearchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const handleEntrySearch = useCallback((kw: string) => {
+    if (entrySearchTimer.current) clearTimeout(entrySearchTimer.current);
+    entrySearchTimer.current = setTimeout(() => {
+      void loadInspectionOptions(kw.trim() || undefined);
+    }, 300);
+  }, []);
 
   const entryCodeSelectOptions = useMemo(() => {
     const list = [...inspectionOptions];
@@ -524,11 +541,33 @@ export default function ScrappedVehicle() {
     columns,
     components: tableComponents,
     scrollX,
+    sticky,
     resetColumnSettings,
+    columnVisibilityButton,
   } = useListTableConfig<ScrappedVehicleItem>({
     pageKey: PAGE_LIST_KEY,
     defaultColumns,
     minScrollX: 2800,
+    onSortChange,
+    headerMenu: {
+      fieldValues,
+      onFieldValuesChange: setFieldValues,
+      selectedFields,
+      onSelectedFieldsChange: (nextKeys) => {
+        setSelectedFields(nextKeys);
+        setFieldOps((prev) => {
+          const keep: Record<string, FieldFilterOp> = {};
+          nextKeys.forEach((k) => {
+            if (prev[k]) keep[k] = prev[k];
+          });
+          return keep;
+        });
+      },
+      fieldOps,
+      onFieldOpsChange: setFieldOps,
+      optionSource: dataSource,
+      excludeKeys: ['action'],
+    },
   });
 
   const handleAddSubmit = async () => {
@@ -564,6 +603,7 @@ export default function ScrappedVehicle() {
         updateTime: now,
       };
       const summary = buildChangeSummary(editing, payload);
+      const wasEditing = !!editing;
       let saved: ScrappedVehicleItem;
       if (editing) {
         saved = upsertLocalBizRow<ScrappedVehicleItem>('scrapped-vehicle', {
@@ -571,10 +611,14 @@ export default function ScrappedVehicle() {
           id: editing.id,
           dataId: editing.dataId,
         });
-        message.success('修改成功');
       } else {
         saved = addLocalBizRow<ScrappedVehicleItem>('scrapped-vehicle', payload);
-        message.success('入库完成，已写入列表（本地）');
+      }
+      const synced = await flushBizLocalServerSync(BIZ_KEY, [saved]);
+      if (synced) {
+        message.success(wasEditing ? '修改成功' : '入库完成，已写入列表');
+      } else {
+        message.warning('已写入本机；写入本库失败，其它端暂时看不到（与「同步简道云」无关），请检查网络后重试');
       }
       const recordKey = bizRecordKey(saved);
       if (recordKey) {
@@ -601,33 +645,21 @@ export default function ScrappedVehicle() {
 
   const handleImport = () => setImportModalOpen(true);
 
-  const handleExport = () => {
+  const handleExport = async () => {
     setExporting(true);
     try {
-      let rows: ScrappedVehicleItem[];
-      let selectedOnly = false;
-      if (selectedRowKeys.length > 0) {
-        const keySet = new Set(selectedRowKeys.map(String));
-        rows = displayData.filter((r) => keySet.has(String(r.id)));
-        selectedOnly = true;
-        if (!rows.length) {
-          message.warning('勾选的数据不在当前列表中，请重新勾选');
-          return;
-        }
-      } else {
-        rows = displayData;
-        if (!rows.length) {
-          message.warning('没有可导出的数据');
-          return;
-        }
-      }
-      const stamp = dayjs().format('YYYYMMDD-HHmmss');
-      exportRowsToExcel(
-        rows as unknown as Record<string, unknown>[],
-        SCRAPPED_EXCEL_COLUMNS,
-        `报废车入库-${stamp}`,
-      );
-      message.success(selectedOnly ? `已导出勾选 ${rows.length} 条` : `已导出 ${rows.length} 条`);
+      await exportListRows({
+        allRows: dataSource,
+        selectedRowKeys,
+        columns: SCRAPPED_EXCEL_COLUMNS,
+        fileName: '报废车入库',
+        fetchAllRows: () =>
+          fetchAllFilteredBizRows(
+            BIZ_KEY,
+            { keyword: keyword || undefined, ...listQuery },
+            mapRemoteRow,
+          ),
+      });
     } finally {
       setExporting(false);
     }
@@ -688,11 +720,17 @@ export default function ScrappedVehicle() {
   };
 
   const handleDelete = () => {
-    if (selectedRowKeys.length === 0) {
-      message.warning('请先选择要删除的数据');
-      return;
-    }
-    message.info('简道云同步数据请在简道云中删除');
+    confirmMoveToRecycleBin({
+      bizKey: BIZ_KEY,
+      selectedKeys: selectedRowKeys as Array<string | number>,
+      dataSource,
+      label: '报废车入库',
+      canDelete,
+      onDone: () => {
+        setSelectedRowKeys([]);
+        setReloadKey((k) => k + 1);
+      },
+    });
   };
 
   const moreMenuItems = [
@@ -733,12 +771,14 @@ export default function ScrappedVehicle() {
               }}
             />
             <Button icon={<ImportOutlined />} onClick={handleImport}>导入</Button>
-            <Tooltip title="有勾选导出勾选，否则导出当前筛选全部">
-              <Button icon={<ExportOutlined />} loading={exporting} onClick={handleExport}>
+            <Tooltip title={selectedRowKeys.length ? `导出勾选的 ${selectedRowKeys.length} 条` : '未勾选时导出当前筛选的全部数据'}>
+              <Button icon={<ExportOutlined />} loading={exporting} onClick={() => void handleExport()}>
                 {selectedRowKeys.length ? `导出(${selectedRowKeys.length})` : '导出'}
               </Button>
             </Tooltip>
-            <Button icon={<DeleteOutlined />} onClick={handleDelete}>删除</Button>
+            {canDelete ? (
+              <Button icon={<DeleteOutlined />} onClick={handleDelete}>删除</Button>
+            ) : null}
             <Dropdown menu={{ items: moreMenuItems }}>
               <Button>
                 <MoreOutlined />
@@ -764,7 +804,13 @@ export default function ScrappedVehicle() {
             onSelectedFieldsChange={(next) => {
               setSelectedFields(next);
               setPageSearchFieldKeys(PAGE_LIST_KEY, next);
-              setPageNo(1);
+              setFieldOps((prev) => {
+                const keep: Record<string, FieldFilterOp> = {};
+                next.forEach((k) => {
+                  if (prev[k]) keep[k] = prev[k];
+                });
+                return keep;
+              });
             }}
             fieldValues={fieldValues}
             onFieldValuesChange={(next) => {
@@ -776,6 +822,7 @@ export default function ScrappedVehicle() {
             onRefresh={() => setReloadKey((k) => k + 1)}
             refreshLoading={loading}
           />
+            {columnVisibilityButton}
         </div>
 
         <div style={{ background: '#fff', padding: '0 16px' }}>
@@ -783,9 +830,10 @@ export default function ScrappedVehicle() {
             rowKey="id"
             columns={columns}
             components={tableComponents}
-            dataSource={displayData}
+            dataSource={dataSource}
             loading={loading}
             scroll={{ x: scrollX }}
+          sticky={sticky}
             rowSelection={{
               selectedRowKeys,
               onChange: setSelectedRowKeys,
@@ -857,8 +905,12 @@ export default function ScrappedVehicle() {
                     placeholder="搜索过磅查验编号"
                     options={entryCodeSelectOptions}
                     optionFilterProp="label"
+                    filterOption={false}
+                    onSearch={handleEntrySearch}
                     onChange={handleEntryCodeChange}
-                    notFoundContent={inspectionOptionsLoading ? '加载中…' : '暂无过磅查验编号'}
+                    notFoundContent={
+                      inspectionOptionsLoading ? '加载中…' : '暂无过磅查验编号，可输入编号搜索'
+                    }
                   />
                 </Form.Item>
 

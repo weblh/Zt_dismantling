@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Card,
   Table,
@@ -27,10 +27,7 @@ import {
 import type { ColumnsType } from 'antd/es/table';
 import DictSelect from '@/components/DictSelect';
 import { makeEditColumn } from '@/components/TableEditColumn';
-import BasicFuzzyFilter, {
-  filterBasicRows,
-  filterBasicRowsByFieldValues,
-} from '@/components/BasicFuzzyFilter';
+import BasicFuzzyFilter from '@/components/BasicFuzzyFilter';
 import EditableCell from '@/components/EditableCell';
 import BizRecordSidePanel from '@/components/BizRecordSidePanel';
 import BizExcelImportModal from '@/components/BizExcelImportModal';
@@ -39,27 +36,36 @@ import { appendBizDataLog } from '@/api/bizRecordMeta';
 import { getStoredUser } from '@/config/apps';
 import {
   addLocalBizRow,
-  deleteLocalBizRows,
+  flushBizLocalServerSync,
   formatBizDateTime,
   getLocalBizRows,
-  mergeLocalRemoteRows,
+  hydrateLocalBizRowsFromServer,
   setLocalBizRows,
   upsertLocalBizRow,
 } from '@/utils/localBizStore';
+import { moveBizRowsToRecycleBin } from '@/utils/bizSoftDelete';
+import { useMenuAccess } from '@/contexts/MenuAccessContext';
 import {
   type ExcelColumn,
   type ImportMode,
-  exportRowsToExcel,
+  exportListRows,
   mergeImportedRows,
 } from '@/utils/excelIo';
-import { getJdyBusinessData, syncJdyWeighingInspection } from '@/api/jdy';
+import { fetchAllFilteredBizRows } from '@/utils/fetchAllFilteredBizRows';
+import { getJdyBusinessData, syncJdyWeighingInspection, updateWeighingSyncStatus } from '@/api/jdy';
 import BusinessJdySyncButtons from '@/components/BusinessJdySyncButtons';
 import { offerSettlementCascadeFromWeighing } from '@/components/SettlementCascadeConfirm';
+import { ensureSettlementFromWeighing } from '@/utils/ensureSettlementFromWeighing';
+import { ensureScrappedVehicleFromWeighing } from '@/utils/ensureScrappedVehicleFromWeighing';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { withMobilePagination } from '@/utils/mobileUi';
 import { useListTableConfig, getColumnKey } from '@/hooks/useListTableConfig';
+import { useServerListQuery } from '@/hooks/useServerListQuery';
 import { getPageListConfig, setPageSearchFieldKeys } from '@/utils/listUiConfig';
+import { loadMergedBizRows } from '@/utils/loadMergedBizRows';
+import { compareSelectableNewestFirst, entryCodeOf } from '@/utils/productionChainData';
 import dayjs from 'dayjs';
+import type { FieldFilterOp } from '@/utils/fieldFilterOps';
 
 const BIZ_KEY = 'weighing-inspection';
 const PAGE_LIST_KEY = 'production.weighing-inspection';
@@ -115,9 +121,15 @@ interface PendingSyncOption {
   label: string;
   tonnage: number | undefined;
   negotiation: string;
+  /** 过磅同步 dataId，关联后标已同步 */
+  dataId?: string;
+  /** 选号排序用 */
+  submitTime?: string;
+  updateTime?: string;
+  id?: number;
 }
 
-/** 业务收货车牌（排除已进业务结账的） */
+/** 业务收货车牌（过磅选号来源） */
 interface ReceiptPlateOption {
   value: string;
   label: string;
@@ -136,15 +148,30 @@ function normalizePlate(val: unknown): string {
   return String(val ?? '').trim().toUpperCase();
 }
 
+function toReceiptPlateOption(row: Record<string, unknown>): ReceiptPlateOption | null {
+  const plate = String(row.plateNo || row.plateNumber || '').trim();
+  if (!plate) return null;
+  return {
+    value: plate,
+    label: plate,
+    supplier: String(row.supplierName || row.supplier || ''),
+    returnLocation: String(row.returnLocation || ''),
+    datetime: String(row.datetime || row.returnDate || row.weighDate || ''),
+  };
+}
+
 function parseReceiptDate(val: unknown) {
   if (!val) return undefined;
   const d = dayjs(String(val));
   return d.isValid() ? d : undefined;
 }
 
+/** 过磅同步 type：√→收车/销户，×→议价 */
 function mapNegotiation(val: unknown): string {
   const s = String(val ?? '').trim();
   if (!s) return '销户';
+  if (s === '×' || s === 'x' || s === 'X' || s === '✕' || s === '✗' || s.includes('×')) return '议价';
+  if (s === '√' || s === '✓' || s.includes('√') || s.includes('✓')) return '销户';
   if (s === '议价' || s.includes('议')) return '议价';
   return '销户';
 }
@@ -303,7 +330,7 @@ const VEHICLE_TYPE_OPTIONS = [
 
 const KNOWN_VEHICLE_TYPES = new Set(VEHICLE_TYPE_OPTIONS.map((o) => o.value));
 
-const SCORE_OPTIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => ({ value: n, label: String(n) }));
+const SCORE_OPTIONS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => ({ value: n, label: String(n) }));
 
 function formatAmount(val: unknown) {
   if (val == null || val === '') return '';
@@ -403,6 +430,8 @@ function ScoreSelect(props: React.ComponentProps<typeof Select>) {
 
 export default function WeighingInspection() {
   const isMobile = useIsMobile();
+  const { canDeleteBiz } = useMenuAccess();
+  const canDelete = canDeleteBiz('weighing-inspection');
   const [dataSource, setDataSource] = useState<WeighingInspectionItem[]>([]);
   const [total, setTotal] = useState(0);
   const [pageNo, setPageNo] = useState(1);
@@ -417,6 +446,7 @@ export default function WeighingInspection() {
     const keys = getPageListConfig(PAGE_LIST_KEY).searchFieldKeys || [];
     return Object.fromEntries(keys.map((key) => [key, '']));
   });
+  const [fieldOps, setFieldOps] = useState<Record<string, FieldFilterOp>>({});
   const [reloadKey, setReloadKey] = useState(0);
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const [addModalOpen, setAddModalOpen] = useState(false);
@@ -430,26 +460,37 @@ export default function WeighingInspection() {
   const [linkOptionsLoading, setLinkOptionsLoading] = useState(false);
   const [pendingSyncOptions, setPendingSyncOptions] = useState<PendingSyncOption[]>([]);
   const [receiptPlateOptions, setReceiptPlateOptions] = useState<ReceiptPlateOption[]>([]);
+  /** 已做过磅查验的编号：待同步下拉里排除，防止重复提交 */
+  const usedWeighingCodesRef = useRef<Set<string>>(new Set());
+
+  const resetToFirstPage = useCallback(() => setPageNo(1), []);
+  const { onSortChange, listQuery } = useServerListQuery({
+    selectedFields,
+    fieldValues,
+    fieldOps,
+    onFiltersChangeResetPage: resetToFirstPage,
+  });
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       setLoading(true);
       try {
+        // 本机缓存仍 hydrate，供添加/编辑；列表筛选排序由后端全量处理
+        if (pageNo === 1) {
+          await hydrateLocalBizRowsFromServer<WeighingInspectionItem>(BIZ_KEY);
+        }
+        if (cancelled) return;
         const res = await getJdyBusinessData('weighing-inspection', {
           pageNo,
           pageSize,
           keyword: keyword || undefined,
+          ...listQuery,
         });
         if (cancelled) return;
         const remote = (res.data?.records || []) as unknown as WeighingInspectionItem[];
-        const local = keyword ? [] : getLocalBizRows<WeighingInspectionItem>('weighing-inspection');
-        const merged = pageNo === 1 ? mergeLocalRemoteRows(local, remote) : remote.map((r) => {
-          const hit = local.find((l) => l.id === r.id);
-          return hit || r;
-        });
-        setDataSource(merged);
-        setTotal((res.data?.total || 0) + (keyword ? 0 : local.filter((l) => !remote.some((r) => r.id === l.id)).length));
+        setDataSource(remote);
+        setTotal(res.data?.total || 0);
       } catch {
         if (!cancelled) {
           message.error('过磅查验加载失败，请稍后重试');
@@ -463,7 +504,7 @@ export default function WeighingInspection() {
     return () => {
       cancelled = true;
     };
-  }, [pageNo, pageSize, keyword, reloadKey]);
+  }, [pageNo, pageSize, keyword, reloadKey, listQuery]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -475,13 +516,6 @@ export default function WeighingInspection() {
     return () => clearTimeout(timer);
   }, [searchValue, keyword]);
 
-  const displayData = useMemo(() => {
-    if (selectedFields.length > 0) {
-      return filterBasicRowsByFieldValues(dataSource, fieldValues, selectedFields);
-    }
-    return filterBasicRows(dataSource, searchValue, selectedFields);
-  }, [dataSource, searchValue, selectedFields, fieldValues]);
-
   const toPendingOption = (row: Record<string, unknown>): PendingSyncOption | null => {
     const code = String(row.code || '').trim();
     if (!code) return null;
@@ -489,32 +523,73 @@ export default function WeighingInspection() {
     const tonnageRaw = row.tonnage;
     const tonnage =
       tonnageRaw == null || tonnageRaw === '' ? undefined : Number(tonnageRaw);
+    const dataId = String(row.dataId || row._id || '').trim() || undefined;
     return {
       value: code,
       label: code,
       tonnage: Number.isFinite(tonnage as number) ? (tonnage as number) : undefined,
       negotiation: mapNegotiation(row.negotiation),
+      dataId,
+      submitTime: String(row.submitTime || row.createTime || ''),
+      updateTime: String(row.updateTime || ''),
+      id: row.id != null ? Number(row.id) : undefined,
     };
   };
 
+  const sortPendingOptions = (opts: PendingSyncOption[]) =>
+    [...opts].sort((a, b) =>
+      compareSelectableNewestFirst(
+        {
+          code: a.value,
+          entryCode: a.value,
+          submitTime: a.submitTime,
+          updateTime: a.updateTime,
+          id: a.id,
+        },
+        {
+          code: b.value,
+          entryCode: b.value,
+          submitTime: b.submitTime,
+          updateTime: b.updateTime,
+          id: b.id,
+        },
+      ),
+    );
+
+  const collectUsedWeighingCodes = async (keepCode?: string) => {
+    const keep = String(keepCode ?? editing?.code ?? '').trim();
+    const used = new Set<string>();
+    const mark = (row: Record<string, unknown>) => {
+      const code = entryCodeOf(row);
+      if (code && code !== keep) used.add(code);
+    };
+    getLocalBizRows<Record<string, unknown>>(BIZ_KEY).forEach(mark);
+    dataSource.forEach((row) => mark(row as unknown as Record<string, unknown>));
+    (await loadMergedBizRows(BIZ_KEY, { maxPages: 5, skipHydrate: true })).forEach(mark);
+    usedWeighingCodesRef.current = used;
+    return used;
+  };
+
   const mergePendingOptions = (rows: Record<string, unknown>[]) => {
+    const used = usedWeighingCodesRef.current;
     setPendingSyncOptions((prev) => {
       const map = new Map(prev.map((o) => [o.value, o]));
       rows.forEach((row) => {
         const opt = toPendingOption(row);
-        if (opt) map.set(opt.value, opt);
+        if (opt && !used.has(opt.value)) map.set(opt.value, opt);
       });
-      return Array.from(map.values());
+      return sortPendingOptions(Array.from(map.values()));
     });
   };
 
-  const loadLinkOptions = async () => {
+  const loadLinkOptions = async (keepCode?: string) => {
     setLinkOptionsLoading(true);
     try {
+      const used = await collectUsedWeighingCodes(keepCode);
       const pendingMap = new Map<string, PendingSyncOption>();
       const pushPending = (row: Record<string, unknown>) => {
         const opt = toPendingOption(row);
-        if (opt) pendingMap.set(opt.value, opt);
+        if (opt && !used.has(opt.value)) pendingMap.set(opt.value, opt);
       };
 
       getLocalBizRows<Record<string, unknown>>('weighing-sync').forEach(pushPending);
@@ -528,36 +603,18 @@ export default function WeighingInspection() {
         if ((page * 100) >= Number(res.data?.total || 0)) break;
       }
 
-      const [receiptRes, settlementRes] = await Promise.all([
-        getJdyBusinessData('receipt', { pageNo: 1, pageSize: 500 }),
-        getJdyBusinessData('settlement', { pageNo: 1, pageSize: 500 }),
-      ]);
-
-      const usedPlates = new Set<string>();
-      const markUsed = (row: Record<string, unknown>) => {
-        const plate = normalizePlate(row.plateNumber || row.plateNo);
-        if (plate) usedPlates.add(plate);
-      };
-      getLocalBizRows<Record<string, unknown>>('settlement').forEach(markUsed);
-      ((settlementRes.data?.records || []) as Record<string, unknown>[]).forEach(markUsed);
+      // 车牌只从来源「业务收货」带入；预载最近一批，输入时再按关键字补查
+      const receiptRes = await getJdyBusinessData('receipt', { pageNo: 1, pageSize: 500 });
 
       const plateMap = new Map<string, ReceiptPlateOption>();
       const pushPlate = (row: Record<string, unknown>) => {
-        const plate = String(row.plateNo || row.plateNumber || '').trim();
-        if (!plate) return;
-        if (usedPlates.has(normalizePlate(plate))) return;
-        plateMap.set(normalizePlate(plate), {
-          value: plate,
-          label: plate,
-          supplier: String(row.supplierName || row.supplier || ''),
-          returnLocation: String(row.returnLocation || ''),
-          datetime: String(row.datetime || row.returnDate || row.weighDate || ''),
-        });
+        const opt = toReceiptPlateOption(row);
+        if (opt) plateMap.set(normalizePlate(opt.value), opt);
       };
       getLocalBizRows<Record<string, unknown>>('receipt').forEach(pushPlate);
       ((receiptRes.data?.records || []) as Record<string, unknown>[]).forEach(pushPlate);
 
-      setPendingSyncOptions(Array.from(pendingMap.values()));
+      setPendingSyncOptions(sortPendingOptions(Array.from(pendingMap.values())));
       setReceiptPlateOptions(Array.from(plateMap.values()));
     } catch {
       message.warning('联动选项加载失败，可手动填写或稍后重试');
@@ -566,6 +623,17 @@ export default function WeighingInspection() {
     } finally {
       setLinkOptionsLoading(false);
     }
+  };
+
+  const mergeReceiptPlateOptions = (rows: Record<string, unknown>[]) => {
+    setReceiptPlateOptions((prev) => {
+      const map = new Map(prev.map((o) => [normalizePlate(o.value), o]));
+      rows.forEach((row) => {
+        const opt = toReceiptPlateOption(row);
+        if (opt) map.set(normalizePlate(opt.value), opt);
+      });
+      return Array.from(map.values());
+    });
   };
 
   const handleCodeSearch = async (text: string) => {
@@ -578,6 +646,21 @@ export default function WeighingInspection() {
         keyword: kw,
       });
       mergePendingOptions((res.data?.records || []) as Record<string, unknown>[]);
+    } catch {
+      // 本地已加载选项仍可筛选
+    }
+  };
+
+  const handlePlateSearch = async (text: string) => {
+    const kw = text.trim();
+    if (kw.length < 2) return;
+    try {
+      const res = await getJdyBusinessData('receipt', {
+        pageNo: 1,
+        pageSize: 50,
+        keyword: kw,
+      });
+      mergeReceiptPlateOptions((res.data?.records || []) as Record<string, unknown>[]);
     } catch {
       // 本地已加载选项仍可筛选
     }
@@ -630,8 +713,8 @@ export default function WeighingInspection() {
     const hit = plateSelectOptions.find((o) => normalizePlate(o.value) === normalizePlate(plate));
     if (!hit) return;
     const dateVal = parseReceiptDate(hit.datetime);
+    // 仅回填回车日期/供应商等；过磅日期保持新建默认「今天」，避免被收货日带偏一天
     addForm.setFieldsValue({
-      weighDate: dateVal,
       returnDate: dateVal,
       supplier: hit.supplier || undefined,
       returnLocation: hit.returnLocation || undefined,
@@ -649,25 +732,31 @@ export default function WeighingInspection() {
       tire: 4,
     });
     setAddModalOpen(true);
-    void loadLinkOptions();
+    void loadLinkOptions('');
   };
 
   const handleEdit = useCallback((record: WeighingInspectionItem) => {
     setEditing(record);
     const rawType = String(record.vehicleType || '').trim();
     const isKnown = KNOWN_VEHICLE_TYPES.has(rawType);
+    // 只取 YYYY-MM-DD 前缀，避免 ISO/时区串被解析偏一天
+    const toFormDate = (raw?: string) => {
+      if (!raw) return undefined;
+      const m = String(raw).trim().match(/^(\d{4}-\d{2}-\d{2})/);
+      return m ? dayjs(m[1]) : undefined;
+    };
     addForm.setFieldsValue({
       ...record,
       negotiation: mapNegotiation(record.negotiation) || '销户',
-      weighDate: record.weighDate ? dayjs(record.weighDate) : undefined,
-      returnDate: record.returnDate ? dayjs(record.returnDate) : undefined,
+      weighDate: toFormDate(record.weighDate),
+      returnDate: toFormDate(record.returnDate),
       vehicleType: isKnown ? rawType : '其他',
       vehicleTypeOther: isKnown || !rawType ? undefined : rawType,
       ternary: normalizeYesNoMark(record.ternary) || undefined,
       battery: normalizeYesNoMark(record.battery) || undefined,
     });
     setAddModalOpen(true);
-    void loadLinkOptions();
+    void loadLinkOptions(record.code);
   }, [addForm]);
 
   const saveInlineField = useCallback(
@@ -689,7 +778,11 @@ export default function WeighingInspection() {
       const summary = `${label}：${displayChangeValue(field, prevVal) || '空'} → ${displayChangeValue(field, nextVal) || '空'}`;
       const saved = upsertLocalBizRow<WeighingInspectionItem>('weighing-inspection', nextRecord);
       setDataSource((prev) => prev.map((row) => (row.id === saved.id ? { ...row, ...saved } : row)));
-      message.success({ content: '已保存', duration: 1 });
+      const synced = await flushBizLocalServerSync(BIZ_KEY, [saved]);
+      message.success({
+        content: synced ? '已保存' : '已写入本机；写入本库失败（与「同步简道云」无关）',
+        duration: synced ? 1 : 2,
+      });
       const recordKey = bizRecordKey(saved);
       if (recordKey) {
         try {
@@ -702,6 +795,14 @@ export default function WeighingInspection() {
         } catch {
           // 日志失败不阻断
         }
+      }
+      try {
+        await offerSettlementCascadeFromWeighing({
+          before: { code: record.code, plateNumber: record.plateNumber },
+          after: saved as unknown as Record<string, unknown>,
+        });
+      } catch {
+        // 级联失败不回滚源头
       }
     },
     [],
@@ -818,16 +919,52 @@ export default function WeighingInspection() {
     columns,
     components: tableComponents,
     scrollX,
+    sticky,
     resetColumnSettings,
-  } = useListTableConfig<WeighingInspectionItem>({
+    columnVisibilityButton,
+    } = useListTableConfig<WeighingInspectionItem>({
     pageKey: PAGE_LIST_KEY,
     defaultColumns,
     minScrollX: 2800,
+    onSortChange,
+    headerMenu: {
+      fieldValues,
+      onFieldValuesChange: setFieldValues,
+      selectedFields,
+      onSelectedFieldsChange: (nextKeys) => {
+        setSelectedFields(nextKeys);
+        setFieldOps((prev) => {
+          const keep: Record<string, FieldFilterOp> = {};
+          nextKeys.forEach((k) => {
+            if (prev[k]) keep[k] = prev[k];
+          });
+          return keep;
+        });
+      },
+      fieldOps,
+      onFieldOpsChange: setFieldOps,
+      optionSource: dataSource,
+      excludeKeys: ['action'],
+    },
   });
 
   const handleAddSubmit = async () => {
     try {
       const values = await addForm.validateFields();
+      const linkedCode = String(values.code || '').trim();
+      const keepCode = editing?.code?.trim() || '';
+      if (
+        linkedCode &&
+        linkedCode !== keepCode &&
+        (usedWeighingCodesRef.current.has(linkedCode) ||
+          getLocalBizRows<WeighingInspectionItem>(BIZ_KEY).some(
+            (r) => String(r.code || r.entryCode || '').trim() === linkedCode,
+          ) ||
+          dataSource.some((r) => String(r.code || '').trim() === linkedCode && r.id !== editing?.id))
+      ) {
+        message.warning('该编号已做过磅查验，请选择其他编号');
+        return;
+      }
       const user = getStoredUser();
       const now = formatBizDateTime();
       const operator = user.nickname || user.username || '系统';
@@ -873,10 +1010,27 @@ export default function WeighingInspection() {
           id: editing.id,
           dataId: editing.dataId,
         });
-        message.success('修改成功！');
       } else {
         saved = addLocalBizRow<WeighingInspectionItem>('weighing-inspection', payload);
-        message.success('提交成功！');
+      }
+      const synced = await flushBizLocalServerSync(BIZ_KEY, [saved]);
+      if (synced) {
+        message.success(wasEditing ? '修改成功！' : '提交成功！');
+      } else {
+        message.warning('已写入本机；写入本库失败，其它端暂时看不到（与「同步简道云」无关），请检查网络后重试');
+      }
+      // 关联过磅同步编号后标记已同步（失败不阻断查验）
+      if (linkedCode) {
+        const hit = pendingSyncOptions.find((o) => o.value === linkedCode);
+        const syncDataId = hit?.dataId;
+        if (syncDataId) {
+          try {
+            await updateWeighingSyncStatus(syncDataId, '0');
+            setPendingSyncOptions((prev) => prev.filter((o) => o.value !== linkedCode));
+          } catch {
+            message.warning('查验已保存，但过磅同步状态未改为已同步，可稍后在过磅同步页手动标记');
+          }
+        }
       }
       const recordKey = bizRecordKey(saved);
       if (recordKey) {
@@ -895,7 +1049,28 @@ export default function WeighingInspection() {
       setReloadKey((k) => k + 1);
       setEditing(null);
       setAddModalOpen(false);
-      if (wasEditing && beforeEdit) {
+      if (!wasEditing) {
+        try {
+          const flow = await ensureSettlementFromWeighing(saved);
+          if (flow.created && flow.reason === 'local-only') {
+            message.warning('已自动写入散户结账到本机，但同步服务器失败，其他端暂时看不到');
+          } else if (flow.created) {
+            message.info('已自动流转到散户业务结账（未结账）');
+          }
+        } catch {
+          message.warning('过磅已保存，但自动流转散户结账失败，可稍后在结账页从过磅带入');
+        }
+        try {
+          const scrap = await ensureScrappedVehicleFromWeighing(saved);
+          if (scrap.created && scrap.reason === 'local-only') {
+            message.warning('已自动写入报废车入库到本机，但同步服务器失败，其他端暂时看不到');
+          } else if (scrap.created) {
+            message.info('已自动流转到报废车入库');
+          }
+        } catch {
+          message.warning('过磅已保存，但自动流转报废车入库失败，可稍后在入库页从过磅带入');
+        }
+      } else if (beforeEdit) {
         try {
           await offerSettlementCascadeFromWeighing({
             before: beforeEdit,
@@ -918,33 +1093,20 @@ export default function WeighingInspection() {
 
   const handleImport = () => setImportModalOpen(true);
 
-  const handleExport = () => {
+  const handleExport = async () => {
     setExporting(true);
     try {
-      let rows: WeighingInspectionItem[];
-      let selectedOnly = false;
-      if (selectedRowKeys.length > 0) {
-        const keySet = new Set(selectedRowKeys.map(String));
-        rows = displayData.filter((r) => keySet.has(String(r.id)));
-        selectedOnly = true;
-        if (!rows.length) {
-          message.warning('勾选的数据不在当前列表中，请重新勾选');
-          return;
-        }
-      } else {
-        rows = displayData;
-        if (!rows.length) {
-          message.warning('没有可导出的数据');
-          return;
-        }
-      }
-      const stamp = dayjs().format('YYYYMMDD-HHmmss');
-      exportRowsToExcel(
-        rows as unknown as Record<string, unknown>[],
-        WEIGHING_EXCEL_COLUMNS,
-        `过磅查验-${stamp}`,
-      );
-      message.success(selectedOnly ? `已导出勾选 ${rows.length} 条` : `已导出 ${rows.length} 条`);
+      await exportListRows({
+        allRows: dataSource,
+        selectedRowKeys,
+        columns: WEIGHING_EXCEL_COLUMNS,
+        fileName: '过磅查验',
+        fetchAllRows: () =>
+          fetchAllFilteredBizRows<WeighingInspectionItem>(BIZ_KEY, {
+            keyword: keyword || undefined,
+            ...listQuery,
+          }),
+      });
     } finally {
       setExporting(false);
     }
@@ -1007,14 +1169,32 @@ export default function WeighingInspection() {
   };
 
   const handleDelete = () => {
+    if (!canDelete) {
+      message.warning('无删除权限');
+      return;
+    }
     if (selectedRowKeys.length === 0) {
       message.warning('请先选择要删除的数据');
       return;
     }
-    deleteLocalBizRows('weighing-inspection', selectedRowKeys.map(Number));
-    setReloadKey((k) => k + 1);
-    message.success(`已删除 ${selectedRowKeys.length} 条数据`);
-    setSelectedRowKeys([]);
+    const idSet = new Set(selectedRowKeys.map(String));
+    const rows = dataSource.filter((r) => idSet.has(String(r.id)));
+    if (!rows.length) {
+      message.warning('勾选的数据不在当前列表中，请重新勾选');
+      return;
+    }
+    Modal.confirm({
+      title: '确认删除',
+      content: `将选中的 ${rows.length} 条过磅查验移入回收站，可在「系统管理 → 回收站」恢复。`,
+      okText: '移入回收站',
+      okType: 'danger',
+      onOk: async () => {
+        const count = await moveBizRowsToRecycleBin('weighing-inspection', rows);
+        message.success(`已移入回收站 ${count} 条`);
+        setSelectedRowKeys([]);
+        setReloadKey((k) => k + 1);
+      },
+    });
   };
 
   const metaRecordKey = bizRecordKey(editing);
@@ -1039,12 +1219,14 @@ export default function WeighingInspection() {
               }}
             />
             <Button icon={<ImportOutlined />} onClick={handleImport}>导入</Button>
-            <Tooltip title="有勾选导出勾选，否则导出当前筛选全部">
-              <Button icon={<ExportOutlined />} loading={exporting} onClick={handleExport}>
+            <Tooltip title={selectedRowKeys.length ? `导出勾选的 ${selectedRowKeys.length} 条` : '未勾选时导出当前筛选的全部数据'}>
+              <Button icon={<ExportOutlined />} loading={exporting} onClick={() => void handleExport()}>
                 {selectedRowKeys.length ? `导出(${selectedRowKeys.length})` : '导出'}
               </Button>
             </Tooltip>
-            <Button icon={<DeleteOutlined />} onClick={handleDelete}>删除</Button>
+            {canDelete ? (
+              <Button icon={<DeleteOutlined />} onClick={handleDelete}>删除</Button>
+            ) : null}
             <Tooltip title="恢复默认列宽与列顺序">
               <Button
                 icon={<ColumnWidthOutlined />}
@@ -1065,7 +1247,13 @@ export default function WeighingInspection() {
             onSelectedFieldsChange={(next) => {
               setSelectedFields(next);
               setPageSearchFieldKeys(PAGE_LIST_KEY, next);
-              setPageNo(1);
+              setFieldOps((prev) => {
+                const keep: Record<string, FieldFilterOp> = {};
+                next.forEach((k) => {
+                  if (prev[k]) keep[k] = prev[k];
+                });
+                return keep;
+              });
             }}
             fieldValues={fieldValues}
             onFieldValuesChange={(next) => {
@@ -1077,6 +1265,7 @@ export default function WeighingInspection() {
             onRefresh={() => setReloadKey((k) => k + 1)}
             refreshLoading={loading}
           />
+            {columnVisibilityButton}
         </div>
 
         {/* 数据表格 */}
@@ -1085,9 +1274,10 @@ export default function WeighingInspection() {
             rowKey="id"
             columns={columns}
             components={tableComponents}
-            dataSource={displayData}
+            dataSource={dataSource}
             loading={loading}
             scroll={{ x: scrollX }}
+          sticky={sticky}
             rowSelection={{
               selectedRowKeys,
               onChange: setSelectedRowKeys,
@@ -1175,7 +1365,9 @@ export default function WeighingInspection() {
                     optionFilterProp="label"
                     onSearch={handleCodeSearch}
                     onChange={handleCodeChange}
-                    notFoundContent={linkOptionsLoading ? '加载中…' : '暂无待同步编号'}
+                    notFoundContent={
+                      linkOptionsLoading ? '加载中…' : '暂无待同步编号（已过磅查验的不可再选）'
+                    }
                   />
                 </Form.Item>
 
@@ -1201,8 +1393,9 @@ export default function WeighingInspection() {
                     placeholder="搜索业务收货车牌"
                     options={plateSelectOptions}
                     optionFilterProp="label"
+                    onSearch={handlePlateSearch}
                     onChange={handlePlateChange}
-                    notFoundContent={linkOptionsLoading ? '加载中…' : '暂无可选车牌（已结账车牌不可选）'}
+                    notFoundContent={linkOptionsLoading ? '加载中…' : '暂无可选车牌'}
                   />
                 </Form.Item>
 
@@ -1230,7 +1423,7 @@ export default function WeighingInspection() {
                   <DictSelect dict="supplier" placeholder="请选择供应商（基础资料）" />
                 </Form.Item>
 
-                <Form.Item name="salesperson" label="业务员">
+                <Form.Item name="salesperson" label="业务员" rules={[{ required: true, message: '请选择业务员' }]}>
                   <DictSelect dict="salesman" placeholder="请选择业务员（基础资料）" />
                 </Form.Item>
 

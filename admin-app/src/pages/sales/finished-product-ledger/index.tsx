@@ -7,51 +7,88 @@ import {
   PlusOutlined, ExportOutlined, DeleteOutlined,
   HistoryOutlined, ColumnWidthOutlined,
 } from '@ant-design/icons';
-import { type ExcelColumn, exportListRows } from '@/utils/excelIo';
+import { type ExcelColumn, exportListRows, parseNumberCell } from '@/utils/excelIo';
+import { fetchAllFilteredBizRows } from '@/utils/fetchAllFilteredBizRows';
 import type { ColumnsType } from 'antd/es/table';
 import { makeEditColumn } from '@/components/TableEditColumn';
 import BusinessJdySyncButtons from '@/components/BusinessJdySyncButtons';
-import BasicFuzzyFilter, {
-  filterBasicRows,
-  filterBasicRowsByFieldValues,
-} from '@/components/BasicFuzzyFilter';
+import BasicFuzzyFilter from '@/components/BasicFuzzyFilter';
 import EditableCell from '@/components/EditableCell';
 import BizRecordSidePanel from '@/components/BizRecordSidePanel';
 import { getJdyBusinessData, syncJdyFinishedProductLedger } from '@/api/jdy';
 import { appendBizDataLog } from '@/api/bizRecordMeta';
 import { getStoredUser } from '@/config/apps';
-import { formatBizDateTime } from '@/utils/localBizStore';
+import {
+  flushBizLocalServerSync,
+  formatBizDateTime,
+  getLocalBizRows,
+  setLocalBizRows,
+  hydrateLocalBizRowsFromServer,
+} from '@/utils/localBizStore';
+import { dedupeSalesApprovalRows, mergeLocalRemoteSalesRows, upsertSalesLocalRow } from '@/utils/salesApprovalRows';
+import { resolveSalesApprovalRecordKey } from '@/utils/salesApprovalRecordKey';
 import { useListTableConfig, getColumnKey } from '@/hooks/useListTableConfig';
+import { useServerListQuery } from '@/hooks/useServerListQuery';
 import { getPageListConfig, setPageSearchFieldKeys } from '@/utils/listUiConfig';
 import dayjs from 'dayjs';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { withMobilePagination } from '@/utils/mobileUi';
 import { resolveNextSalesCode } from '@/utils/salesCode';
+import type { FieldFilterOp } from '@/utils/fieldFilterOps';
 
 const BIZ_KEY = 'finished-product-ledger';
 const PAGE_LIST_KEY = 'sales.finished-product-ledger';
+const DEFAULT_SORT = { key: 'submitTime', order: 'descend' as const };
 
 const EXCEL_COLUMNS: ExcelColumn[] = [
-  { key: 'code', title: '编号' },
-  { key: 'deliveryDate', title: '出货日期' },
-  { key: 'syncDate', title: '过磅同步日期' },
-  { key: 'carNo', title: '车号' },
-  { key: 'receiver', title: '收货单位' },
-  { key: 'warehouse', title: '仓库' },
-  { key: 'productName', title: '品名' },
-  { key: 'model', title: '型号' },
-  { key: 'grossWeight', title: '毛重' },
-  { key: 'tareWeight', title: '皮重' },
-  { key: 'netWeight', title: '净重' },
-  { key: 'unitPrice', title: '单价' },
-  { key: 'totalPrice', title: '总价' },
-  { key: 'customer', title: '客户' },
-  { key: 'address', title: '地址' },
-  { key: 'contact', title: '联系方式' },
-  { key: 'paymentStatus', title: '回款情况' },
-  { key: 'submitter', title: '提交人' },
-  { key: 'submitTime', title: '提交时间' },
-  { key: 'updateTime', title: '更新时间' },
+  { key: 'code', title: '编号', aliases: ['流水号', '单据编号'], optional: true },
+  { key: 'deliveryDate', title: '出货日期', aliases: ['出库日期', '销售日期', '日期'] },
+  { key: 'syncDate', title: '过磅同步日期', aliases: ['过磅司称日期', '司称日期'], optional: true },
+  { key: 'carNo', title: '车号', aliases: ['车牌号', '车牌'] },
+  { key: 'receiver', title: '收货单位', aliases: ['收货方'], optional: true },
+  { key: 'warehouse', title: '仓库', aliases: ['库房'], optional: true },
+  { key: 'productName', title: '品名', aliases: ['产品名称', '物料名称'] },
+  { key: 'model', title: '型号', aliases: ['规格', '规格型号'], optional: true },
+  { key: 'grossWeight', title: '毛重', importParse: parseNumberCell, optional: true },
+  { key: 'tareWeight', title: '皮重', importParse: parseNumberCell, optional: true },
+  { key: 'netWeight', title: '净重', importParse: parseNumberCell, optional: true },
+  { key: 'contractNo', title: '合同号', aliases: ['合同编号', '合同'], optional: true },
+  {
+    key: 'unitPrice',
+    title: '单价',
+    aliases: ['单价 (RMB/吨不含税)', '单价(RMB/吨不含税)', '单价 (RMB/吨含税)', '单价(RMB/吨含税)', 'RMB/吨'],
+    importParse: parseNumberCell,
+    optional: true,
+  },
+  {
+    key: 'totalPrice',
+    title: '总价',
+    aliases: ['总价 （含税）', '总价(含税)', '总价 （不含税）', '总价(不含税)', '合价'],
+    importParse: parseNumberCell,
+    optional: true,
+  },
+  { key: 'customer', title: '客户', aliases: ['客户名称'], optional: true },
+  { key: 'address', title: '地址', aliases: ['收货地址'], optional: true },
+  { key: 'contact', title: '联系方式', aliases: ['电话', '手机号', '联系电话'], optional: true },
+  { key: 'paymentStatus', title: '回款情况', aliases: ['回款状态'], optional: true },
+  {
+    key: 'outWeight',
+    title: '出库吨重',
+    aliases: ['出库重量', '出库吨'],
+    importParse: parseNumberCell,
+    optional: true,
+  },
+  {
+    key: 'actualAmount',
+    title: '实际到账金额',
+    aliases: ['时间到账金额', '到账金额', '实收金额'],
+    importParse: parseNumberCell,
+    optional: true,
+  },
+  { key: 'description', title: '情况说明', aliases: ['说明', '备注'], optional: true },
+  { key: 'submitter', title: '提交人', optional: true },
+  { key: 'submitTime', title: '提交时间', optional: true },
+  { key: 'updateTime', title: '更新时间', optional: true },
 ];
 
 
@@ -283,7 +320,7 @@ const baseColumns: ColumnsType<LedgerItem> = [
     render: renderValue,
   },
   {
-    title: <span style={{ whiteSpace: 'nowrap' }}>合同编号</span>,
+    title: <span style={{ whiteSpace: 'nowrap' }}>合同号</span>,
     dataIndex: 'contractNo',
     width: 130,
   },
@@ -402,21 +439,23 @@ const FIELD_LABELS: Record<string, string> = {
   actualAmount: '实际到账金额',
 };
 
-function salesRecordKey(record: Pick<LedgerItem, 'key' | 'dataId' | 'id'> | null | undefined) {
-  if (!record) return undefined;
-  if (record.dataId) return String(record.dataId);
-  if (record.id != null && record.id !== '') return String(record.id);
-  if (record.key) return String(record.key);
-  return undefined;
+function salesRecordKey(
+  record: Pick<LedgerItem, 'key' | 'dataId' | 'id' | 'code'> | null | undefined,
+) {
+  const k = resolveSalesApprovalRecordKey(record);
+  return k || undefined;
 }
 
 function mapSalesRow(r: Record<string, unknown>): LedgerItem {
   const productName = String(r.productName || '');
+  const code = String(r.code ?? '').trim();
+  const id = r.id as number | string | undefined;
   return {
     ...(r as unknown as LedgerItem),
-    key: String(r.id ?? r.dataId ?? r.key ?? ''),
-    dataId: r.dataId != null ? String(r.dataId) : undefined,
-    id: r.id as number | string | undefined,
+    key: code || String(r.key ?? id ?? ''),
+    code: code || String(r.code ?? ''),
+    dataId: r.dataId != null && String(r.dataId).trim() ? String(r.dataId).trim() : undefined,
+    id,
     description: String(r.description ?? r.remark ?? ''),
     productName,
     productNameColor: productNameColors[productName] || String(r.productNameColor || 'default'),
@@ -434,6 +473,17 @@ export default function FinishedProductLedger() {
     const keys = getPageListConfig(PAGE_LIST_KEY).searchFieldKeys || [];
     return Object.fromEntries(keys.map((key) => [key, '']));
   });
+  const [fieldOps, setFieldOps] = useState<Record<string, FieldFilterOp>>({});
+
+  const resetToFirstPage = useCallback(() => setPageNo(1), []);
+  const { onSortChange, listQuery } = useServerListQuery({
+    defaultSort: DEFAULT_SORT,
+    selectedFields,
+    fieldValues,
+    fieldOps,
+    onFiltersChangeResetPage: resetToFirstPage,
+  });
+
   const [dataSource, setDataSource] = useState<LedgerItem[]>([]);
   const [total, setTotal] = useState(0);
   const [pageNo, setPageNo] = useState(1);
@@ -455,9 +505,11 @@ export default function FinishedProductLedger() {
           pageNo,
           pageSize,
           keyword: keyword || undefined,
+          ...listQuery,
         });
         if (cancelled) return;
-        setDataSource(((res.data?.records || []) as Record<string, unknown>[]).map(mapSalesRow));
+        const remote = ((res.data?.records || []) as Record<string, unknown>[]).map(mapSalesRow);
+        setDataSource(remote);
         setTotal(res.data?.total || 0);
       } catch {
         if (!cancelled) {
@@ -472,7 +524,7 @@ export default function FinishedProductLedger() {
     return () => {
       cancelled = true;
     };
-  }, [pageNo, pageSize, keyword, reloadKey]);
+  }, [keyword, reloadKey, listQuery, pageNo, pageSize]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -483,13 +535,6 @@ export default function FinishedProductLedger() {
     }, 300);
     return () => clearTimeout(timer);
   }, [searchValue, keyword]);
-
-  const displayData = useMemo(() => {
-    if (selectedFields.length > 0) {
-      return filterBasicRowsByFieldValues(dataSource, fieldValues, selectedFields);
-    }
-    return filterBasicRows(dataSource, searchValue, selectedFields);
-  }, [dataSource, searchValue, selectedFields, fieldValues]);
 
   const handleAdd = async () => {
     setEditing(null);
@@ -635,11 +680,34 @@ export default function FinishedProductLedger() {
     columns,
     components: tableComponents,
     scrollX,
+    sticky,
     resetColumnSettings,
-  } = useListTableConfig<LedgerItem>({
+    columnVisibilityButton,
+    } = useListTableConfig<LedgerItem>({
     pageKey: PAGE_LIST_KEY,
     defaultColumns,
     minScrollX: 3600,
+    defaultSort: DEFAULT_SORT,
+    onSortChange,
+    headerMenu: {
+      fieldValues,
+      onFieldValuesChange: setFieldValues,
+      selectedFields,
+      onSelectedFieldsChange: (nextKeys) => {
+        setSelectedFields(nextKeys);
+        setFieldOps((prev) => {
+          const keep: Record<string, FieldFilterOp> = {};
+          nextKeys.forEach((k) => {
+            if (prev[k]) keep[k] = prev[k];
+          });
+          return keep;
+        });
+      },
+      fieldOps,
+      onFieldOpsChange: setFieldOps,
+      optionSource: dataSource,
+      excludeKeys: ['action'],
+    },
   });
 
   const handleModalOk = async (saveDraft: boolean) => {
@@ -667,16 +735,32 @@ export default function FinishedProductLedger() {
       };
       let saved: LedgerItem;
       if (editing) {
-        saved = { ...editing, ...payload };
-        setDataSource((prev) => prev.map((r) => (r.key === editing.key ? saved : r)));
-        message.success(saveDraft ? '草稿保存成功' : '修改成功');
+        saved = { ...editing, ...payload, key: code || editing.key };
+        setLocalBizRows(BIZ_KEY, upsertSalesLocalRow(getLocalBizRows<LedgerItem>(BIZ_KEY), saved));
+        setDataSource((prev) =>
+          dedupeSalesApprovalRows(
+            prev.map((r) =>
+              r.key === editing.key || r.id === editing.id || (editing.code && r.code === editing.code)
+                ? saved
+                : r,
+            ),
+          ),
+        );
       } else {
+        const id = Date.now();
         saved = {
-          key: String(Date.now()),
           ...payload,
+          id,
+          key: code || String(id),
         } as LedgerItem;
-        setDataSource((prev) => [saved, ...prev]);
-        message.success(saveDraft ? '草稿保存成功' : '提交成功');
+        setLocalBizRows(BIZ_KEY, upsertSalesLocalRow(getLocalBizRows<LedgerItem>(BIZ_KEY), saved));
+        setDataSource((prev) => dedupeSalesApprovalRows([saved, ...prev]));
+      }
+      const synced = await flushBizLocalServerSync(BIZ_KEY, [saved]);
+      if (synced) {
+        message.success(saveDraft ? '草稿保存成功' : editing ? '修改成功' : '提交成功');
+      } else {
+        message.warning('已保存在本机，但同步服务器失败，其他端暂时看不到，请检查网络后重试');
       }
       const recordKey = salesRecordKey(saved);
       if (recordKey) {
@@ -707,11 +791,17 @@ export default function FinishedProductLedger() {
 
   
   const handleExport = () => {
-    exportListRows({
-      allRows: displayData,
-      selectedRowKeys: selectedRowKeys,
+    void exportListRows({
+      allRows: dataSource,
+      selectedRowKeys,
       columns: EXCEL_COLUMNS,
       fileName: '成品销售台账',
+      fetchAllRows: () =>
+        fetchAllFilteredBizRows(
+          BIZ_KEY,
+          { keyword: keyword || undefined, ...listQuery },
+          mapSalesRow,
+        ),
     });
   };
 
@@ -726,7 +816,7 @@ export default function FinishedProductLedger() {
           borderBottom: '1px solid #ffe58f',
         }}
       >
-        本页读本地库，打开即可。「同步」有数据时增量、无数据时全量；「重新同步所有」仅全量拉取本菜单数据（与空数据时同步相同）。
+        成品销售审批单流程「已通过」后自动写入本台账。也可手动添加；「同步」从简道云增量/全量拉取。
       </div>
       {/* 工具栏 */}
       <div style={{
@@ -748,7 +838,7 @@ export default function FinishedProductLedger() {
               setReloadKey((k) => k + 1);
             }}
           />
-          <Tooltip title={selectedRowKeys.length ? `导出勾选的 ${selectedRowKeys.length} 条` : '未勾选时导出当前筛选数据'}>
+          <Tooltip title={selectedRowKeys.length ? `导出勾选的 ${selectedRowKeys.length} 条` : '未勾选时导出当前筛选的全部数据'}>
               <Button icon={<ExportOutlined />} onClick={handleExport}>
                 {selectedRowKeys.length ? `导出(${selectedRowKeys.length})` : '导出'}
               </Button>
@@ -773,10 +863,16 @@ export default function FinishedProductLedger() {
           onKeywordChange={setSearchValue}
           selectedFields={selectedFields}
           onSelectedFieldsChange={(next) => {
-            setSelectedFields(next);
-            setPageSearchFieldKeys(PAGE_LIST_KEY, next);
-            setPageNo(1);
-          }}
+              setSelectedFields(next);
+              setPageSearchFieldKeys(PAGE_LIST_KEY, next);
+              setFieldOps((prev) => {
+                const keep: Record<string, FieldFilterOp> = {};
+                next.forEach((k) => {
+                  if (prev[k]) keep[k] = prev[k];
+                });
+                return keep;
+              });
+            }}
           fieldValues={fieldValues}
           onFieldValuesChange={(next) => {
             setFieldValues(next);
@@ -787,14 +883,15 @@ export default function FinishedProductLedger() {
             onRefresh={() => setReloadKey((k) => k + 1)}
             refreshLoading={loading}
           />
+            {columnVisibilityButton}
       </div>
 
       <div style={{ padding: 16 }}>
         <Table
-          rowKey="key"
           columns={columns}
           components={tableComponents}
-          dataSource={displayData}
+          rowKey={(r) => String(r.code || r.key || r.id)}
+          dataSource={dataSource}
           loading={loading}
           rowSelection={{
             selectedRowKeys,
@@ -808,12 +905,13 @@ export default function FinishedProductLedger() {
             showTotal: (t) => `共 ${t} 条`,
             onChange: (p, s) => {
               setPageNo(p);
-              setPageSize(s);
+              setPageSize(s || pageSize);
             },
           })}
           bordered
           size="middle"
           scroll={{ x: scrollX }}
+          sticky={sticky}
         />
       </div>
 
@@ -898,7 +996,7 @@ export default function FinishedProductLedger() {
                 style={{ flex: 2 }}
               >
                 <Radio.Group>
-                  <Space direction="vertical" size={[8, 8]}>
+                  <Space orientation="vertical" size={[8, 8]}>
                     <Space wrap>
                       <Radio value="撕碎料"><Tag color="red">撕碎料</Tag></Radio>
                       <Radio value="废钢"><Tag color="green">废钢</Tag></Radio>

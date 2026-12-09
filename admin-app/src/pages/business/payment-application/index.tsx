@@ -9,33 +9,42 @@ import PaymentDetailDrawer, {
   ImageStack,
   type PaymentDetailRecord,
 } from '@/components/PaymentDetailDrawer';
-import BasicFuzzyFilter, {
-  filterBasicRows,
-  filterBasicRowsByFieldValues,
-} from '@/components/BasicFuzzyFilter';
-import { getStoredUser } from '@/config/apps';
+import BasicFuzzyFilter from '@/components/BasicFuzzyFilter';
+import { getStoredUser, isBargainApp } from '@/config/apps';
 import { useListTableConfig } from '@/hooks/useListTableConfig';
+import { useServerListQuery } from '@/hooks/useServerListQuery';
 import { getPageListConfig, setPageSearchFieldKeys } from '@/utils/listUiConfig';
-import { useDepartmentOptions } from '@/config/departments';
 import { getJdyBusinessData, syncJdyPaymentApplication } from '@/api/jdy';
 import { submitPaymentApplication } from '@/api/paymentApplication';
 import { printPaymentApplication } from '@/utils/printPaymentApplication';
+import { calcSettlementTotalPrice } from '@/utils/settlementTotalPrice';
+import {
+  repairSettlementTotalPrice,
+  TOTAL_PRICE_FP_REPAIR_FLAG,
+} from '@/utils/repairSettlementTotalPrice';
 import BizExcelImportModal from '@/components/BizExcelImportModal';
 import {
+  batchStartImportProcesses,
+  withImportProcessFields,
+} from '@/utils/bizImportProcess';
+import {
   addLocalBizRow,
-  deleteLocalBizRows,
+  flushBizLocalServerSync,
   formatBizDateTime,
   getLocalBizRows,
-  mergeLocalRemoteRows,
+  hydrateLocalBizRowsFromServer,
   setLocalBizRows,
   upsertLocalBizRow,
 } from '@/utils/localBizStore';
+import { moveBizRowsToRecycleBin } from '@/utils/bizSoftDelete';
+import { useMenuAccess } from '@/contexts/MenuAccessContext';
 import {
   type ExcelColumn,
   type ImportMode,
   exportListRows,
   mergeImportedRows,
 } from '@/utils/excelIo';
+import { fetchAllFilteredBizRows } from '@/utils/fetchAllFilteredBizRows';
 import {
   Alert,
   Card,
@@ -70,11 +79,15 @@ import type { UploadFile } from 'antd';
 import BusinessJdySyncButtons from '@/components/BusinessJdySyncButtons';
 import { makeEditColumn } from '@/components/TableEditColumn';
 import QrPhotoUpload from '@/components/QrPhotoUpload';
+import { collectUploadImages } from '@/utils/h5Upload';
+import type { FieldFilterOp } from '@/utils/fieldFilterOps';
 
 const PAGE_LIST_KEY = 'business.payment-application';
+const DEFAULT_SORT = { key: 'date', order: 'descend' as const };
 const BIZ_KEY = 'payment-application';
 
 const PAYMENT_EXCEL_COLUMNS: ExcelColumn[] = [
+  { key: 'processStatus', title: '流程状态' },
   { key: 'date', title: '日期' },
   { key: 'applicant', title: '申请人' },
   { key: 'department', title: '部门' },
@@ -89,7 +102,6 @@ const PAYMENT_EXCEL_COLUMNS: ExcelColumn[] = [
   { key: 'bankName1', title: '开户行1' },
   { key: 'bankAccount1', title: '银行账号1' },
   { key: 'paymentReason', title: '付款事由' },
-  { key: 'processStatus', title: '流程状态' },
   { key: 'currentNode', title: '当前节点' },
   { key: 'currentHandler', title: '当前负责人' },
   { key: 'submitter', title: '提交人' },
@@ -100,6 +112,10 @@ const PAYMENT_EXCEL_COLUMNS: ExcelColumn[] = [
 interface PaymentDetailItem {
   key: number;
   serialNo: number;
+  /** 关联散户结账本地 id */
+  settlementId?: string;
+  /** 关联散户结账 dataId（镜像） */
+  settlementDataId?: string;
   vehicleVin: string;
   overweightDate: string;
   plateNo: string;
@@ -166,6 +182,7 @@ interface PaymentApplicationItem {
 }
 
 const FILTER_FIELDS = [
+  { key: 'processStatus', label: '流程状态' },
   { key: 'date', label: '日期' },
   { key: 'applicant', label: '申请人' },
   { key: 'department', label: '部门单选' },
@@ -177,7 +194,6 @@ const FILTER_FIELDS = [
   { key: 'paymentMethod', label: '付款方式' },
   { key: 'payeeName1', label: '收款单位1' },
   { key: 'paymentReason', label: '付款事由' },
-  { key: 'processStatus', label: '流程状态' },
   { key: 'currentNode', label: '当前节点' },
   { key: 'currentHandler', label: '当前负责人' },
 ];
@@ -193,9 +209,11 @@ function withFilterFlat(row: PaymentApplicationItem) {
     processStatus:
       row.processStatus === 'completed' || row.processStatus === '流转完成'
         ? '流转完成'
-        : row.processStatus === 'processing'
-          ? '处理中'
-          : row.processStatus,
+        : row.processStatus === 'rejected' || row.processStatus === '已驳回'
+          ? '已驳回'
+          : row.processStatus === 'processing' || row.processStatus === '处理中'
+            ? '进行中'
+            : row.processStatus || '进行中',
     paymentAccount:
       row.paymentAccount === 'big'
         ? '大账户'
@@ -277,21 +295,32 @@ function amountToChinese(amount: number): string {
 }
 
 function summarizeDetails(items: PaymentDetailItem[]) {
-  const filled = items.filter((d) => d.vehicleVin || d.plateNo || d.totalPrice || d.unitPrice);
+  const filled = items.filter(
+    (d) =>
+      d.vehicleVin ||
+      d.plateNo ||
+      (d.totalPrice != null && d.totalPrice !== '') ||
+      (d.unitPrice != null && d.unitPrice !== ''),
+  );
   const totalAmount = filled.reduce((sum, d) => sum + toNumber(d.totalPrice), 0);
   const totalTonnage = filled.reduce((sum, d) => sum + toNumber(d.tonnage), 0);
+  // 有明细时合计可为 0（单价为 0 的有效结账）；无明细才空
   const amountStr =
-    totalAmount > 0
-      ? (Number.isInteger(totalAmount) ? String(totalAmount) : totalAmount.toFixed(2))
-      : '';
+    filled.length === 0
+      ? ''
+      : Number.isInteger(totalAmount)
+        ? String(totalAmount)
+        : totalAmount.toFixed(2);
   return {
     totalAmount: amountStr,
-    totalAmountCapital: amountStr ? amountToChinese(totalAmount) : '',
+    totalAmountCapital: amountStr !== '' ? amountToChinese(totalAmount) : '',
     vehicleCount: filled.length,
     totalTonnage:
-      totalTonnage > 0
-        ? (Number.isInteger(totalTonnage) ? String(totalTonnage) : totalTonnage.toFixed(2))
-        : '',
+      filled.length === 0
+        ? ''
+        : Number.isInteger(totalTonnage)
+          ? String(totalTonnage)
+          : totalTonnage.toFixed(2),
   };
 }
 
@@ -299,6 +328,8 @@ function normalizeDetail(d: Record<string, unknown>, i: number): PaymentDetailIt
   return {
     key: Number(d.key) || i + 1,
     serialNo: Number(d.serialNo) || i + 1,
+    settlementId: str(d.settlementId) || undefined,
+    settlementDataId: str(d.settlementDataId) || undefined,
     vehicleVin: str(d.vehicleVin),
     overweightDate: str(d.overweightDate),
     plateNo: str(d.plateNo),
@@ -332,6 +363,47 @@ function toUrlList(raw: unknown): string[] {
   if (Array.isArray(raw)) return raw.map(str).filter(Boolean);
   if (raw == null || raw === '') return [];
   return [str(raw)].filter(Boolean);
+}
+
+/** 提交付款申请后：本机散户结账同步标为已结账 */
+async function markLocalSettlementsSettled(details: PaymentDetailItem[]) {
+  const ids = new Set(
+    details.map((d) => str(d.settlementId)).filter(Boolean),
+  );
+  const dataIds = new Set(
+    details.map((d) => str(d.settlementDataId)).filter(Boolean),
+  );
+  const codes = new Set(
+    details.map((d) => str(d.vehicleVin)).filter(Boolean),
+  );
+  if (!ids.size && !dataIds.size && !codes.size) return;
+
+  const now = formatBizDateTime();
+  const rows = getLocalBizRows<{
+    id: number;
+    dataId?: string;
+    code?: string;
+    settlementStatus?: string;
+  }>('settlement');
+  const touched: typeof rows = [];
+  for (const row of rows) {
+    const hit =
+      ids.has(String(row.id)) ||
+      (row.dataId != null && dataIds.has(String(row.dataId))) ||
+      (row.code != null && codes.has(String(row.code).trim()));
+    if (!hit) continue;
+    if (row.settlementStatus === 'settled' || row.settlementStatus === '已结账') continue;
+    const next = {
+      ...row,
+      settlementStatus: 'settled',
+      updateTime: now,
+    };
+    upsertLocalBizRow('settlement', next);
+    touched.push(next);
+  }
+  if (touched.length) {
+    await flushBizLocalServerSync('settlement', touched);
+  }
 }
 
 function normalizeRow(raw: Record<string, unknown>): PaymentApplicationItem {
@@ -373,6 +445,8 @@ function normalizeRow(raw: Record<string, unknown>): PaymentApplicationItem {
       status === 'completed' || status === '1' || status === '流转完成' ? 'completed' : status || 'processing',
     currentNode: str(raw.currentNode),
     currentHandler: str(raw.currentHandler),
+    branch: str(raw.branch) || undefined,
+    dingtalkProcessInstanceId: str(raw.dingtalkProcessInstanceId) || undefined,
   };
 }
 
@@ -420,7 +494,36 @@ const paymentDetailColumns: ColumnsType<PaymentDetailItem> = [
   { title: <span style={{ whiteSpace: 'nowrap' }}>备注</span>, dataIndex: 'remark', width: 100 },
 ];
 
+function renderProcessStatusTag(val?: string) {
+  if (val === 'completed' || val === '流转完成') {
+    return (
+      <Tag color="green" style={{ borderRadius: 10, padding: '2px 10px', marginInlineEnd: 0 }}>
+        流转完成
+      </Tag>
+    );
+  }
+  if (val === 'rejected' || val === '已驳回') {
+    return (
+      <Tag color="red" style={{ borderRadius: 10, padding: '2px 10px', marginInlineEnd: 0 }}>
+        已驳回
+      </Tag>
+    );
+  }
+  return (
+    <Tag color="orange" style={{ borderRadius: 10, padding: '2px 10px', marginInlineEnd: 0 }}>
+      进行中
+    </Tag>
+  );
+}
+
 const baseColumns: ColumnsType<PaymentApplicationItem> = [
+  {
+    title: <span style={{ whiteSpace: 'nowrap' }}>流程状态</span>,
+    dataIndex: 'processStatus',
+    width: 100,
+    fixed: 'left',
+    render: (val: string) => renderProcessStatusTag(val),
+  },
   { title: <span style={{ whiteSpace: 'nowrap' }}>日期</span>, dataIndex: 'date', width: 110, fixed: 'left' },
   {
     title: <span style={{ whiteSpace: 'nowrap' }}>申请人</span>,
@@ -439,7 +542,7 @@ const baseColumns: ColumnsType<PaymentApplicationItem> = [
   {
     title: '付款明细',
     dataIndex: 'details',
-    width: 1500,
+    width: 2600,
     render: (details: PaymentDetailItem[]) => (
       <div style={{ overflowX: 'auto' }}>
         <Table
@@ -448,7 +551,7 @@ const baseColumns: ColumnsType<PaymentApplicationItem> = [
           dataSource={details}
           pagination={false}
           size="small"
-          scroll={{ x: 1500 }}
+          scroll={{ x: 2600 }}
           bordered
         />
       </div>
@@ -508,27 +611,15 @@ const baseColumns: ColumnsType<PaymentApplicationItem> = [
   { title: <span style={{ whiteSpace: 'nowrap' }}>提交人</span>, dataIndex: 'submitter', width: 100 },
   { title: <span style={{ whiteSpace: 'nowrap' }}>提交时间</span>, dataIndex: 'submitTime', width: 170 },
   { title: <span style={{ whiteSpace: 'nowrap' }}>更新时间</span>, dataIndex: 'updateTime', width: 170 },
-  {
-    title: <span style={{ whiteSpace: 'nowrap' }}>流程状态</span>,
-    dataIndex: 'processStatus',
-    width: 100,
-    render: (val: string) => (
-      <Tag
-        color={val === 'completed' ? 'green' : 'orange'}
-        style={{ borderRadius: 10, padding: '2px 10px' }}
-      >
-        {val === 'completed' ? '流转完成' : '处理中'}
-      </Tag>
-    ),
-  },
-  { title: <span style={{ whiteSpace: 'nowrap' }}>当前节点</span>, dataIndex: 'currentNode', width: 100 },
-  { title: <span style={{ whiteSpace: 'nowrap' }}>当前负责人</span>, dataIndex: 'currentHandler', width: 100 },
+  { title: <span style={{ whiteSpace: 'nowrap' }}>当前节点</span>, dataIndex: 'currentNode', width: 120 },
+  { title: <span style={{ whiteSpace: 'nowrap' }}>当前负责人</span>, dataIndex: 'currentHandler', width: 120 },
 ];
 
 export default function PaymentApplicationPage() {
   const isMobile = useIsMobile();
+  const { canDeleteBiz } = useMenuAccess();
+  const canDelete = canDeleteBiz('payment-application');
   const [searchParams, setSearchParams] = useSearchParams();
-  const departmentOptions = useDepartmentOptions();
   const [dataSource, setDataSource] = useState<PaymentApplicationItem[]>([]);
   const [total, setTotal] = useState(0);
   const [pageNo, setPageNo] = useState(1);
@@ -543,6 +634,17 @@ export default function PaymentApplicationPage() {
     const keys = getPageListConfig(PAGE_LIST_KEY).searchFieldKeys || [];
     return Object.fromEntries(keys.map((key) => [key, '']));
   });
+  const [fieldOps, setFieldOps] = useState<Record<string, FieldFilterOp>>({});
+
+  const resetToFirstPage = useCallback(() => setPageNo(1), []);
+  const { onSortChange, listQuery } = useServerListQuery({
+    defaultSort: DEFAULT_SORT,
+    selectedFields,
+    fieldValues,
+    fieldOps,
+    onFiltersChangeResetPage: resetToFirstPage,
+  });
+
   const [reloadKey, setReloadKey] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
@@ -558,34 +660,60 @@ export default function PaymentApplicationPage() {
   const [autoShowProcess, setAutoShowProcess] = useState(false);
   const [addForm] = Form.useForm();
 
+  // 首次打开：修正浮点截断少 1 元的历史总价，并写数据日志
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        if (localStorage.getItem(TOTAL_PRICE_FP_REPAIR_FLAG) === '1') return;
+      } catch {
+        // continue
+      }
+      try {
+        const result = await repairSettlementTotalPrice();
+        try {
+          localStorage.setItem(TOTAL_PRICE_FP_REPAIR_FLAG, '1');
+        } catch {
+          // ignore
+        }
+        if (cancelled) return;
+        const n = result.settlementUpdated + result.paymentUpdated;
+        if (n > 0) {
+          message.success(
+            `已修正总价 ${n} 条（结账 ${result.settlementUpdated} / 付款 ${result.paymentUpdated}）`,
+          );
+          setReloadKey((k) => k + 1);
+        }
+      } catch {
+        // 静默
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     (async () => {
       setLoading(true);
       try {
+        if (pageNo === 1) {
+          await hydrateLocalBizRowsFromServer<PaymentApplicationItem>(BIZ_KEY);
+        }
+        if (cancelled) return;
         const res = await getJdyBusinessData('payment-application', {
           pageNo,
           pageSize,
           keyword: keyword || undefined,
+          ...listQuery,
         });
         if (cancelled) return;
         const remote = (res.data?.records || []).map((r) =>
           normalizeRow(r as Record<string, unknown>),
         );
-        const local = keyword
-          ? []
-          : getLocalBizRows<PaymentApplicationItem>('payment-application').map((r) =>
-              normalizeRow(r as unknown as Record<string, unknown>),
-            );
-        const merged =
-          pageNo === 1
-            ? mergeLocalRemoteRows(local, remote)
-            : remote.map((r) => local.find((l) => l.id === r.id) || r);
-        setDataSource(merged.slice(0, pageSize));
-        setTotal(
-          (res.data?.total || 0) +
-            (keyword ? 0 : local.filter((l) => !remote.some((r) => r.id === l.id)).length),
-        );
+        setDataSource(remote);
+        setTotal(res.data?.total || 0);
       } catch {
         if (!cancelled) {
           message.error('付款申请加载失败，请稍后重试或先点「同步」');
@@ -599,7 +727,7 @@ export default function PaymentApplicationPage() {
     return () => {
       cancelled = true;
     };
-  }, [pageNo, pageSize, keyword, reloadKey]);
+  }, [pageNo, pageSize, keyword, reloadKey, listQuery]);
 
   // 与业务结账一致：输入防抖走服务端 keyword，勾选字段在当前页结果上再模糊
   useEffect(() => {
@@ -617,14 +745,6 @@ export default function PaymentApplicationPage() {
     [dataSource],
   );
 
-  const displayData = useMemo(() => {
-    const matched =
-      selectedFields.length > 0
-        ? filterBasicRowsByFieldValues(filterFlatRows, fieldValues, selectedFields)
-        : filterBasicRows(filterFlatRows, searchValue, selectedFields);
-    const hitIds = new Set(matched.map((r) => r.id));
-    return dataSource.filter((r) => hitIds.has(r.id));
-  }, [dataSource, filterFlatRows, searchValue, selectedFields, fieldValues]);
 
   const [detailItems, setDetailItems] = useState<PaymentDetailItem[]>([
     {
@@ -700,8 +820,7 @@ export default function PaymentApplicationPage() {
       thumbUrl: url,
     }));
 
-  const fileListToUrls = (list: UploadFile[]) =>
-    list.map((f) => f.url || f.thumbUrl || '').filter(Boolean);
+  const fileListToUrls = (list: UploadFile[]) => collectUploadImages(list, 9);
 
   const handleAdd = () => {
     const user = getStoredUser();
@@ -710,7 +829,7 @@ export default function PaymentApplicationPage() {
     addForm.setFieldsValue({
       date: new Date().toISOString().slice(0, 10),
       applicant: user.nickname || user.username || '',
-      department: user.department || user.deptIds || undefined,
+      department: '业务部',
     });
     setImageFileList([]);
     setReceiptFileList([]);
@@ -733,7 +852,7 @@ export default function PaymentApplicationPage() {
     addForm.setFieldsValue({
       date: record.date,
       applicant: record.applicant,
-      department: record.department,
+      department: '业务部',
       totalAmount: record.totalAmount,
       totalAmountCapital: record.totalAmountCapital,
       vehicleCount: record.vehicleCount,
@@ -828,11 +947,35 @@ export default function PaymentApplicationPage() {
     columns,
     components: tableComponents,
     scrollX,
+    sticky,
     resetColumnSettings,
+    columnVisibilityButton,
   } = useListTableConfig<PaymentApplicationItem>({
     pageKey: PAGE_LIST_KEY,
     defaultColumns,
     minScrollX: 3800,
+    defaultSort: DEFAULT_SORT,
+    onSortChange,
+    alwaysVisibleKeys: ['processStatus'],
+    headerMenu: {
+      fieldValues,
+      onFieldValuesChange: setFieldValues,
+      selectedFields,
+      onSelectedFieldsChange: (nextKeys) => {
+        setSelectedFields(nextKeys);
+        setFieldOps((prev) => {
+          const keep: Record<string, FieldFilterOp> = {};
+          nextKeys.forEach((k) => {
+            if (prev[k]) keep[k] = prev[k];
+          });
+          return keep;
+        });
+      },
+      fieldOps,
+      onFieldOpsChange: setFieldOps,
+      optionSource: dataSource,
+      excludeKeys: ['action'],
+    },
   });
 
   const handleAddSubmit = async () => {
@@ -841,10 +984,12 @@ export default function PaymentApplicationPage() {
       const summary = summarizeDetails(detailItems);
       const user = getStoredUser();
       const now = formatBizDateTime();
+      const uploadedImages = await fileListToUrls(imageFileList);
+      const uploadedReceipts = await fileListToUrls(receiptFileList);
       const payload = {
         date: values.date || new Date().toISOString().slice(0, 10),
         applicant: values.applicant || '',
-        department: values.department || '',
+        department: '业务部',
         details: detailItems,
         totalAmount: summary.totalAmount,
         totalAmountCapital: summary.totalAmountCapital,
@@ -864,21 +1009,26 @@ export default function PaymentApplicationPage() {
         processStatus: editing?.processStatus || 'processing',
         currentNode: editing?.currentNode || '流程发起节点',
         currentHandler: editing?.currentHandler || '',
-        image: fileListToUrls(imageFileList)[0] || '',
-        images: fileListToUrls(imageFileList),
+        image: uploadedImages[0] || '',
+        images: uploadedImages,
         attachment: editing?.attachment || '',
-        paymentReceipt: fileListToUrls(receiptFileList),
+        paymentReceipt: uploadedReceipts,
         submitter: user.nickname || user.username || '系统',
         submitTime: editing?.submitTime || now,
         updateTime: now,
         operatorName: user.nickname || user.username || '系统',
       };
       if (editing) {
-        upsertLocalBizRow<PaymentApplicationItem>('payment-application', {
+        const saved = upsertLocalBizRow<PaymentApplicationItem>('payment-application', {
           ...editing,
           ...payload,
         });
-        message.success('修改成功！');
+        const synced = await flushBizLocalServerSync(BIZ_KEY, [saved]);
+        if (synced) {
+          message.success('修改成功！');
+        } else {
+          message.warning('已保存在本机，但同步服务器失败，其他端暂时看不到，请检查网络后重试');
+        }
         setReloadKey((k) => k + 1);
       } else {
         setSubmitting(true);
@@ -902,6 +1052,8 @@ export default function PaymentApplicationPage() {
           if (dingtalkProcessInstanceId) {
             message.info(`钉钉OA实例：${dingtalkProcessInstanceId}`);
           }
+          // 后端已回写结账；本机同步标已结账，避免列表仍显示未结账
+          await markLocalSettlementsSettled(detailItems);
         } catch {
           message.warning('提交失败，已先保存到本地');
         } finally {
@@ -916,9 +1068,21 @@ export default function PaymentApplicationPage() {
           branch,
           dingtalkProcessInstanceId,
         });
+        const synced = await flushBizLocalServerSync(BIZ_KEY, [saved]);
+        if (!synced) {
+          message.warning('已保存在本机，但同步服务器失败，其他端暂时看不到，请检查网络后重试');
+        }
         setReloadKey((k) => k + 1);
         // 发起后展示流程图
-        setDetailRecord({ ...saved, dataId, processStatus, currentNode, currentHandler });
+        setDetailRecord({
+          ...saved,
+          dataId,
+          processStatus,
+          currentNode,
+          currentHandler,
+          branch,
+          dingtalkProcessInstanceId,
+        });
         setAutoShowProcess(true);
         setDetailOpen(true);
       }
@@ -926,8 +1090,10 @@ export default function PaymentApplicationPage() {
       setImageFileList([]);
       setReceiptFileList([]);
       setAddModalOpen(false);
-    } catch {
-      // validation failed
+    } catch (e) {
+      if (e instanceof Error && e.message) {
+        message.error(e.message);
+      }
     }
   };
 
@@ -942,54 +1108,76 @@ export default function PaymentApplicationPage() {
   const handleImport = () => setImportModalOpen(true);
 
   const handleExport = () => {
-    exportListRows({
-      allRows: displayData,
+    void exportListRows({
+      allRows: dataSource,
       selectedRowKeys,
       columns: PAYMENT_EXCEL_COLUMNS,
       fileName: '业务结算付款申请',
+      fetchAllRows: () =>
+        fetchAllFilteredBizRows(
+          BIZ_KEY,
+          { keyword: keyword || undefined, ...listQuery },
+          normalizeRow,
+        ),
     });
   };
 
-  const handleImportRows = async (rows: Record<string, unknown>[], mode: ImportMode) => {
+  const handleImportRows = async (
+    rows: Record<string, unknown>[],
+    mode: ImportMode,
+    options?: { triggerProcess: boolean },
+  ) => {
     const user = getStoredUser();
     const now = formatBizDateTime();
     const operator = user.nickname || user.username || '系统';
+    const triggerProcess = Boolean(options?.triggerProcess);
     const existing = getLocalBizRows<PaymentApplicationItem>(BIZ_KEY);
-    const normalized = rows.map((r) => ({
-      date: String(r.date ?? ''),
-      applicant: String(r.applicant ?? ''),
-      department: String(r.department ?? ''),
-      details: [] as PaymentDetailItem[],
-      totalAmount: String(r.totalAmount ?? ''),
-      totalAmountCapital: String(r.totalAmountCapital ?? ''),
-      vehicleCount: Number(r.vehicleCount) || 0,
-      totalTonnage: String(r.totalTonnage ?? ''),
-      paymentAccount: String(r.paymentAccount ?? ''),
-      paymentMethod: String(r.paymentMethod ?? ''),
-      payeeName1: String(r.payeeName1 ?? ''),
-      payeeAccount1: String(r.payeeAccount1 ?? ''),
-      bankName1: String(r.bankName1 ?? ''),
-      bankAccount1: String(r.bankAccount1 ?? ''),
-      image: '',
-      images: [] as string[],
-      payeeName2: '',
-      payeeAccount2: '',
-      bankName2: '',
-      bankAccount2: '',
-      attachment: '',
-      attachments: [] as string[],
-      paymentReason: String(r.paymentReason ?? ''),
-      paymentReceipt: '',
-      submitter: String(r.submitter ?? '') || operator,
-      submitTime: String(r.submitTime ?? '') || now,
-      updateTime: now,
-      processStatus: String(r.processStatus ?? ''),
-      currentNode: String(r.currentNode ?? ''),
-      currentHandler: String(r.currentHandler ?? ''),
-    }));
+    const baseTs = Date.now();
+    const normalized = rows.map((r, i) =>
+      withImportProcessFields(
+        {
+          date: String(r.date ?? ''),
+          applicant: String(r.applicant ?? ''),
+          department: '业务部',
+          details: [] as PaymentDetailItem[],
+          totalAmount: String(r.totalAmount ?? ''),
+          totalAmountCapital: String(r.totalAmountCapital ?? ''),
+          vehicleCount: Number(r.vehicleCount) || 0,
+          totalTonnage: String(r.totalTonnage ?? ''),
+          paymentAccount: String(r.paymentAccount ?? ''),
+          paymentMethod: String(r.paymentMethod ?? ''),
+          payeeName1: String(r.payeeName1 ?? ''),
+          payeeAccount1: String(r.payeeAccount1 ?? ''),
+          bankName1: String(r.bankName1 ?? ''),
+          bankAccount1: String(r.bankAccount1 ?? ''),
+          image: '',
+          images: [] as string[],
+          payeeName2: '',
+          payeeAccount2: '',
+          bankName2: '',
+          bankAccount2: '',
+          attachment: '',
+          attachments: [] as string[],
+          paymentReason: String(r.paymentReason ?? ''),
+          paymentReceipt: '',
+          submitter: String(r.submitter ?? '') || operator,
+          submitTime: String(r.submitTime ?? '') || now,
+          updateTime: now,
+          id: baseTs + i,
+        },
+        {
+          triggerProcess,
+          operator,
+          currentNode: '财务审核',
+          processStatus: 'processing',
+        },
+      ),
+    );
+    let savedForProcess: PaymentApplicationItem[] = [];
     if (mode === 'overwrite') {
-      const next = normalized.map((r, i) => ({ ...r, id: Date.now() + i }));
+      const next = normalized.map((r, i) => ({ ...r, id: baseTs + i })) as PaymentApplicationItem[];
       setLocalBizRows(BIZ_KEY, next);
+      savedForProcess = next;
       message.success(`已覆盖导入 ${next.length} 条（仅影响本地库，明细需另行编辑）`);
     } else {
       const { next, added, updated } = mergeImportedRows(
@@ -1000,27 +1188,54 @@ export default function PaymentApplicationPage() {
       );
       const withIds = next.map((r, i) => {
         if (r.id != null) return r as unknown as PaymentApplicationItem;
-        return { ...r, id: Date.now() + i } as unknown as PaymentApplicationItem;
+        return { ...r, id: baseTs + 10000 + i } as unknown as PaymentApplicationItem;
       });
       setLocalBizRows(BIZ_KEY, withIds);
+      savedForProcess = withIds;
       message.success(
         mode === 'update'
           ? `导入完成：新增 ${added}，更新 ${updated}`
           : `导入完成：新增 ${added} 条`,
       );
     }
+    if (triggerProcess) {
+      await batchStartImportProcesses({
+        bizKey: BIZ_KEY,
+        recordKeys: savedForProcess.map((r) => String(r.dataId || r.id)),
+        operatorName: operator,
+        currentNode: '财务审核',
+      });
+    }
     setReloadKey((k) => k + 1);
   };
 
   const handleDelete = () => {
+    if (!canDelete) {
+      message.warning('无删除权限');
+      return;
+    }
     if (selectedRowKeys.length === 0) {
       message.warning('请先选择要删除的数据');
       return;
     }
-    deleteLocalBizRows('payment-application', selectedRowKeys.map(Number));
-    setSelectedRowKeys([]);
-    setReloadKey((k) => k + 1);
-    message.success('删除成功');
+    const idSet = new Set(selectedRowKeys.map(String));
+    const rows = dataSource.filter((r) => idSet.has(String(r.id)));
+    if (!rows.length) {
+      message.warning('勾选的数据不在当前列表中，请重新勾选');
+      return;
+    }
+    Modal.confirm({
+      title: '确认删除',
+      content: `将选中的 ${rows.length} 条付款申请移入回收站，可在「系统管理 → 回收站」恢复。`,
+      okText: '移入回收站',
+      okType: 'danger',
+      onOk: async () => {
+        const count = await moveBizRowsToRecycleBin('payment-application', rows);
+        message.success(`已移入回收站 ${count} 条`);
+        setSelectedRowKeys([]);
+        setReloadKey((k) => k + 1);
+      },
+    });
   };
 
   const payeeUnitOnly = (selected?: string) => {
@@ -1054,11 +1269,18 @@ export default function PaymentApplicationPage() {
   const needDingtalkOa = !editing && Number.isFinite(addFormTotalAmount) && addFormTotalAmount >= 10000;
 
   const applySettlementToDetail = (row: Record<string, unknown>, detailKey: number) => {
+    // 选取结账行时按因子重算总价，避免历史浮点截断少 1 元带入付款申请
+    const recalcedTotal =
+      row.unitPrice == null || row.unitPrice === ''
+        ? row.totalPrice
+        : calcSettlementTotalPrice(row);
     setDetailItems((items) =>
       items.map((item) =>
         item.key === detailKey
           ? {
               ...item,
+              settlementId: row.id != null ? String(row.id) : undefined,
+              settlementDataId: row.dataId != null ? String(row.dataId) : undefined,
               vehicleVin: String(row.code || ''),
               overweightDate: String(row.weighDate || ''),
               plateNo: String(row.plateNumber || ''),
@@ -1083,7 +1305,7 @@ export default function PaymentApplicationPage() {
               selfDelivery: String(row.selfDelivery ?? ''),
               deductSmallParts: String(row.deductSmallParts ?? ''),
               unitPrice: String(row.unitPrice ?? ''),
-              totalPrice: String(row.totalPrice ?? ''),
+              totalPrice: String(recalcedTotal ?? ''),
               remark: String(row.remark || ''),
             }
           : item,
@@ -1189,7 +1411,12 @@ export default function PaymentApplicationPage() {
     { title: <span style={{ whiteSpace: 'nowrap' }}>扣柴油</span>, dataIndex: 'deductDiesel', width: 80, render: (v: string) => v || '暂无内容' },
     { title: <span style={{ whiteSpace: 'nowrap' }}>自送</span>, dataIndex: 'selfDelivery', width: 60, render: (v: string) => v || '暂无内容' },
     { title: <span style={{ whiteSpace: 'nowrap' }}>扣小件</span>, dataIndex: 'deductSmallParts', width: 80, render: (v: string) => v || '暂无内容' },
-    { title: <span style={{ whiteSpace: 'nowrap' }}>单价</span>, dataIndex: 'unitPrice', width: 70, render: (v: string) => v || '暂无内容' },
+    {
+      title: <span style={{ whiteSpace: 'nowrap' }}>单价</span>,
+      dataIndex: 'unitPrice',
+      width: 70,
+      render: (v: string) => (v == null || v === '' ? '暂无内容' : v),
+    },
     { title: <span style={{ whiteSpace: 'nowrap' }}>总价</span>, dataIndex: 'totalPrice', width: 80, render: (v: string) => v || '暂无内容' },
     { title: <span style={{ whiteSpace: 'nowrap' }}>备注</span>, dataIndex: 'remark', width: 100, render: (v: string) => v || '暂无内容' },
   ];
@@ -1200,7 +1427,9 @@ export default function PaymentApplicationPage() {
         bordered={false}
         styles={{ body: { padding: 0 } }}
         title={
-          <span style={{ fontSize: 16, fontWeight: 500 }}>业务结账付款申请（散户）</span>
+          <span style={{ fontSize: 16, fontWeight: 500 }}>
+            业务结账付款申请（散户{isBargainApp() ? '·议价' : ''}）
+          </span>
         }
       >
         {/* 操作工具栏 */}
@@ -1231,14 +1460,16 @@ export default function PaymentApplicationPage() {
             <Button icon={<ImportOutlined />} onClick={handleImport}>
               导入
             </Button>
-            <Tooltip title={selectedRowKeys.length ? `导出勾选的 ${selectedRowKeys.length} 条` : '未勾选时导出当前筛选数据'}>
+            <Tooltip title={selectedRowKeys.length ? `导出勾选的 ${selectedRowKeys.length} 条` : '未勾选时导出当前筛选的全部数据'}>
               <Button icon={<ExportOutlined />} onClick={handleExport}>
                 {selectedRowKeys.length ? `导出(${selectedRowKeys.length})` : '导出'}
               </Button>
             </Tooltip>
-            <Button icon={<DeleteOutlined />} onClick={handleDelete}>
-              删除
-            </Button>
+            {canDelete ? (
+              <Button icon={<DeleteOutlined />} onClick={handleDelete}>
+                删除
+              </Button>
+            ) : null}
             <Tooltip title="恢复默认列宽与列顺序">
               <Button
                 icon={<ColumnWidthOutlined />}
@@ -1259,7 +1490,13 @@ export default function PaymentApplicationPage() {
             onSelectedFieldsChange={(next) => {
               setSelectedFields(next);
               setPageSearchFieldKeys(PAGE_LIST_KEY, next);
-              setPageNo(1);
+              setFieldOps((prev) => {
+                const keep: Record<string, FieldFilterOp> = {};
+                next.forEach((k) => {
+                  if (prev[k]) keep[k] = prev[k];
+                });
+                return keep;
+              });
             }}
             fieldValues={fieldValues}
             onFieldValuesChange={(next) => {
@@ -1271,6 +1508,7 @@ export default function PaymentApplicationPage() {
             onRefresh={() => setReloadKey((k) => k + 1)}
             refreshLoading={loading}
           />
+            {columnVisibilityButton}
         </div>
 
         {/* 数据表格 */}
@@ -1279,9 +1517,10 @@ export default function PaymentApplicationPage() {
             rowKey="id"
             columns={columns}
             components={tableComponents}
-            dataSource={displayData}
+            dataSource={dataSource}
             loading={loading}
             scroll={{ x: scrollX }}
+          sticky={sticky}
             rowSelection={{
               selectedRowKeys,
               onChange: setSelectedRowKeys,
@@ -1376,7 +1615,11 @@ export default function PaymentApplicationPage() {
               </Col>
               <Col span={8}>
                 <Form.Item label={<span><span style={{ color: '#ff4d4f' }}>*</span>部门</span>} name="department" rules={[{ required: true, message: '请选择部门' }]}>
-                  <Select placeholder="请选择部门" options={departmentOptions} showSearch optionFilterProp="label" />
+                  <Select
+                    placeholder="业务部"
+                    options={[{ label: '业务部', value: '业务部' }]}
+                    disabled
+                  />
                 </Form.Item>
               </Col>
             </Row>
@@ -1391,7 +1634,7 @@ export default function PaymentApplicationPage() {
                 columns={addDetailColumns}
                 dataSource={detailItems}
                 pagination={false}
-                scroll={{ x: 1800 }}
+                scroll={{ x: 2600 }}
                 size="small"
                 footer={() => (
                   <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
@@ -1410,7 +1653,7 @@ export default function PaymentApplicationPage() {
                 showIcon
                 style={{ marginBottom: 16 }}
                 message="合计金额已达 1 万元（散户）"
-                description="提交后将发起钉钉 OA「散户收车付款申请（晋商银行）」，不走系统内审批。请确认当前登录账号已同步钉钉。大板车请使用「大板车业务结账付款申请」。"
+                description="提交后先给赵彩虹发起财务审核待办；她审核通过后再发起钉钉 OA「资金使用申请（工商银行）」。请确认赵彩虹账号与当前登录账号均已同步钉钉。"
               />
             ) : null}
 
@@ -1567,7 +1810,7 @@ export default function PaymentApplicationPage() {
                 {editing
                   ? '保存修改'
                   : needDingtalkOa
-                    ? '提交钉钉OA（晋商散户收车付款）'
+                    ? '提交钉钉OA（工商资金使用申请）'
                     : '提交申请（系统内审批）'}
               </Button>
               <Button
@@ -1631,6 +1874,8 @@ export default function PaymentApplicationPage() {
         columns={PAYMENT_EXCEL_COLUMNS}
         fileName="业务结算付款申请"
         matchKeys={['date', 'applicant', 'totalAmount']}
+        enableTriggerProcess
+        defaultTriggerProcess
         onImport={handleImportRows}
       />
     </div>

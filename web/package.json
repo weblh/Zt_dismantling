@@ -5,7 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host",
-    "build": "tsc && vite build",
+    "dev:bargain": "vite --host --mode development.bargain --port 5175",
+    "build": "tsc && vite build --mode admin",
+    "build:admin": "tsc && vite build --mode admin",
+    "build:bargain": "tsc && vite build --mode bargain",
     "preview": "vite preview"
   },
   "devDependencies": {

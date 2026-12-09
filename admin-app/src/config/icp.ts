@@ -10,3 +10,15 @@ export const ICP = {
   queryUrl: 'https://beian.miit.gov.cn/',
   sponsor: '山西华成攒碳循环科技有限公司',
 } as const;
+
+/** 公安部联网备案（对应域名 hxgc.cc） */
+export const MPS = {
+  /** 网站联网备案号（页脚展示） */
+  number: '晋公网安备14102402000501号',
+  /** 备案编号（查询参数） */
+  code: '14102402000501',
+  /** 备案查询 */
+  queryUrl: 'https://beian.mps.gov.cn/#/query/webSearch?code=14102402000501',
+  /** 备案编号图标（公安要求置于编号左侧） */
+  iconUrl: '/beian.png',
+} as const;

@@ -185,23 +185,19 @@ export default function FundUsageApplicationPage() {
       return;
     }
 
-    const selectedItems = items.filter((item) => selectedRowKeys.includes(item.id));
-    const importDates = new Set(
-      selectedItems.map((item) => (item.createdAt ? dayjs(item.createdAt).format('YYYY-MM-DD') : '')),
-    );
-    importDates.delete('');
-    if (importDates.size > 1) {
-      message.warning('批量写入要求所选明细的入库日期相同');
-      return;
-    }
-
     setBatchPushLoading(true);
     try {
       const res = await batchPushFundUsageItemsToKingdee(selectedRowKeys);
       const voucherNumber = res.data.voucherNumber || res.data.voucherId || '-';
-      const action = res.data.savedMode === 'appended' ? '已追加到银字凭证' : '已新建银字凭证';
       const count = res.data.itemCount ?? selectedRowKeys.length;
-      message.success(`${action}：${voucherNumber}（共 ${count} 条明细）`);
+      const action =
+        res.data.savedMode === 'multi'
+          ? '已按入库日期分组写入'
+          : res.data.savedMode === 'appended'
+            ? '已追加到银字凭证'
+            : '已新建银字凭证';
+      const suffix = res.data.explanation ? `；${res.data.explanation}` : '';
+      message.success(`${action}：${voucherNumber}（共 ${count} 条明细）${suffix}`);
       setSelectedRowKeys([]);
       await fetchItems();
     } catch {
@@ -216,9 +212,15 @@ export default function FundUsageApplicationPage() {
     try {
       const res = await pushFundUsageApplicationToKingdee(applicationId);
       const voucherNumber = res.data.voucherNumber || res.data.voucherId || '-';
-      const action = res.data.savedMode === 'appended' ? '已追加到银字凭证' : '已新建银字凭证';
       const count = res.data.itemCount ?? 0;
-      message.success(`${action}：${voucherNumber}（本申请共 ${count} 条明细）`);
+      const action =
+        res.data.savedMode === 'multi'
+          ? '已按入库日期分组写入'
+          : res.data.savedMode === 'appended'
+            ? '已追加到银字凭证'
+            : '已新建银字凭证';
+      const suffix = res.data.explanation ? `；${res.data.explanation}` : '';
+      message.success(`${action}：${voucherNumber}（本申请共 ${count} 条明细）${suffix}`);
       setSelectedRowKeys([]);
       await fetchItems();
       if (detailVisible && detail?.id === applicationId) {

@@ -18,6 +18,14 @@ set DB_USERNAME=hcr
 
 set DB_PASSWORD=123456
 
+REM 华成攒碳合屏「同步议价」：默认复用上面的 DB_* 连 dismantling_platform_yj
+REM 若议价库账号不同，再单独设置（账号需对 yj 库有 SELECT）
+REM set PRICING_MIRROR_DB_HOST=localhost
+REM set PRICING_MIRROR_DB_PORT=3306
+REM set PRICING_MIRROR_DB_USERNAME=hcr
+REM set PRICING_MIRROR_DB_PASSWORD=123456
+REM set PRICING_MIRROR_SYNC_ENABLED=true
+
 
 
 REM DingTalk Stream (optional overrides; defaults are in application-prod.yml)

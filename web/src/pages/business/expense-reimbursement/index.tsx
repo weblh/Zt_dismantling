@@ -263,28 +263,19 @@ export default function ExpenseReimbursementPage() {
       return;
     }
 
-    const selectedItems =
-      viewMode === 'item'
-        ? items.filter((item) => idsToPush.includes(item.id))
-        : approvalGroups
-            .flatMap((group) => group.items)
-            .filter((item) => idsToPush.includes(item.id));
-    const importDates = new Set(
-      selectedItems.map((item) => (item.createdAt ? dayjs(item.createdAt).format('YYYY-MM-DD') : '')),
-    );
-    importDates.delete('');
-    if (importDates.size > 1) {
-      message.warning('批量写入要求所选明细的入库日期相同');
-      return;
-    }
-
     setBatchPushLoading(true);
     try {
       const res = await batchPushExpenseReimbursementToKingdee(idsToPush);
       const voucherNumber = res.data.voucherNumber || res.data.voucherId || '-';
-      const action = res.data.savedMode === 'appended' ? '已追加到银字凭证' : '已新建银字凭证';
       const count = res.data.itemCount ?? idsToPush.length;
-      message.success(`${action}：${voucherNumber}（共 ${count} 条明细）`);
+      const action =
+        res.data.savedMode === 'multi'
+          ? '已按入库日期分组写入'
+          : res.data.savedMode === 'appended'
+            ? '已追加到银字凭证'
+            : '已新建银字凭证';
+      const suffix = res.data.explanation ? `；${res.data.explanation}` : '';
+      message.success(`${action}：${voucherNumber}（共 ${count} 条明细）${suffix}`);
       setSelectedRowKeys([]);
       setSelectedApprovalKeys([]);
       await fetchItems();
@@ -300,9 +291,15 @@ export default function ExpenseReimbursementPage() {
     try {
       const res = await pushReimbursementToKingdee(reimbursementId);
       const voucherNumber = res.data.voucherNumber || res.data.voucherId || '-';
-      const action = res.data.savedMode === 'appended' ? '已追加到银字凭证' : '已新建银字凭证';
       const count = res.data.itemCount ?? 0;
-      message.success(`${action}：${voucherNumber}（本审批共 ${count} 条明细）`);
+      const action =
+        res.data.savedMode === 'multi'
+          ? '已按入库日期分组写入'
+          : res.data.savedMode === 'appended'
+            ? '已追加到银字凭证'
+            : '已新建银字凭证';
+      const suffix = res.data.explanation ? `；${res.data.explanation}` : '';
+      message.success(`${action}：${voucherNumber}（本审批共 ${count} 条明细）${suffix}`);
       setSelectedRowKeys([]);
       await fetchItems();
       if (detail && detail.reimbursementId === reimbursementId) {

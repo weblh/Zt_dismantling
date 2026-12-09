@@ -13,6 +13,15 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
+if exist "%~dp0package\backend\dismantling-bargain-backend-1.0.0.jar" (
+  echo Starting bargain backend...
+  call start-bargain-backend.bat
+  if errorlevel 1 (
+    echo [ERROR] Bargain backend failed to start. See package\backend\logs\bargain-backend.log
+    pause
+    exit /b 1
+  )
+)
 
 echo [3/3] Starting nginx...
 cd /d "%~dp0tools\nginx"

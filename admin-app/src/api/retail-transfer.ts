@@ -56,6 +56,12 @@ export interface RetailTransferExistResult {
   uncheckedCount?: number;
   periodsQueried?: string[];
   kingdeeEntryCount?: number;
+  kingdeeTransferPoolCount?: number;
+  kingdeePoolUnusedCount?: number;
+  kingdeePurchaseDays?: string[];
+  notFoundByDay?: string[];
+  /** 未找到按 sheet 类型，如 议价×818、日期sheet×33 */
+  notFoundBySheet?: string[];
   items: RetailTransferExistItem[];
 }
 
@@ -103,6 +109,25 @@ export function checkRetailTransferKingdeeExists(data: {
     url: '/kingdee/retail-transfer/check-kingdee-exists',
     method: 'post',
     data,
-    timeout: 120000,
+    timeout: 180000,
+  });
+}
+
+export interface RetailTransferPushResult {
+  voucherId?: string;
+  voucherNumber?: string;
+  voucherGroup?: string;
+  explanation?: string;
+  savedMode?: string;
+  itemCount?: number;
+}
+
+/** ids 为空则写入全部可推送台账（已反写命中的会跳过） */
+export function batchPushRetailTransferToKingdee(ids?: number[], accountId?: number) {
+  return request<RetailTransferPushResult>({
+    url: '/kingdee/retail-transfer/batch-push-kingdee-voucher',
+    method: 'post',
+    data: { ids, accountId },
+    timeout: 180000,
   });
 }

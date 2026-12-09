@@ -36,7 +36,7 @@ const gripStyle: CSSProperties = {
 };
 
 /**
- * antd Table 表头：右侧拖拽改宽；左侧把手拖拽改列序。
+ * antd Table 表头：右侧拖拽改宽；可选左侧把手拖拽改列序（默认关闭）。
  * 注意：不能内联写 position:relative，否则会盖掉固定列的 position:sticky，
  * 导致表头与内容错位、出现空白（编号等固定列标题看起来「跑到后面」）。
  */

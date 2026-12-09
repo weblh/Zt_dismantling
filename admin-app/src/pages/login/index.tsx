@@ -3,7 +3,7 @@ import { Button, Divider, Form, Input, Tabs, message } from 'antd';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { dingtalkFreeLogin, dingtalkQrCallback, getDingtalkQrConfig, login } from '@/api/auth';
 import IcpBeianLink from '@/components/IcpBeianLink';
-import { canAccessApp } from '@/config/apps';
+import { currentAppBrandName, isBargainApp } from '@/config/apps';
 import { isDingTalkEnv, requestDingTalkAuthCode } from '@/utils/dingtalk';
 import { getToken, setAuth } from '@/utils/authStorage';
 
@@ -81,10 +81,6 @@ export default function LoginPage() {
     try {
       setLoading(true);
       const res = await login(values);
-      if (!canAccessApp('receipt', res.data.user)) {
-        message.error('当前账号无权访问「汽车拆解-收车」');
-        return;
-      }
       persistLogin(res.data.token, res.data.user);
       message.success('登录成功');
       navigate('/app');
@@ -99,9 +95,11 @@ export default function LoginPage() {
     <div className="login-page">
       <div className="login-card">
         <div className="login-header">
-          <img className="login-logo" src="/favicon.svg" alt="logo" />
-          <h1>汽车拆解-收车</h1>
-          <p style={{ color: '#999', marginTop: 8 }}>自建平台 · 钉钉账号登录</p>
+          <img className="login-logo" src="/brand-logo.png" alt="华成攒碳" />
+          <h1>{currentAppBrandName()}</h1>
+          <p style={{ color: '#999', marginTop: 8 }}>
+            {isBargainApp() ? '议价系统 · 钉钉账号登录' : '自建平台 · 钉钉账号登录'}
+          </p>
         </div>
         <Tabs
           items={[

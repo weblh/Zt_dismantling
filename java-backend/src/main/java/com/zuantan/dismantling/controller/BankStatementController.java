@@ -126,6 +126,9 @@ public class BankStatementController {
         try {
             BankStatementExistCheckRequest body =
                     request != null ? request : new BankStatementExistCheckRequest();
+            // 查重前先按用途/摘要对照历史分类，补齐未设的业务类型
+            bankStatementService.tagResidualFeeRows();
+            bankStatementService.tagLearnedTypeRows();
             BankStatementKingdeeExistResultVO result = bankStatementKingdeeExistService.checkExists(
                     body.getIds(), body.getAccountId(), body.getBankSource(), body.getAccountingPeriods());
             return Result.success("检查完成：金蝶已存在 " + result.getExistsCount()

@@ -5,56 +5,142 @@ import {
   InputNumber, message, Image, Tooltip,
 } from 'antd';
 import {
-  PlusOutlined, ExportOutlined, DeleteOutlined,
+  PlusOutlined, ImportOutlined, ExportOutlined, DeleteOutlined,
   HistoryOutlined, UploadOutlined, ColumnWidthOutlined,
 } from '@ant-design/icons';
-import { type ExcelColumn, exportListRows } from '@/utils/excelIo';
+import {
+  type ExcelColumn,
+  type ImportMode,
+  exportListRows,
+  mergeImportedRows,
+  parseNumberCell,
+} from '@/utils/excelIo';
+import { fetchAllFilteredBizRows } from '@/utils/fetchAllFilteredBizRows';
 import type { ColumnsType } from 'antd/es/table';
 import { makeEditColumn } from '@/components/TableEditColumn';
 import BusinessJdySyncButtons from '@/components/BusinessJdySyncButtons';
-import BasicFuzzyFilter, {
-  filterBasicRows,
-  filterBasicRowsByFieldValues,
-} from '@/components/BasicFuzzyFilter';
+import BasicFuzzyFilter from '@/components/BasicFuzzyFilter';
 import EditableCell from '@/components/EditableCell';
 import BizRecordSidePanel from '@/components/BizRecordSidePanel';
+import BizExcelImportModal, { type BizExcelImportOptions } from '@/components/BizExcelImportModal';
 import PartApprovalDetailDrawer from '@/components/PartApprovalDetailDrawer';
 import { getJdyBusinessData, syncJdyPartApproval } from '@/api/jdy';
 import { appendBizDataLog } from '@/api/bizRecordMeta';
 import { getStoredUser } from '@/config/apps';
-import { formatBizDateTime } from '@/utils/localBizStore';
+import {
+  formatBizDateTime,
+  getLocalBizRows,
+  setLocalBizRows,
+} from '@/utils/localBizStore';
+import {
+  batchStartImportProcesses,
+  resolveImportRecordKey,
+  withImportProcessFields,
+} from '@/utils/bizImportProcess';
+import { resolveSalesApprovalRecordKey } from '@/utils/salesApprovalRecordKey';
+import {
+  collectUsedSalesCodes,
+  dedupeSalesApprovalRows,
+  mergeLocalRemoteSalesRows,
+  upsertSalesLocalRow,
+} from '@/utils/salesApprovalRows';
 import { useListTableConfig, getColumnKey } from '@/hooks/useListTableConfig';
+import { useServerListQuery } from '@/hooks/useServerListQuery';
 import { getPageListConfig, setPageSearchFieldKeys } from '@/utils/listUiConfig';
 import dayjs from 'dayjs';
 import type { UploadFile, UploadProps } from 'antd/es/upload/interface';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { withMobilePagination } from '@/utils/mobileUi';
-import { resolveNextSalesCode } from '@/utils/salesCode';
+import { nextSalesCodeFromList, resolveNextSalesCode } from '@/utils/salesCode';
+import { collectUploadImages } from '@/utils/h5Upload';
+import type { FieldFilterOp } from '@/utils/fieldFilterOps';
 
 const BIZ_KEY = 'part-approval';
 const PAGE_LIST_KEY = 'sales.part-approval';
+const DEFAULT_SORT = { key: 'submitTime', order: 'descend' as const };
 
 const EXCEL_COLUMNS: ExcelColumn[] = [
-  { key: 'code', title: '编号' },
-  { key: 'deliveryDate', title: '出货日期' },
-  { key: 'syncDate', title: '过磅同步日期' },
-  { key: 'carNo', title: '车号' },
-  { key: 'receiver', title: '收货单位' },
-  { key: 'warehouse', title: '仓库' },
-  { key: 'productName', title: '品名' },
-  { key: 'model', title: '型号' },
-  { key: 'grossWeight', title: '毛重' },
-  { key: 'tareWeight', title: '皮重' },
-  { key: 'netWeight', title: '净重' },
-  { key: 'unitPrice', title: '单价' },
-  { key: 'totalPrice', title: '总价' },
-  { key: 'customer', title: '客户' },
-  { key: 'address', title: '地址' },
-  { key: 'contact', title: '联系方式' },
-  { key: 'paymentStatus', title: '回款情况' },
-  { key: 'submitter', title: '提交人' },
-  { key: 'submitTime', title: '提交时间' },
-  { key: 'updateTime', title: '更新时间' },
+  { key: 'dataId', title: 'data_id', aliases: ['dataId', '数据ID', '简道云ID'], optional: true },
+  { key: 'code', title: '编号', aliases: ['流水号', '单据编号'], optional: true },
+  {
+    key: 'deliveryDate',
+    title: '出货日期',
+    aliases: ['出库日期', '销售日期', '日期'],
+  },
+  {
+    key: 'syncDate',
+    title: '过磅同步日期',
+    aliases: ['过磅司称日期', '司称日期'],
+    optional: true,
+  },
+  { key: 'carNo', title: '车号', aliases: ['车牌号', '车牌'] },
+  { key: 'receiver', title: '收货单位', aliases: ['收货方'], optional: true },
+  { key: 'warehouse', title: '仓库', aliases: ['库房'], optional: true },
+  { key: 'productName', title: '品名', aliases: ['产品名称', '物料名称'] },
+  { key: 'model', title: '型号', aliases: ['规格', '规格型号'], optional: true },
+  { key: 'grossWeight', title: '毛重', importParse: parseNumberCell, optional: true },
+  { key: 'tareWeight', title: '皮重', importParse: parseNumberCell, optional: true },
+  { key: 'netWeight', title: '净重', importParse: parseNumberCell, optional: true },
+  {
+    key: 'contractNo',
+    title: '合同号',
+    aliases: ['合同编号', '合同'],
+    optional: true,
+  },
+  {
+    key: 'unitPrice',
+    title: '单价',
+    aliases: [
+      '单价 (RMB/吨不含税)',
+      '单价(RMB/吨不含税)',
+      '单价 (RMB/吨含税)',
+      '单价(RMB/吨含税)',
+      '单价 (RMB/吨)',
+      '单价(RMB/吨)',
+      'RMB/吨',
+    ],
+    importParse: parseNumberCell,
+    optional: true,
+  },
+  {
+    key: 'totalPrice',
+    title: '总价',
+    aliases: [
+      '总价 （不含税）',
+      '总价(不含税)',
+      '总价 （含税）',
+      '总价(含税)',
+      '合价 (含税)',
+      '合价(含税)',
+      '合价',
+      '价 (含税)',
+      '价(含税)',
+    ],
+    importParse: parseNumberCell,
+    optional: true,
+  },
+  { key: 'customer', title: '客户', aliases: ['客户名称'], optional: true },
+  { key: 'address', title: '地址', aliases: ['收货地址'], optional: true },
+  { key: 'contact', title: '联系方式', aliases: ['电话', '手机号', '联系电话'], optional: true },
+  { key: 'paymentStatus', title: '回款情况', aliases: ['回款状态'], optional: true },
+  {
+    key: 'outWeight',
+    title: '出库吨重',
+    aliases: ['出库重量', '出库吨'],
+    importParse: parseNumberCell,
+    optional: true,
+  },
+  {
+    key: 'actualAmount',
+    title: '实际到账金额',
+    aliases: ['时间到账金额', '到账金额', '实收金额'],
+    importParse: parseNumberCell,
+    optional: true,
+  },
+  { key: 'description', title: '情况说明', aliases: ['说明', '备注'], optional: true },
+  { key: 'submitter', title: '提交人', optional: true },
+  { key: 'submitTime', title: '提交时间', optional: true },
+  { key: 'updateTime', title: '更新时间', optional: true },
 ];
 
 
@@ -67,6 +153,7 @@ const INLINE_TEXT_KEYS = new Set([
   'address',
   'contact',
   'contractNo',
+  'paymentStatus',
   'description',
 ]);
 const INLINE_NUMBER_KEYS = new Set([
@@ -257,7 +344,7 @@ const baseColumns: ColumnsType<ApprovalItem> = [
   { title: <span style={{ whiteSpace: 'nowrap' }}>毛重</span>, dataIndex: 'grossWeight', width: 90, align: 'right', render: formatVal },
   { title: <span style={{ whiteSpace: 'nowrap' }}>皮重</span>, dataIndex: 'tareWeight', width: 90, align: 'right', render: formatVal },
   { title: <span style={{ whiteSpace: 'nowrap' }}>净重</span>, dataIndex: 'netWeight', width: 90, align: 'right', render: formatVal },
-  { title: <span style={{ whiteSpace: 'nowrap' }}>合同编号</span>, dataIndex: 'contractNo', width: 120 },
+  { title: <span style={{ whiteSpace: 'nowrap' }}>合同号</span>, dataIndex: 'contractNo', width: 120 },
   { title: <span style={{ whiteSpace: 'nowrap' }}>单价(RMB/吨不含税)</span>, dataIndex: 'unitPrice', width: 160, align: 'right', render: formatVal },
   {
     title: <span style={{ whiteSpace: 'nowrap' }}>总价(不含税)</span>,
@@ -309,10 +396,28 @@ const baseColumns: ColumnsType<ApprovalItem> = [
     title: <span style={{ whiteSpace: 'nowrap' }}>流程状态</span>,
     dataIndex: 'processStatus',
     width: 100,
-    render: (val: string, record: ApprovalItem) => <Tag color={record.processStatusColor}>{val}</Tag>,
+    fixed: 'right',
+    render: (val: string) => {
+      const colorMap: Record<string, string> = {
+        已通过: 'green',
+        审批中: 'blue',
+        已驳回: 'red',
+      };
+      return <Tag color={colorMap[val] || 'default'}>{val || '—'}</Tag>;
+    },
   },
-  { title: <span style={{ whiteSpace: 'nowrap' }}>当前节点</span>, dataIndex: 'currentNode', width: 110 },
-  { title: <span style={{ whiteSpace: 'nowrap' }}>当前负责人</span>, dataIndex: 'currentHandler', width: 100 },
+  {
+    title: <span style={{ whiteSpace: 'nowrap' }}>当前节点</span>,
+    dataIndex: 'currentNode',
+    width: 110,
+    render: (val: string) => (val && val !== '-' ? val : ''),
+  },
+  {
+    title: <span style={{ whiteSpace: 'nowrap' }}>当前负责人</span>,
+    dataIndex: 'currentHandler',
+    width: 100,
+    render: (val: string) => (val && val !== '-' ? val : ''),
+  },
 ];
 
 const FILTER_FIELDS = [
@@ -334,6 +439,15 @@ const FILTER_FIELDS = [
       { label: '未回款', value: '未回款' },
     ],
   },
+  {
+    key: 'processStatus',
+    label: '流程状态',
+    options: [
+      { label: '审批中', value: '审批中' },
+      { label: '已通过', value: '已通过' },
+      { label: '已驳回', value: '已驳回' },
+    ],
+  },
   { key: 'description', label: '情况说明' },
 ];
 
@@ -348,39 +462,55 @@ const FIELD_LABELS: Record<string, string> = {
   contact: '联系方式',
   outWeight: '出库吨重',
   actualAmount: '实际到账金额',
+  processStatus: '流程状态',
+  currentNode: '当前节点',
+  currentHandler: '当前负责人',
 };
 
-function salesRecordKey(record: Pick<ApprovalItem, 'key' | 'dataId' | 'id'> | null | undefined) {
-  if (!record) return undefined;
-  if (record.dataId) return String(record.dataId);
-  if (record.id != null && record.id !== '') return String(record.id);
-  if (record.key) return String(record.key);
-  return undefined;
+function salesRecordKey(
+  record: Pick<ApprovalItem, 'key' | 'dataId' | 'id' | 'code'> | null | undefined,
+) {
+  const k = resolveSalesApprovalRecordKey(record);
+  return k || undefined;
+}
+
+function normalizeProcessStatus(raw: unknown): string {
+  const text = String(raw ?? '').trim();
+  if (!text) return '审批中';
+  if (text === 'completed' || text === '已完成' || text === '流转完成') return '已通过';
+  if (text === 'rejected') return '已驳回';
+  if (text === 'processing' || text === '进行中') return '审批中';
+  return text;
 }
 
 function mapSalesRow(r: Record<string, unknown>): ApprovalItem {
   const productName = String(r.productName || '');
-  const processStatus = String(r.processStatus || '');
+  const processStatus = normalizeProcessStatus(r.processStatus);
   const processStatusColor =
-    processStatus === '已通过' || processStatus === '已完成'
+    processStatus === '已通过'
       ? 'green'
       : processStatus === '已驳回'
         ? 'red'
-        : processStatus
-          ? 'processing'
-          : 'default';
+        : 'blue';
   const image = toUrlList(r.image as string[] | string | null);
   const attachment = toUrlList(r.attachment as string[] | string | null);
+  const code = String(r.code ?? '').trim();
+  const id = r.id as number | string | undefined;
+  // 列表 key 必须唯一：优先编号，绝不用可能重复的 dataId
+  const key = code || String(r.key ?? '').trim() || (id != null ? `id:${id}` : '');
   return {
     ...(r as unknown as ApprovalItem),
-    key: String(r.id ?? r.dataId ?? r.key ?? ''),
-    dataId: r.dataId != null ? String(r.dataId) : undefined,
-    id: r.id as number | string | undefined,
+    key,
+    code,
+    dataId: r.dataId != null && String(r.dataId).trim() ? String(r.dataId).trim() : undefined,
+    id,
     description: String(r.description ?? r.remark ?? ''),
     productName,
     productNameColor: productColors[productName] || String(r.productNameColor || 'default'),
     processStatus,
     processStatusColor: String(r.processStatusColor || processStatusColor),
+    currentNode: String(r.currentNode || ''),
+    currentHandler: String(r.currentHandler || ''),
     image,
     attachment,
     hasImage: image.length > 0,
@@ -400,6 +530,17 @@ export default function PartApproval() {
     const keys = getPageListConfig(PAGE_LIST_KEY).searchFieldKeys || [];
     return Object.fromEntries(keys.map((key) => [key, '']));
   });
+  const [fieldOps, setFieldOps] = useState<Record<string, FieldFilterOp>>({});
+
+  const resetToFirstPage = useCallback(() => setPageNo(1), []);
+  const { onSortChange, listQuery } = useServerListQuery({
+    defaultSort: DEFAULT_SORT,
+    selectedFields,
+    fieldValues,
+    fieldOps,
+    onFiltersChangeResetPage: resetToFirstPage,
+  });
+
   const [dataSource, setDataSource] = useState<ApprovalItem[]>([]);
   const [total, setTotal] = useState(0);
   const [pageNo, setPageNo] = useState(1);
@@ -412,6 +553,8 @@ export default function PartApproval() {
   const [metaTick, setMetaTick] = useState(0);
   const [detailOpen, setDetailOpen] = useState(false);
   const [detailRecord, setDetailRecord] = useState<ApprovalItem | null>(null);
+  const [importModalOpen, setImportModalOpen] = useState(false);
+  const [savingForm, setSavingForm] = useState(false);
   const [form] = Form.useForm();
 
   const [imageFileList, setImageFileList] = useState<UploadFile[]>([]);
@@ -423,6 +566,15 @@ export default function PartApproval() {
   }, []);
 
   useEffect(() => {
+    const local = getLocalBizRows<ApprovalItem>(BIZ_KEY);
+    const cleaned = dedupeSalesApprovalRows(local);
+    if (cleaned.length !== local.length) {
+      setLocalBizRows(BIZ_KEY, cleaned);
+      setReloadKey((k) => k + 1);
+    }
+  }, []);
+
+  useEffect(() => {
     let cancelled = false;
     (async () => {
       setLoading(true);
@@ -431,9 +583,11 @@ export default function PartApproval() {
           pageNo,
           pageSize,
           keyword: keyword || undefined,
+          ...listQuery,
         });
         if (cancelled) return;
-        setDataSource(((res.data?.records || []) as Record<string, unknown>[]).map(mapSalesRow));
+        const remote = ((res.data?.records || []) as Record<string, unknown>[]).map(mapSalesRow);
+        setDataSource(remote);
         setTotal(res.data?.total || 0);
       } catch {
         if (!cancelled) {
@@ -448,7 +602,7 @@ export default function PartApproval() {
     return () => {
       cancelled = true;
     };
-  }, [pageNo, pageSize, keyword, reloadKey]);
+  }, [keyword, reloadKey, listQuery, pageNo, pageSize]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -459,13 +613,6 @@ export default function PartApproval() {
     }, 300);
     return () => clearTimeout(timer);
   }, [searchValue, keyword]);
-
-  const displayData = useMemo(() => {
-    if (selectedFields.length > 0) {
-      return filterBasicRowsByFieldValues(dataSource, fieldValues, selectedFields);
-    }
-    return filterBasicRows(dataSource, searchValue, selectedFields);
-  }, [dataSource, searchValue, selectedFields, fieldValues]);
 
   const handleAdd = async () => {
     setEditing(null);
@@ -642,29 +789,86 @@ export default function PartApproval() {
     columns,
     components: tableComponents,
     scrollX,
+    sticky,
     resetColumnSettings,
-  } = useListTableConfig<ApprovalItem>({
+    columnVisibilityButton,
+    } = useListTableConfig<ApprovalItem>({
     pageKey: PAGE_LIST_KEY,
     defaultColumns,
     minScrollX: 4000,
+    defaultSort: DEFAULT_SORT,
+    onSortChange,
+    headerMenu: {
+      fieldValues,
+      onFieldValuesChange: setFieldValues,
+      selectedFields,
+      onSelectedFieldsChange: (nextKeys) => {
+        setSelectedFields(nextKeys);
+        setFieldOps((prev) => {
+          const keep: Record<string, FieldFilterOp> = {};
+          nextKeys.forEach((k) => {
+            if (prev[k]) keep[k] = prev[k];
+          });
+          return keep;
+        });
+      },
+      fieldOps,
+      onFieldOpsChange: setFieldOps,
+      optionSource: dataSource,
+      excludeKeys: ['action'],
+    },
   });
 
   const handleModalOk = async (saveDraft: boolean) => {
+    if (savingForm) return;
+    setSavingForm(true);
     try {
       const values = await form.validateFields();
       const user = getStoredUser();
       const now = formatBizDateTime();
       const operator = user.nickname || user.username || '系统';
-      const image = imageFileList.map((f) => f.url || f.thumbUrl || '').filter(Boolean);
-      const attachment = attachmentFileList.map((f) => f.url || f.thumbUrl || '').filter(Boolean);
+      const image = await collectUploadImages(imageFileList, 9);
+      const attachment = await collectUploadImages(attachmentFileList, 9);
       let code = String(values.code || '').trim();
       if (!editing) {
+        const usedCodes = collectUsedSalesCodes(
+          dataSource,
+          getLocalBizRows<ApprovalItem>(BIZ_KEY),
+        );
         code = await resolveNextSalesCode(
           'part-approval',
-          dataSource.map((r) => r.code),
+          usedCodes,
           values.deliveryDate || dayjs(),
         );
+        const used = new Set(usedCodes);
+        if (used.has(code)) {
+          code = nextSalesCodeFromList('part-approval', [...usedCodes, code], values.deliveryDate || dayjs());
+        }
       }
+      const wasRejected =
+        !!editing &&
+        (String(editing.processStatus || '').includes('驳回') ||
+          String(editing.processStatus || '') === 'rejected');
+      const processFields = saveDraft
+        ? {
+            processStatus: editing?.processStatus || '草稿',
+            processStatusColor: editing?.processStatusColor || 'default',
+            currentNode: editing?.currentNode || '-',
+            currentHandler: editing?.currentHandler || '-',
+          }
+        : wasRejected || !editing
+          ? {
+              processStatus: '审批中',
+              processStatusColor: 'blue',
+              currentNode: '库管',
+              currentHandler: '库管员',
+            }
+          : {
+              processStatus: editing?.processStatus || '审批中',
+              processStatusColor: editing?.processStatusColor || 'blue',
+              currentNode: editing?.currentNode || '库管',
+              currentHandler: editing?.currentHandler || '库管员',
+            };
       const payload = {
         ...values,
         code,
@@ -676,19 +880,54 @@ export default function PartApproval() {
         submitter: editing?.submitter || operator,
         submitTime: editing?.submitTime || now,
         updateTime: now,
+        ...processFields,
       };
       let saved: ApprovalItem;
       if (editing) {
         saved = { ...editing, ...payload };
-        setDataSource((prev) => prev.map((r) => (r.key === editing.key ? saved : r)));
-        message.success(saveDraft ? '草稿保存成功' : '修改成功');
+        setLocalBizRows(BIZ_KEY, upsertSalesLocalRow(getLocalBizRows<ApprovalItem>(BIZ_KEY), saved));
+        setDataSource((prev) =>
+          dedupeSalesApprovalRows(
+            prev.map((r) =>
+              r.key === editing.key || r.id === editing.id || (editing.code && r.code === editing.code)
+                ? saved
+                : r,
+            ),
+          ),
+        );
+        message.success(
+          saveDraft ? '草稿保存成功' : wasRejected ? '已重新提交' : '修改成功',
+        );
+        if (!saveDraft && wasRejected) {
+          const rk = salesRecordKey(saved);
+          if (rk) {
+            await batchStartImportProcesses({
+              bizKey: BIZ_KEY,
+              recordKeys: [rk],
+              operatorName: operator,
+              notify: false,
+            });
+          }
+        }
       } else {
+        const id = Date.now();
         saved = {
-          key: String(Date.now()),
           ...payload,
+          dataId: undefined,
+          id,
+          key: code || String(id),
         } as ApprovalItem;
-        setDataSource((prev) => [saved, ...prev]);
+        setLocalBizRows(BIZ_KEY, upsertSalesLocalRow(getLocalBizRows<ApprovalItem>(BIZ_KEY), saved));
+        setDataSource((prev) => dedupeSalesApprovalRows([saved, ...prev]));
         message.success(saveDraft ? '草稿保存成功' : '提交成功');
+        if (!saveDraft) {
+          await batchStartImportProcesses({
+            bizKey: BIZ_KEY,
+            recordKeys: [salesRecordKey(saved) || String(id)],
+            operatorName: operator,
+            notify: false,
+          });
+        }
       }
       const recordKey = salesRecordKey(saved);
       if (recordKey) {
@@ -707,8 +946,11 @@ export default function PartApproval() {
       setImageFileList([]);
       setAttachmentFileList([]);
       setModalOpen(false);
-    } catch {
-      message.error('请填写必要信息');
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : '';
+      message.error(msg && !/validat/i.test(msg) ? msg : '请填写必要信息');
+    } finally {
+      setSavingForm(false);
     }
   };
 
@@ -734,14 +976,165 @@ export default function PartApproval() {
 
   
   const handleExport = () => {
-    exportListRows({
-      allRows: displayData,
-      selectedRowKeys: selectedRowKeys,
+    void exportListRows({
+      allRows: dataSource,
+      selectedRowKeys,
       columns: EXCEL_COLUMNS,
       fileName: '配件销售审批单',
+      rowKey: (r) => r.key || String(r.id ?? r.code ?? ''),
+      fetchAllRows: () =>
+        fetchAllFilteredBizRows(
+          BIZ_KEY,
+          { keyword: keyword || undefined, ...listQuery },
+          mapSalesRow,
+        ),
     });
   };
 
+  const handleImportRows = async (
+    rows: Record<string, unknown>[],
+    mode: ImportMode,
+    options?: BizExcelImportOptions,
+  ) => {
+    const user = getStoredUser();
+    const now = formatBizDateTime();
+    const operator = user.nickname || user.username || '系统';
+    const triggerProcess = Boolean(options?.triggerProcess);
+    const existing = getLocalBizRows<ApprovalItem>(BIZ_KEY);
+    const baseTs = Date.now();
+    const codeSeed = [
+      ...dataSource.map((r) => r.code),
+      ...existing.map((r) => r.code),
+    ].filter(Boolean);
+    const normalized: Record<string, unknown>[] = [];
+    for (let i = 0; i < rows.length; i += 1) {
+      const r = rows[i];
+      const productName = String(r.productName ?? '');
+      const dataId = String(r.dataId ?? '').trim() || undefined;
+      const id = baseTs + i;
+      let code = String(r.code ?? '').trim();
+      if (!code) {
+        try {
+          code = await resolveNextSalesCode(
+            'part-approval',
+            codeSeed,
+            r.deliveryDate ? dayjs(String(r.deliveryDate)) : dayjs(),
+          );
+        } catch {
+          code = `IMP${dayjs().format('YYYYMMDD')}${String(i + 1).padStart(4, '0')}`;
+        }
+        codeSeed.push(code);
+      }
+      const processStatus = triggerProcess ? '审批中' : '草稿';
+      const processStatusColor = triggerProcess ? 'blue' : 'default';
+      normalized.push(
+        withImportProcessFields(
+          {
+            dataId,
+            code,
+            deliveryDate: String(r.deliveryDate ?? ''),
+            syncDate: String(r.syncDate ?? ''),
+            carNo: String(r.carNo ?? ''),
+            receiver: String(r.receiver ?? ''),
+            warehouse: String(r.warehouse ?? ''),
+            productName,
+            productNameColor: productColors[productName] || 'default',
+            model: String(r.model ?? ''),
+            grossWeight: Number(r.grossWeight) || 0,
+            tareWeight: Number(r.tareWeight) || 0,
+            netWeight: Number(r.netWeight) || 0,
+            contractNo: String(r.contractNo ?? ''),
+            unitPrice: Number(r.unitPrice) || 0,
+            totalPrice: Number(r.totalPrice) || 0,
+            customer: String(r.customer ?? ''),
+            address: String(r.address ?? ''),
+            contact: String(r.contact ?? ''),
+            paymentStatus: String(r.paymentStatus ?? ''),
+            outWeight: Number(r.outWeight) || 0,
+            actualAmount: Number(r.actualAmount) || 0,
+            description: String(r.description ?? ''),
+            image: [],
+            attachment: [],
+            hasImage: false,
+            hasAttachment: false,
+            submitter: String(r.submitter ?? '') || operator,
+            submitTime: String(r.submitTime ?? '') || now,
+            updateTime: now,
+            processStatusColor,
+            id,
+            key: code || dataId || String(id),
+          },
+          {
+            triggerProcess,
+            operator,
+            currentHandler: '库管员',
+            currentNode: '库管',
+            processStatus,
+          },
+        ),
+      );
+    }
+
+    let savedRows: ApprovalItem[] = [];
+    if (mode === 'overwrite') {
+      savedRows = dedupeSalesApprovalRows(normalized as unknown as ApprovalItem[]);
+      setLocalBizRows(BIZ_KEY, savedRows);
+      message.success(`已覆盖导入 ${savedRows.length} 条（仅影响本地库）`);
+    } else {
+      const { next, added, updated } = mergeImportedRows(
+        existing as unknown as Record<string, unknown>[],
+        normalized,
+        mode,
+        ['carNo', 'deliveryDate', 'productName', 'model'],
+      );
+      savedRows = dedupeSalesApprovalRows(
+        next.map((r, i) => {
+          if (r.id != null) return r as unknown as ApprovalItem;
+          const id = baseTs + 10000 + i;
+          return { ...r, id, key: String(r.key || id) } as unknown as ApprovalItem;
+        }),
+      );
+      setLocalBizRows(BIZ_KEY, savedRows);
+      message.success(
+        mode === 'update'
+          ? `导入完成：新增 ${added}，更新 ${updated}`
+          : `导入完成：新增 ${added} 条`,
+      );
+    }
+
+    if (triggerProcess) {
+      const keys = normalized
+        .map((r) => String(r.code || resolveImportRecordKey(r as Record<string, unknown>) || '').trim())
+        .filter(Boolean);
+      await batchStartImportProcesses({
+        bizKey: BIZ_KEY,
+        recordKeys: keys,
+        operatorName: operator,
+      });
+      const keySet = new Set(keys);
+      const fixed = getLocalBizRows<ApprovalItem>(BIZ_KEY).map((row) => {
+        const rk = salesRecordKey(row);
+        if (!rk || !keySet.has(rk)) return row;
+        if (String(row.processStatus || '') !== '审批中') return row;
+        return {
+          ...row,
+          currentNode: '库管',
+          currentHandler: '库管员',
+          processStatusColor: 'blue',
+        };
+      });
+      setLocalBizRows(BIZ_KEY, fixed);
+      savedRows = fixed;
+    }
+
+    const latestLocal = dedupeSalesApprovalRows(savedRows);
+    setLocalBizRows(BIZ_KEY, latestLocal);
+    setDataSource(mergeLocalRemoteSalesRows(latestLocal, dataSource));
+    setTotal((prev) => Math.max(prev, latestLocal.length));
+    setPageNo(1);
+    setSelectedRowKeys([]);
+    setReloadKey((k) => k + 1);
+  };
 
   return (
     <div className="page-container">
@@ -775,7 +1168,10 @@ export default function PartApproval() {
               setReloadKey((k) => k + 1);
             }}
           />
-          <Tooltip title={selectedRowKeys.length ? `导出勾选的 ${selectedRowKeys.length} 条` : '未勾选时导出当前筛选数据'}>
+          <Button icon={<ImportOutlined />} onClick={() => setImportModalOpen(true)}>
+            导入
+          </Button>
+          <Tooltip title={selectedRowKeys.length ? `导出勾选的 ${selectedRowKeys.length} 条` : '未勾选时导出当前筛选的全部数据'}>
               <Button icon={<ExportOutlined />} onClick={handleExport}>
                 {selectedRowKeys.length ? `导出(${selectedRowKeys.length})` : '导出'}
               </Button>
@@ -800,10 +1196,16 @@ export default function PartApproval() {
           onKeywordChange={setSearchValue}
           selectedFields={selectedFields}
           onSelectedFieldsChange={(next) => {
-            setSelectedFields(next);
-            setPageSearchFieldKeys(PAGE_LIST_KEY, next);
-            setPageNo(1);
-          }}
+              setSelectedFields(next);
+              setPageSearchFieldKeys(PAGE_LIST_KEY, next);
+              setFieldOps((prev) => {
+                const keep: Record<string, FieldFilterOp> = {};
+                next.forEach((k) => {
+                  if (prev[k]) keep[k] = prev[k];
+                });
+                return keep;
+              });
+            }}
           fieldValues={fieldValues}
           onFieldValuesChange={(next) => {
             setFieldValues(next);
@@ -814,14 +1216,15 @@ export default function PartApproval() {
             onRefresh={() => setReloadKey((k) => k + 1)}
             refreshLoading={loading}
           />
+            {columnVisibilityButton}
       </div>
 
       <div style={{ padding: 16 }}>
         <Table
-          rowKey="key"
+          rowKey={(r) => String(r.code || r.key || r.id)}
           columns={columns}
           components={tableComponents}
-          dataSource={displayData}
+          dataSource={dataSource}
           loading={loading}
           rowSelection={{ selectedRowKeys, onChange: setSelectedRowKeys }}
           pagination={withMobilePagination(isMobile, {
@@ -832,16 +1235,17 @@ export default function PartApproval() {
             showTotal: (t) => `共 ${t} 条`,
             onChange: (p, s) => {
               setPageNo(p);
-              setPageSize(s);
+              setPageSize(s || pageSize);
             },
           })}
           bordered
           size="middle"
           scroll={{ x: scrollX }}
+          sticky={sticky}
         />
       </div>
 
-      {/* 添加表单弹窗 */}
+      {/* 添加表单弹窗：保留 Form 挂载，避免 useForm 未连接告警 */}
       <Modal
         title={null}
         open={modalOpen}
@@ -853,7 +1257,8 @@ export default function PartApproval() {
         }}
         footer={null}
         width={isMobile ? '100%' : 1280}
-        destroyOnHidden
+        destroyOnHidden={false}
+        forceRender
         styles={{ body: { padding: 0, maxHeight: '85vh', overflowY: 'auto' } }}
       >
         <div style={{ display: 'flex', alignItems: 'stretch' }}>
@@ -890,7 +1295,7 @@ export default function PartApproval() {
             <div style={{ display: 'flex', gap: 16, marginBottom: 16 }}>
               <Form.Item name="productName" label="品名" rules={[{ required: true, message: '请选择品名' }]} style={{ flex: 2 }}>
                 <Radio.Group>
-                  <Space direction="vertical" size={[8, 8]}>
+                  <Space orientation="vertical" size={[8, 8]}>
                     <Space wrap>
                       <Radio value="撕碎料"><Tag color="red">撕碎料</Tag></Radio>
                       <Radio value="废钢"><Tag color="green">废钢</Tag></Radio>
@@ -1018,8 +1423,8 @@ export default function PartApproval() {
 
             {/* 底部按钮 */}
             <div style={{ display: 'flex', gap: 16, paddingTop: 8, borderTop: '1px solid #f0f0f0' }}>
-              <Button type="primary" size="large" onClick={() => handleModalOk(false)}>提交</Button>
-              <Button size="large" onClick={() => handleModalOk(true)}>保存草稿</Button>
+              <Button type="primary" size="large" loading={savingForm} onClick={() => handleModalOk(false)}>提交</Button>
+              <Button size="large" loading={savingForm} onClick={() => handleModalOk(true)}>保存草稿</Button>
             </div>
           </Form>
           </div>
@@ -1038,6 +1443,53 @@ export default function PartApproval() {
           setDetailOpen(false);
           setDetailRecord(null);
         }}
+        onProcessUpdated={(patch) => {
+          if (!detailRecord) return;
+          const next = {
+            ...detailRecord,
+            processStatus: patch.processStatus || detailRecord.processStatus,
+            currentNode: patch.currentNode || detailRecord.currentNode,
+            currentHandler:
+              patch.currentHandler != null ? patch.currentHandler : detailRecord.currentHandler,
+          };
+          setDetailRecord(next);
+          setDataSource((prev) =>
+            prev.map((row) =>
+              row.key === next.key ||
+              row.id === next.id ||
+              (next.dataId && row.dataId === next.dataId)
+                ? { ...row, ...next }
+                : row,
+            ),
+          );
+          try {
+            const local = getLocalBizRows<typeof next>(BIZ_KEY);
+            const idx = local.findIndex(
+              (r) =>
+                r.key === next.key ||
+                r.id === next.id ||
+                (next.dataId && r.dataId === next.dataId),
+            );
+            if (idx >= 0) {
+              const copy = [...local];
+              copy[idx] = { ...copy[idx], ...next };
+              setLocalBizRows(BIZ_KEY, copy);
+            }
+          } catch {
+            // ignore local patch failures
+          }
+        }}
+      />
+
+      <BizExcelImportModal
+        open={importModalOpen}
+        onCancel={() => setImportModalOpen(false)}
+        columns={EXCEL_COLUMNS}
+        fileName="配件销售审批单"
+        matchKeys={['carNo', 'deliveryDate', 'productName', 'model']}
+        enableTriggerProcess
+        defaultTriggerProcess
+        onImport={handleImportRows}
       />
     </div>
   );

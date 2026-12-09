@@ -31,16 +31,46 @@ public class PaymentApplicationController {
         }
     }
 
-    /** 审批通过并推进下一节点。 */
+    /** 审批通过并推进下一节点；可附带 images / paymentReceipt。 */
     @PostMapping("/{recordKey}/approve")
     public Result<Map<String, Object>> approve(@PathVariable String recordKey,
-                                               @RequestBody(required = false) Map<String, String> body,
+                                               @RequestBody(required = false) Map<String, Object> body,
                                                HttpServletRequest request) {
         try {
             Long userId = requireUserId(request);
             String operator = resolveOperator(body, request);
-            String remark = body == null ? null : body.get("remark");
-            return Result.success(paymentApplicationService.approve(recordKey, userId, operator, remark));
+            String remark = body == null || body.get("remark") == null ? null : String.valueOf(body.get("remark"));
+            return Result.success(paymentApplicationService.approve(
+                    recordKey, userId, operator, remark, extractAttachments(body)));
+        } catch (RuntimeException e) {
+            return Result.error(e.getMessage());
+        }
+    }
+
+    /** 财务待办中保存图片 / 付款回执单（不推进节点）。 */
+    @PostMapping("/{recordKey}/attachments")
+    public Result<Map<String, Object>> saveAttachments(@PathVariable String recordKey,
+                                                       @RequestBody(required = false) Map<String, Object> body,
+                                                       HttpServletRequest request) {
+        try {
+            Long userId = requireUserId(request);
+            String operator = resolveOperator(body, request);
+            return Result.success(paymentApplicationService.saveAttachments(
+                    recordKey, userId, operator, extractAttachments(body)));
+        } catch (RuntimeException e) {
+            return Result.error(e.getMessage());
+        }
+    }
+
+    /** 已上传付款回执时完结流程（纠偏：财务付完却卡在财务总监等节点）。 */
+    @PostMapping("/{recordKey}/complete-paid")
+    public Result<Map<String, Object>> completePaid(@PathVariable String recordKey,
+                                                    @RequestBody(required = false) Map<String, Object> body,
+                                                    HttpServletRequest request) {
+        try {
+            requireUserId(request);
+            String operator = resolveOperator(body, request);
+            return Result.success(paymentApplicationService.completeAfterPaid(recordKey, operator));
         } catch (RuntimeException e) {
             return Result.error(e.getMessage());
         }
@@ -61,12 +91,43 @@ public class PaymentApplicationController {
         }
     }
 
+    private static Map<String, Object> extractAttachments(Map<String, Object> body) {
+        if (body == null || body.isEmpty()) {
+            return null;
+        }
+        Map<String, Object> out = new java.util.LinkedHashMap<>();
+        if (body.containsKey("images")) {
+            out.put("images", body.get("images"));
+        }
+        if (body.containsKey("paymentReceipt")) {
+            out.put("paymentReceipt", body.get("paymentReceipt"));
+        }
+        if (body.containsKey("图片")) {
+            out.put("图片", body.get("图片"));
+        }
+        if (body.containsKey("付款回执单")) {
+            out.put("付款回执单", body.get("付款回执单"));
+        }
+        return out.isEmpty() ? null : out;
+    }
+
     /** 当前登录用户的付款申请待办。 */
     @GetMapping("/my-todos")
     public Result<List<Map<String, Object>>> myTodos(HttpServletRequest request) {
         try {
             Long userId = requireUserId(request);
             return Result.success(paymentApplicationService.listMyTodos(userId));
+        } catch (RuntimeException e) {
+            return Result.error(e.getMessage());
+        }
+    }
+
+    /** 当前登录用户已办理（同意/驳回）的付款申请。 */
+    @GetMapping("/my-processed")
+    public Result<List<Map<String, Object>>> myProcessed(HttpServletRequest request) {
+        try {
+            Long userId = requireUserId(request);
+            return Result.success(paymentApplicationService.listMyProcessed(userId));
         } catch (RuntimeException e) {
             return Result.error(e.getMessage());
         }
@@ -94,6 +155,20 @@ public class PaymentApplicationController {
     @GetMapping("/{recordKey}/oa-detail")
     public Result<Map<String, Object>> oaDetail(@PathVariable String recordKey) {
         return Result.success(paymentApplicationService.oaDetail(recordKey));
+    }
+
+    /** 单条付款申请详情（H5 / 钉钉「查看详情」深链）。 */
+    @GetMapping("/{recordKey}/detail")
+    public Result<Map<String, Object>> detail(@PathVariable String recordKey) {
+        try {
+            Map<String, Object> row = paymentApplicationService.getDetail(recordKey);
+            if (row == null) {
+                return Result.error("未找到付款申请: " + recordKey);
+            }
+            return Result.success(row);
+        } catch (RuntimeException e) {
+            return Result.error(e.getMessage());
+        }
     }
 
     /** 评论列表。 */

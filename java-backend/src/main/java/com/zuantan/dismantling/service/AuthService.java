@@ -212,4 +212,12 @@ public class AuthService {
             throw new RuntimeException("无超管权限");
         }
     }
+
+    /** 简道云同步：仅超管或钉钉账号「刘欢」 */
+    public void requireJdySyncPermission(Long userId) {
+        SysUser user = requireUser(userId);
+        if (!AppPermissionUtil.canSyncJdyData(user.getRole(), user.getNickname(), user.getUsername())) {
+            throw new RuntimeException("无同步权限");
+        }
+    }
 }

@@ -20,6 +20,7 @@ import {
   UploadOutlined,
   CopyOutlined,
   ColumnWidthOutlined,
+  SendOutlined,
 } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import type { UploadFile } from 'antd/es/upload/interface';
@@ -33,6 +34,7 @@ import {
   importRetailTransfer,
   clearRetailTransferImported,
   checkRetailTransferKingdeeExists,
+  batchPushRetailTransferToKingdee,
   type RetailTransferItem,
   type RetailTransferExistItem,
 } from '@/api/retail-transfer';
@@ -62,6 +64,7 @@ export default function RetailTransferPage() {
   const [existLoading, setExistLoading] = useState(false);
   const [existItems, setExistItems] = useState<RetailTransferExistItem[]>([]);
   const [existSummary, setExistSummary] = useState<string[]>([]);
+  const [pushLoading, setPushLoading] = useState(false);
   const [form] = Form.useForm<SearchForm>();
 
   const fetchItems = useCallback(async () => {
@@ -115,8 +118,9 @@ export default function RetailTransferPage() {
   };
 
   const runReverseWrite = async () => {
-    const scopeIds = selectedRowKeys.length > 0 ? selectedRowKeys : items.map((i) => i.id);
-    if (scopeIds.length === 0) {
+    // 未勾选：扫描本次导入的全部散户台账（不限当前页）
+    const scopeIds = selectedRowKeys.length > 0 ? selectedRowKeys : undefined;
+    if (selectedRowKeys.length === 0 && total <= 0 && items.length === 0) {
       message.warning('请先导入散户流水');
       return;
     }
@@ -134,9 +138,28 @@ export default function RetailTransferPage() {
       setExistSummary(
         [
           `合计 ${data?.total ?? 0} 条：已反写转字号 ${data?.existsCount ?? 0}，未找到 ${data?.notExistsCount ?? 0}`,
-          data?.kingdeeEntryCount != null ? `拉取金蝶分录 ${data.kingdeeEntryCount} 条` : '',
+          data?.kingdeeEntryCount != null
+            ? `拉取金蝶分录 ${data.kingdeeEntryCount} 条` +
+              (data?.kingdeeTransferPoolCount != null
+                ? `（可匹配转字贷方 ${data.kingdeeTransferPoolCount} 条` +
+                  (data?.kingdeePoolUnusedCount != null
+                    ? `，用后剩余 ${data.kingdeePoolUnusedCount} 条）`
+                    : '）')
+                : '')
+            : '',
+          data?.kingdeePurchaseDays?.length
+            ? `金蝶已有采购日：${data.kingdeePurchaseDays.join('、')}`
+            : '',
+          data?.notFoundByDay?.length
+            ? `未找到按日：${data.notFoundByDay.join('、')}`
+            : '',
+          data?.notFoundBySheet?.length
+            ? `未找到按sheet：${data.notFoundBySheet.join('、')}（金蝶无金额接近的采购贷方；请核对该笔是否漏录或用「写入金蝶」）`
+            : '',
           data?.periodsQueried?.length ? `查询期间：${data.periodsQueried.join('、')}` : '',
-          selectedRowKeys.length === 0 ? '说明：未勾选时反写当前页散户流水' : '',
+          selectedRowKeys.length === 0
+            ? '说明：未勾选扫全部；只按金额对照（不卡人名/日期）；议价可并入同日已入账'
+            : `说明：仅反写已勾选 ${selectedRowKeys.length} 条`,
         ].filter(Boolean),
       );
       message.success(`反写完成：已有 ${data?.existsCount ?? 0}，未找到 ${data?.notExistsCount ?? 0}`);
@@ -146,6 +169,66 @@ export default function RetailTransferPage() {
     } finally {
       setExistLoading(false);
     }
+  };
+
+  /** 金蝶已有转字号的不允许再写；仅「未找到/未反写」可写 */
+  const alreadyInKingdee = (record: RetailTransferItem) =>
+    record.kingdeeExistStatus === 1 ||
+    !!(record.kingdeeExistVoucherNo && String(record.kingdeeExistVoucherNo).trim()) ||
+    !!(record.kingdeeVoucherNo && String(record.kingdeeVoucherNo).trim()) ||
+    !!(record.kingdeeVoucherId && !String(record.kingdeeVoucherId).startsWith('EXIST-'));
+
+  const canPush = (record: RetailTransferItem) =>
+    record.amount != null &&
+    Number(record.amount) > 0 &&
+    !alreadyInKingdee(record);
+
+  const runPushToKingdee = async () => {
+    if (selectedRowKeys.length === 0) {
+      message.warning('请先勾选「未找到」的台账行，再写入金蝶并反写转字号');
+      return;
+    }
+    const selected = items.filter((i) => selectedRowKeys.includes(i.id));
+    const blocked = selected.filter((i) => alreadyInKingdee(i));
+    const pushable = selected.filter((i) => canPush(i));
+    if (pushable.length === 0) {
+      message.warning(
+        blocked.length > 0
+          ? `勾选的 ${blocked.length} 条金蝶已有转字号（如转19），不允许重复写入；请改勾「未找到」行`
+          : '勾选行不可写入，请勾选「未找到」行',
+      );
+      return;
+    }
+    const scopeIds = pushable.map((i) => i.id);
+    Modal.confirm({
+      title: '写入金蝶并反写转字号？',
+      content:
+        `将写入 ${pushable.length} 条「未找到」台账（按过磅日；摘要=过磅日，凭证日=月末），` +
+        `成功后反写转字号到列表` +
+        (blocked.length > 0 ? `；已自动排除金蝶已存在 ${blocked.length} 条` : '') +
+        '。',
+      okText: '写入',
+      onOk: async () => {
+        setPushLoading(true);
+        try {
+          const res = await batchPushRetailTransferToKingdee(scopeIds);
+          const count = res.data.itemCount ?? 0;
+          const voucherLabel =
+            res.data.savedMode === 'multi'
+              ? res.data.voucherNumber || '-'
+              : `${res.data.voucherGroup || '转'}${res.data.voucherNumber || ''}`;
+          const suffix = res.data.explanation ? `；${res.data.explanation}` : '';
+          message.success(`写入并反写成功：${count} 条，转字号 ${voucherLabel}${suffix}`);
+          setSelectedRowKeys([]);
+          fetchItems();
+        } catch (e: unknown) {
+          message.error(e instanceof Error ? e.message : '写入金蝶失败');
+          fetchItems();
+        } finally {
+          setPushLoading(false);
+        }
+      },
+    });
   };
 
   const [editOpen, setEditOpen] = useState(false);
@@ -186,7 +269,7 @@ export default function RetailTransferPage() {
   const defaultColumns: ColumnsType<RetailTransferItem> = useMemo(
     () => [
       {
-        title: '交易时间',
+        title: '过磅日期',
         dataIndex: 'tradeTime',
         width: 170,
         render: (v?: string) => (v ? dayjs(v).format('YYYY-MM-DD HH:mm:ss') : '-'),
@@ -229,16 +312,17 @@ export default function RetailTransferPage() {
         key: 'transferVoucher',
         width: 140,
         render: (_, r) => {
-          if (r.kingdeeExistStatus === 1) {
+          const no = r.kingdeeExistVoucherNo || r.kingdeeVoucherNo;
+          if (r.kingdeeExistStatus === 1 || no) {
             return (
               <Tag color="success">
                 {r.kingdeeExistVoucherWord || '转'}
-                {r.kingdeeExistVoucherNo || ''}
+                {no || ''}
               </Tag>
             );
           }
           if (r.kingdeeExistStatus === 2) {
-            return <Tag>未找到</Tag>;
+            return <Tag color="warning">未找到</Tag>;
           }
           return <Tag>未反写</Tag>;
         },
@@ -252,8 +336,11 @@ export default function RetailTransferPage() {
     columns,
     components: tableComponents,
     scrollX,
+    sticky,
     resetColumnSettings,
-  } = useListTableConfig<RetailTransferItem>({
+    columnVisibilityButton,
+    applyHeaderSort,
+    } = useListTableConfig<RetailTransferItem>({
     pageKey: PAGE_LIST_KEY,
     defaultColumns,
     minScrollX: 900,
@@ -261,7 +348,7 @@ export default function RetailTransferPage() {
 
   return (
     <div className="page-container">
-      <Card title="散户转字号（对照金蝶已录转字反写）">
+      <Card title="台账转字号（对照反写 / 写入金蝶转字）">
         <Form
           form={form}
           layout={isMobile ? 'vertical' : 'inline'}
@@ -298,7 +385,7 @@ export default function RetailTransferPage() {
               options={[{ label: '仅散户', value: true }]}
             />
           </Form.Item>
-          <Form.Item name="tradeDateRange" label="交易日期">
+          <Form.Item name="tradeDateRange" label="过磅日期">
             <DatePicker.RangePicker style={{ width: isMobile ? '100%' : undefined }} />
           </Form.Item>
           <Form.Item>
@@ -353,6 +440,14 @@ export default function RetailTransferPage() {
           <Button icon={<CopyOutlined />} loading={existLoading} onClick={runReverseWrite}>
             对照转字反写
           </Button>
+          <Button
+            type="primary"
+            icon={<SendOutlined />}
+            loading={pushLoading}
+            onClick={runPushToKingdee}
+          >
+            写入金蝶
+          </Button>
           <Button icon={<ReloadOutlined />} onClick={fetchItems}>
             刷新
           </Button>
@@ -367,17 +462,25 @@ export default function RetailTransferPage() {
           </Button>
         </Space>
 
-        <Table
+        {columnVisibilityButton}
+          <Table
           rowKey="id"
           loading={loading}
           columns={columns}
           components={tableComponents}
-          dataSource={items}
+          dataSource={applyHeaderSort(items)}
           size={isMobile ? 'small' : 'middle'}
           scroll={{ x: scrollX }}
+          sticky={sticky}
           rowSelection={{
             selectedRowKeys,
             onChange: (keys) => setSelectedRowKeys(keys as number[]),
+            getCheckboxProps: (record) => ({
+              disabled: alreadyInKingdee(record),
+              title: alreadyInKingdee(record)
+                ? `金蝶已有 ${record.kingdeeExistVoucherWord || '转'}${record.kingdeeExistVoucherNo || record.kingdeeVoucherNo || ''}，不可再写`
+                : undefined,
+            }),
           }}
           pagination={{
             current: pageNo,
@@ -402,7 +505,7 @@ export default function RetailTransferPage() {
         destroyOnClose
       >
         <p style={{ marginBottom: 12, color: '#666' }}>
-          请上传「散户业务结账台账」（含多个日期 sheet）。按单车「总价」导入；对照转字时按供应商+结账日合计匹配金蝶（金蝶按日汇总入账）。工商/晋商流水请到「银行流水」导入。
+          请上传「散户业务结账台账」（含多个日期 sheet）。按单车「总价」导入。建议流程：导入 → 对照转字反写 → 勾选「未找到」→ 写入金蝶（已有转字号不可再写；写入成功后自动反写转字号）。工商/晋商流水请到「银行流水」导入。
         </p>
         <Upload
           beforeUpload={() => false}
@@ -420,13 +523,17 @@ export default function RetailTransferPage() {
         open={existVisible}
         onCancel={() => setExistVisible(false)}
         footer={null}
-        width={960}
+        width={isMobile ? '100%' : 1200}
+        style={{ top: 24 }}
+        styles={{ body: { maxHeight: '78vh', overflow: 'auto' } }}
         destroyOnClose
       >
         {existSummary.length > 0 ? (
-          <div style={{ marginBottom: 12 }}>
+          <div style={{ marginBottom: 12, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
             {existSummary.map((line) => (
-              <div key={line}>{line}</div>
+              <div key={line} style={{ marginBottom: 4 }}>
+                {line}
+              </div>
             ))}
           </div>
         ) : null}
@@ -436,24 +543,24 @@ export default function RetailTransferPage() {
           dataSource={existItems}
           pagination={{ pageSize: 20, showTotal: (t) => `共 ${t} 条` }}
           size={isMobile ? 'small' : 'middle'}
-          scroll={{ x: 820 }}
+          scroll={{ x: 1100 }}
           columns={[
             {
-              title: '交易时间',
+              title: '过磅日期',
               dataIndex: 'tradeTime',
               width: 160,
               render: (v?: string) => (v ? dayjs(v).format('YYYY-MM-DD HH:mm:ss') : '-'),
             },
-            { title: '对方', dataIndex: 'counterpartyName', width: 100, ellipsis: true },
+            { title: '对方', dataIndex: 'counterpartyName', width: 90 },
             {
               title: '金额',
-              width: 130,
+              width: 150,
               render: (_, r) =>
                 r.amount != null ? `${r.amountSide || ''} ${r.amount}` : '-',
             },
             {
               title: '结果',
-              width: 140,
+              width: 90,
               render: (_, r) => {
                 if (r.kingdeeExistStatus === 1) {
                   return (
@@ -469,13 +576,22 @@ export default function RetailTransferPage() {
                 return <Tag>未检查</Tag>;
               },
             },
-            { title: '说明', dataIndex: 'message', ellipsis: true },
+            {
+              title: '说明',
+              dataIndex: 'message',
+              width: 560,
+              render: (v?: string) => (
+                <div style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', lineHeight: 1.5 }}>
+                  {v || '-'}
+                </div>
+              ),
+            },
           ]}
         />
       </Modal>
 
       <Modal
-        title="编辑散户转字号"
+        title="编辑台账转字号"
         open={editOpen}
         onOk={handleEditOk}
         onCancel={() => { setEditOpen(false); setEditing(null); }}

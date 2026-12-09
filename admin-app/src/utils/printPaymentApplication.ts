@@ -11,6 +11,20 @@ export interface PrintPaymentDetail {
   salesman?: string;
   returnLocation?: string;
   tonnage?: string | number;
+  iron?: string | number;
+  aluminum?: string | number;
+  ternary?: string | number;
+  battery?: string | number;
+  kgDiff?: string | number;
+  deductNetWeight?: string | number;
+  deductBattery?: string | number;
+  goodCondition?: string | number;
+  deductTwoBox?: string | number;
+  deductBreadBox?: string | number;
+  deductIronRing?: string | number;
+  deductDiesel?: string | number;
+  selfDelivery?: string | number;
+  deductSmallParts?: string | number;
   unitPrice?: string | number;
   totalPrice?: string | number;
   remark?: string;
@@ -65,8 +79,11 @@ function methodLabel(v?: string) {
 
 function statusLabel(v?: string) {
   if (v === 'completed' || v === '流转完成') return '流转完成';
-  return v ? '处理中' : '-';
+  if (v === 'processing' || v === '处理中' || v === '进行中') return '进行中';
+  return v || '-';
 }
+
+const DETAIL_COL_COUNT = 27;
 
 export function printPaymentApplication(record: PrintPaymentRecord) {
   const details = record.details || [];
@@ -84,6 +101,20 @@ export function printPaymentApplication(record: PrintPaymentRecord) {
       <td>${esc(d.salesman)}</td>
       <td>${esc(d.returnLocation)}</td>
       <td>${esc(d.tonnage)}</td>
+      <td>${esc(d.iron)}</td>
+      <td>${esc(d.aluminum)}</td>
+      <td>${esc(d.ternary)}</td>
+      <td>${esc(d.battery)}</td>
+      <td>${esc(d.kgDiff)}</td>
+      <td>${esc(d.deductNetWeight)}</td>
+      <td>${esc(d.deductBattery)}</td>
+      <td>${esc(d.goodCondition)}</td>
+      <td>${esc(d.deductTwoBox)}</td>
+      <td>${esc(d.deductBreadBox)}</td>
+      <td>${esc(d.deductIronRing)}</td>
+      <td>${esc(d.deductDiesel)}</td>
+      <td>${esc(d.selfDelivery)}</td>
+      <td>${esc(d.deductSmallParts)}</td>
       <td>${esc(d.unitPrice)}</td>
       <td>${esc(d.totalPrice)}</td>
       <td>${esc(d.remark)}</td>
@@ -103,13 +134,14 @@ export function printPaymentApplication(record: PrintPaymentRecord) {
     .meta { width: 100%; border-collapse: collapse; margin-bottom: 16px; }
     .meta th, .meta td { border: 1px solid #333; padding: 6px 8px; text-align: left; }
     .meta th { background: #f5f5f5; width: 120px; font-weight: 600; }
-    .details { width: 100%; border-collapse: collapse; margin-bottom: 16px; font-size: 12px; }
-    .details th, .details td { border: 1px solid #333; padding: 4px 6px; text-align: center; }
-    .details th { background: #f0f0f0; }
+    .details { width: 100%; border-collapse: collapse; margin-bottom: 16px; font-size: 11px; }
+    .details th, .details td { border: 1px solid #333; padding: 3px 4px; text-align: center; }
+    .details th { background: #f0f0f0; white-space: nowrap; }
     .section { margin: 12px 0 6px; font-weight: 600; }
     @media print {
-      body { margin: 12px; }
+      body { margin: 8px; }
       button { display: none !important; }
+      @page { size: landscape; }
     }
   </style>
 </head>
@@ -132,11 +164,15 @@ export function printPaymentApplication(record: PrintPaymentRecord) {
     <thead>
       <tr>
         <th>序号</th><th>编号</th><th>过磅日期</th><th>车牌号</th><th>车辆类型</th><th>车辆型号</th>
-        <th>供应商</th><th>业务员</th><th>回车地</th><th>吨位</th><th>单价</th><th>总价</th><th>备注</th>
+        <th>供应商</th><th>业务员</th><th>回车地</th><th>吨位</th>
+        <th>铁</th><th>铝</th><th>三元</th><th>电瓶</th><th>公斤差</th>
+        <th>扣净重</th><th>扣电瓶</th><th>车况较好</th><th>扣两厢</th><th>扣面包斗斗</th>
+        <th>扣铁圈</th><th>扣柴油</th><th>自送</th><th>扣小件</th>
+        <th>单价</th><th>总价</th><th>备注</th>
       </tr>
     </thead>
     <tbody>
-      ${detailRows || '<tr><td colspan="13">暂无明细</td></tr>'}
+      ${detailRows || `<tr><td colspan="${DETAIL_COL_COUNT}">暂无明细</td></tr>`}
     </tbody>
   </table>
   <script>window.onload = function () { window.print(); };</script>

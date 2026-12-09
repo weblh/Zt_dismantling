@@ -1,14 +1,15 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
-import { DatePicker, Select } from 'antd';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { DatePicker, Select, message } from 'antd';
+import { useLocation } from 'react-router-dom';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import MobileStatSummary from '@/components/MobileStatSummary';
 import { type Dayjs } from 'dayjs';
 import {
   getDigitalDashboard,
+  syncPricingMirror,
   type DigitalDashboardData,
   type DashboardKpiCard,
   type ProductionTrendItem,
-  type SalesTrendItem,
   type StaffRankingItem,
   type SourceBreakdownItem,
   type SourcePeriodStats,
@@ -17,6 +18,7 @@ import {
   type PartCategoryItem,
 } from '@/api/dashboard';
 import SourceBreakdownModal from '@/components/SourceBreakdownModal';
+import { isBargainApp } from '@/config/apps';
 import {
   DASHBOARD_DATE_PRESET_OPTIONS,
   periodCompareLabels,
@@ -58,18 +60,17 @@ function kpiEn(title: string) {
 }
 
 const emptyKpiCards: DashboardKpiCard[] = [
-  { title: '入库车辆', value: 0, unit: '辆', sub: '过磅 0 吨', color: '#1a4f8b' },
-  { title: '收货车辆', value: 0, unit: '辆', sub: '', color: '#16365c' },
-  { title: '拆解车辆', value: 0, unit: '辆', sub: '', color: '#10233d' },
-  { title: '销售金额', value: 0, unit: '万元', sub: '本月 0 万 · 本年 0 万', color: '#1a4f8b' },
-  { title: '放油', value: 0, unit: '辆', sub: '', color: '#4ea1e8' },
-  { title: '拆解', value: 0, unit: '辆', sub: '', color: '#6ec6ff' },
-  { title: '综合拆解', value: 0, unit: '辆', sub: '', color: '#9ec0e6' },
+  { title: '收货车辆', value: 0, unit: '辆', sub: '', color: '#166ca3' },
+  { title: '入库车辆', value: 0, unit: '辆', sub: '过磅 0 吨', color: '#2f8fd4' },
+  { title: '拆解车辆', value: 0, unit: '辆', sub: '', color: '#3d6a8c' },
+  { title: '销售金额', value: 0, unit: '万元', sub: '本月 0 万 · 本年 0 万', color: '#d4920a' },
+  { title: '放油', value: 0, unit: '辆', sub: '', color: '#166ca3' },
+  { title: '拆解', value: 0, unit: '辆', sub: '', color: '#2f8fd4' },
+  { title: '综合拆解', value: 0, unit: '辆', sub: '', color: '#3d6a8c' },
 ];
 
 const emptyProductionTrend: ProductionTrendItem[] = [];
 const emptyProductionSummary = { totalReceipt: 0, totalDisassembly: 0, totalWeight: 0, avgPrice: 0 };
-const emptySalesTrend: SalesTrendItem[] = [];
 const emptyStaffRanking: StaffRankingItem[] = [];
 const emptySalesSummary: SalesSummary = {
   monthAmount: 0, yearAmount: 0, monthWan: 0, yearWan: 0, monthCount: 0, yearCount: 0,
@@ -80,13 +81,13 @@ const emptyPartStats: PartStats = {
   categoryYear: [], categoryMonth: [],
 };
 
-const KPI_ORDER = ['入库车辆', '收货车辆', '拆解车辆', '销售金额', '放油', '拆解', '综合拆解'];
+const KPI_ORDER = ['收货车辆', '入库车辆', '拆解车辆', '销售金额', '放油', '拆解', '综合拆解'];
 const KPI_TITLE_ALIASES: Record<string, string[]> = {
   放油: ['放油', '月度放油', '累计放油'],
   拆解: ['拆解', '月度拆解', '累计拆解'],
   综合拆解: ['综合拆解', '月度综合拆解', '累计综合拆解'],
 };
-const KPI_COLORS = ['#4ea1e8', '#9ec0e6', '#6ec6ff', '#4caf82', '#4ea1e8', '#6ec6ff', '#9ec0e6'];
+const KPI_COLORS = ['#166ca3', '#2f8fd4', '#3d6a8c', '#d4920a', '#166ca3', '#2f8fd4', '#3d6a8c'];
 
 function mergeKpiCards(data: DigitalDashboardData['kpiCards']) {
   const filtered = (data || []).filter((item) => item?.title && !String(item.title).includes('库存总价'));
@@ -97,7 +98,7 @@ function mergeKpiCards(data: DigitalDashboardData['kpiCards']) {
     return {
       ...found,
       title,
-      color: KPI_COLORS[i] || found.color || '#1a4f8b',
+      color: KPI_COLORS[i] || found.color || '#166ca3',
     };
   }).filter(Boolean) as DashboardKpiCard[];
   return ordered.slice(0, KPI_ORDER.length);
@@ -119,8 +120,9 @@ function PanelTitle({
       <div>
         <p className="kicker">{kicker}</p>
         <h3>{title}</h3>
+        {sub ? <span className="sub">{sub}</span> : null}
       </div>
-      {extra || (sub ? <span className="sub">{sub}</span> : null)}
+      {extra}
     </div>
   );
 }
@@ -136,7 +138,7 @@ function ProductionTrendChart({ data }: { data: ProductionTrendItem[] }) {
     return (
       <div className="dash-chart-wrap">
         <svg width="100%" height="100%" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none">
-          <text x={W / 2} y={H / 2} textAnchor="middle" fill="#8aa0b8" fontSize="14">暂无数据</text>
+          <text x={W / 2} y={H / 2} textAnchor="middle" fill="#5a7a96" fontSize="14">暂无数据</text>
         </svg>
       </div>
     );
@@ -161,44 +163,44 @@ function ProductionTrendChart({ data }: { data: ProductionTrendItem[] }) {
       <svg width="100%" height="100%" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none">
         <defs>
           <linearGradient id="dashReceiptFill" x1="0" x2="0" y1="0" y2="1">
-            <stop offset="0%" stopColor="#4ea1e8" stopOpacity="0.35" />
-            <stop offset="100%" stopColor="#4ea1e8" stopOpacity="0" />
+            <stop offset="0%" stopColor="#3d9be8" stopOpacity="0.28" />
+            <stop offset="100%" stopColor="#3d9be8" stopOpacity="0" />
           </linearGradient>
         </defs>
         {[0, 0.25, 0.5, 0.75, 1].map((r, i) => {
           const y = pad.t + ch * (1 - r);
           return (
             <g key={i}>
-              <line x1={pad.l} y1={y} x2={W - pad.r} y2={y} stroke="rgba(158,192,230,0.18)" strokeDasharray="3,3" />
-              <text x={pad.l - 8} y={y} textAnchor="end" dominantBaseline="middle" fill="#8aa0b8" fontSize="12">
+              <line x1={pad.l} y1={y} x2={W - pad.r} y2={y} stroke="rgba(22,108,163,0.14)" strokeDasharray="3,3" />
+              <text x={pad.l - 8} y={y} textAnchor="end" dominantBaseline="middle" fill="#5a7a96" fontSize="12">
                 {Math.round(maxR * r)}
               </text>
             </g>
           );
         })}
         <path d={`${makePath('receipt')} L ${pad.l + cw} ${pad.t + ch} L ${pad.l} ${pad.t + ch} Z`} fill="url(#dashReceiptFill)" />
-        <path d={makePath('receipt')} fill="none" stroke="#4ea1e8" strokeWidth="2.5" />
-        <path d={makePath('disassembly')} fill="none" stroke="#9ec0e6" strokeWidth="2.5" strokeDasharray="6,4" />
-        <path d={makePath('weight')} fill="none" stroke="#d4a017" strokeWidth="2" strokeDasharray="3,3" />
+        <path d={makePath('receipt')} fill="none" stroke="#3d9be8" strokeWidth="2.5" />
+        <path d={makePath('disassembly')} fill="none" stroke="#166ca3" strokeWidth="2.5" strokeDasharray="6,4" />
+        <path d={makePath('weight')} fill="none" stroke="#d4920a" strokeWidth="2" strokeDasharray="3,3" />
         {data.map((d, i) => {
           const x = pad.l + i * step + step / 2;
           const y = pad.t + ch - (d.receipt / maxR) * ch;
-          return <circle key={i} cx={x} cy={y} r="3.5" fill="#4ea1e8" stroke="#0c1e33" strokeWidth="1.5" />;
+          return <circle key={i} cx={x} cy={y} r="3.5" fill="#3d9be8" stroke="#ffffff" strokeWidth="1.5" />;
         })}
         {data.map((d, i) => (
-          <text key={`m-${i}`} x={pad.l + i * step + step / 2} y={H - 10} textAnchor="middle" fill="#8aa0b8" fontSize="12">
+          <text key={`m-${i}`} x={pad.l + i * step + step / 2} y={H - 10} textAnchor="middle" fill="#5a7a96" fontSize="12">
             {d.month}
           </text>
         ))}
         <g transform={`translate(${pad.l}, 10)`}>
           {[
-            { label: '收货', color: '#4ea1e8' },
-            { label: '拆解', color: '#9ec0e6' },
-            { label: '吨重', color: '#d4a017' },
+            { label: '收货', color: '#3d9be8' },
+            { label: '拆解', color: '#166ca3' },
+            { label: '吨重', color: '#d4920a' },
           ].map((l, i) => (
             <g key={l.label} transform={`translate(${i * 88}, 0)`}>
               <rect width="10" height="10" fill={l.color} rx="1" />
-              <text x="15" y="9" fill="#8aa0b8" fontSize="12">{l.label}</text>
+              <text x="15" y="9" fill="#5a7a96" fontSize="12">{l.label}</text>
             </g>
           ))}
         </g>
@@ -288,62 +290,6 @@ function PartStatsPanel({
   );
 }
 
-function SalesBarChart({ data }: { data: SalesTrendItem[] }) {
-  const W = 380;
-  const H = 150;
-  const pad = { t: 24, r: 15, b: 28, l: 55 };
-  const cw = W - pad.l - pad.r;
-  const ch = H - pad.t - pad.b;
-
-  if (data.length === 0) {
-    return (
-      <svg width="100%" height={H} viewBox={`0 0 ${W} ${H}`}>
-        <text x={W / 2} y={H / 2} textAnchor="middle" fill="#8aa0b8" fontSize="13">暂无数据</text>
-      </svg>
-    );
-  }
-
-  const max = chartMax(data.map((d) => d.amount ?? 0));
-  const bw = (cw / data.length) * 0.55;
-
-  return (
-    <svg width="100%" height={H} viewBox={`0 0 ${W} ${H}`}>
-      <defs>
-        <linearGradient id="dashSalesBar" x1="0" x2="0" y1="0" y2="1">
-          <stop offset="0%" stopColor="#4ea1e8" />
-          <stop offset="100%" stopColor="#1a4f8b" />
-        </linearGradient>
-      </defs>
-      {[0, 0.25, 0.5, 0.75, 1].map((r, i) => {
-        const y = pad.t + ch * (1 - r);
-        return (
-          <g key={i}>
-            <line x1={pad.l} y1={y} x2={W - pad.r} y2={y} stroke="rgba(158,192,230,0.18)" strokeDasharray="3,3" />
-            <text x={pad.l - 6} y={y} textAnchor="end" dominantBaseline="middle" fill="#8aa0b8" fontSize="11">
-              {(max * r / 10000).toFixed(0)}万
-            </text>
-          </g>
-        );
-      })}
-      {data.map((d, i) => {
-        const amount = d.amount ?? 0;
-        const x = pad.l + i * (cw / data.length) + (cw / data.length - bw) / 2;
-        const bh = (amount / max) * ch;
-        const y = pad.t + ch - bh;
-        return (
-          <g key={i}>
-            <rect x={x} y={y} width={bw} height={Math.max(bh, 0)} fill="url(#dashSalesBar)" rx="2" />
-            <text x={x + bw / 2} y={y - 5} textAnchor="middle" fill="#9ec0e6" fontSize="11">
-              {(amount / 10000).toFixed(1)}万
-            </text>
-            <text x={x + bw / 2} y={H - 8} textAnchor="middle" fill="#8aa0b8" fontSize="12">{d.month}</text>
-          </g>
-        );
-      })}
-    </svg>
-  );
-}
-
 function RankingChart({ data }: { data: StaffRankingItem[] }) {
   const max = chartMax(data.map((d) => d.monthly));
   if (!data.length) return <div className="dash-empty">暂无排行数据</div>;
@@ -373,20 +319,36 @@ function RankingChart({ data }: { data: StaffRankingItem[] }) {
 
 export default function DigitalDashboard() {
   const isMobile = useIsMobile();
+  const location = useLocation();
+  /** /home/receipt = 仅收车本端；议价构建固定 pricing；其余合屏 all */
+  const dashboardSource = useMemo<'all' | 'receipt' | 'pricing'>(() => {
+    if (isBargainApp()) return 'pricing';
+    const path = location.pathname.replace(/\/+$/, '');
+    if (path.endsWith('/home/receipt') || path.endsWith('/H5/home/receipt')) return 'receipt';
+    return 'all';
+  }, [location.pathname]);
+  const isReceiptOnly = dashboardSource === 'receipt';
+  /** 仅合屏展示「同步议价」按钮 */
+  const showPricingSync = !isBargainApp() && !isReceiptOnly;
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [datePreset, setDatePreset] = useState<DateRangePreset>('thisYear');
   const [customRange, setCustomRange] = useState<[Dayjs, Dayjs] | null>(null);
   const [rangeLabel, setRangeLabel] = useState('今年');
   const [loading, setLoading] = useState(false);
+  const [syncing, setSyncing] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [kpiCards, setKpiCards] = useState<DashboardKpiCard[]>(emptyKpiCards);
   const periodLabels = periodCompareLabels(datePreset);
   const [productionTrend, setProductionTrend] = useState(emptyProductionTrend);
   const [productionSummary, setProductionSummary] = useState(emptyProductionSummary);
-  const [salesTrend, setSalesTrend] = useState(emptySalesTrend);
   const [staffRankingMonth, setStaffRankingMonth] = useState(emptyStaffRanking);
   const [staffRankingYear, setStaffRankingYear] = useState(emptyStaffRanking);
+  const [staffRankingMonthHint, setStaffRankingMonthHint] = useState<string | undefined>();
   const [staffTab, setStaffTab] = useState<'month' | 'year'>('month');
+  const [salespersonRankingMonth, setSalespersonRankingMonth] = useState(emptyStaffRanking);
+  const [salespersonRankingYear, setSalespersonRankingYear] = useState(emptyStaffRanking);
+  const [salespersonRankingMonthHint, setSalespersonRankingMonthHint] = useState<string | undefined>();
+  const [salesTab, setSalesTab] = useState<'month' | 'year'>('month');
   const [salesSummary, setSalesSummary] = useState<SalesSummary>(emptySalesSummary);
   const [partStats, setPartStats] = useState<PartStats>(emptyPartStats);
   const [sourcePeriodStats, setSourcePeriodStats] = useState<SourcePeriodStats | null>(null);
@@ -406,14 +368,22 @@ export default function DigitalDashboard() {
       const res = await getDigitalDashboard({
         startDate: range.start,
         endDate: range.end,
+        source: dashboardSource,
       });
       const data = res.data;
       setKpiCards(mergeKpiCards(data.kpiCards?.length ? data.kpiCards : emptyKpiCards));
       setProductionTrend(data.productionTrend?.length ? data.productionTrend : emptyProductionTrend);
       setProductionSummary(data.productionSummary ?? emptyProductionSummary);
-      setSalesTrend(data.salesTrend?.length ? data.salesTrend : emptySalesTrend);
       setStaffRankingMonth(data.staffRankingMonth?.length ? data.staffRankingMonth : (data.staffRanking || emptyStaffRanking));
       setStaffRankingYear(data.staffRankingYear?.length ? data.staffRankingYear : emptyStaffRanking);
+      setStaffRankingMonthHint(data.staffRankingMonthHint || undefined);
+      setSalespersonRankingMonth(
+        data.salespersonRankingMonth?.length
+          ? data.salespersonRankingMonth
+          : (data.salespersonRanking || emptyStaffRanking),
+      );
+      setSalespersonRankingYear(data.salespersonRankingYear?.length ? data.salespersonRankingYear : emptyStaffRanking);
+      setSalespersonRankingMonthHint(data.salespersonRankingMonthHint || undefined);
       setSalesSummary({
         ...emptySalesSummary,
         ...(data.salesSummary || {}),
@@ -440,9 +410,12 @@ export default function DigitalDashboard() {
       setKpiCards(emptyKpiCards);
       setProductionTrend(emptyProductionTrend);
       setProductionSummary(emptyProductionSummary);
-      setSalesTrend(emptySalesTrend);
       setStaffRankingMonth(emptyStaffRanking);
       setStaffRankingYear(emptyStaffRanking);
+      setStaffRankingMonthHint(undefined);
+      setSalespersonRankingMonth(emptyStaffRanking);
+      setSalespersonRankingYear(emptyStaffRanking);
+      setSalespersonRankingMonthHint(undefined);
       setSalesSummary(emptySalesSummary);
       setPartStats(emptyPartStats);
       setSourcePeriodStats(null);
@@ -450,7 +423,7 @@ export default function DigitalDashboard() {
     } finally {
       setLoading(false);
     }
-  }, [datePreset, customRange]);
+  }, [datePreset, customRange, dashboardSource]);
 
   useEffect(() => {
     loadDashboard();
@@ -474,12 +447,40 @@ export default function DigitalDashboard() {
     }
   };
 
-  /** 全屏时弹出层必须挂在全屏节点内，否则挂到 body 会点不开 */
+  const handleSyncPricingMirror = async () => {
+    if (syncing) return;
+    setSyncing(true);
+    const hide = message.loading('正在从议价库同步到合屏…', 0);
+    try {
+      const res = await syncPricingMirror();
+      const data = res.data;
+      hide();
+      if (data?.ok === false) {
+        message.error(data.message || '同步失败');
+        return;
+      }
+      message.success(
+        data?.message
+          || `同步完成：更新 ${data?.upserted ?? 0} 条，清理 ${data?.deletedOrphans ?? 0} 条`,
+      );
+      await loadDashboard();
+    } catch {
+      hide();
+      // 失败提示由 request 拦截器统一弹出
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  /** 下拉/弹层：全屏时必须挂到 .dash，挂 body 不可见 */
   const getPopupContainer = () => {
-    if (document.fullscreenElement && containerRef.current) {
+    if (containerRef.current && document.fullscreenElement === containerRef.current) {
       return containerRef.current;
     }
-    return document.body;
+    if (document.fullscreenElement instanceof HTMLElement) {
+      return document.fullscreenElement;
+    }
+    return containerRef.current || document.body;
   };
 
   return (
@@ -493,10 +494,22 @@ export default function DigitalDashboard() {
       <header className="dash-hero">
         <div className="dash-hero-glow" aria-hidden="true" />
         <div className="dash-brand">
-          <div className="dash-mark" aria-hidden="true" />
+          <img className="dash-mark" src="/brand-logo.png" alt="" width={36} height={36} />
           <div>
-            <strong>华成攒碳 · 经营可视大屏</strong>
-            <em>山西华成攒碳汽车拆解 · Operations</em>
+            <strong>
+              {isBargainApp()
+                ? '议价数据大屏'
+                : isReceiptOnly
+                  ? '收车数据大屏'
+                  : '华成攒碳 · 经营可视大屏'}
+            </strong>
+            <em>
+              {isBargainApp()
+                ? '汽车拆解-议价 · 本端数据'
+                : isReceiptOnly
+                  ? '汽车拆解-收车 · 本端数据'
+                  : '山西华成攒碳循环科技 · Operations'}
+            </em>
           </div>
         </div>
         <div className="dash-hero-meta">
@@ -526,6 +539,26 @@ export default function DigitalDashboard() {
                 ? lastUpdated.toLocaleString('zh-CN', { hour12: false })
                 : '--'}`}
           </span>
+          {showPricingSync && (
+            <button
+              type="button"
+              className="dash-fullscreen-btn dash-sync-btn"
+              onClick={handleSyncPricingMirror}
+              disabled={syncing || loading}
+              title="从议价库同步 jdy_pricing_form_data 到本库合屏（也可每天 10:00 自动同步）"
+            >
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path
+                  d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+              <span>{syncing ? '同步中…' : '同步议价'}</span>
+            </button>
+          )}
           <button
             type="button"
             className="dash-fullscreen-btn"
@@ -575,17 +608,28 @@ export default function DigitalDashboard() {
                 </span>
               </div>
               <div className="dash-kpi-sub">{k.sub || rangeLabel}</div>
-              {clickable && <div className="dash-kpi-hint">收车 + 议价 · 点击查看来源</div>}
+              {clickable && (
+                <div className="dash-kpi-hint">
+                  {isBargainApp() || isReceiptOnly
+                    ? '本端数据 · 点击查看来源'
+                    : '收车 + 议价 · 点击查看来源'}
+                </div>
+              )}
             </article>
           );
         })}
       </section>
 
       <section className="dash-sources">
-        {([
-          { key: 'receipt' as const, title: '收车系统' },
-          { key: 'pricing' as const, title: '议价系统' },
-        ]).map((src) => {
+        {(isBargainApp()
+          ? [{ key: 'pricing' as const, title: '议价系统' }]
+          : isReceiptOnly
+            ? [{ key: 'receipt' as const, title: '收车系统' }]
+            : [
+                { key: 'receipt' as const, title: '收车系统' },
+                { key: 'pricing' as const, title: '议价系统' },
+              ]
+        ).map((src) => {
           const receipt = sourcePeriodStats?.receipt?.[src.key];
           const inbound = sourcePeriodStats?.inbound?.[src.key];
           const receiptPrimary = periodLabels.showSecondary ? (receipt?.month ?? 0) : (receipt?.year ?? receipt?.month ?? 0);
@@ -620,16 +664,16 @@ export default function DigitalDashboard() {
       {isMobile && (
         <MobileStatSummary
           title="经营概览"
-          hint="趋势图、配件分布和业务员排行请使用电脑查看。"
+          hint="趋势图、配件分布和排行请使用电脑查看。"
           items={[
-            { label: '总收货', value: productionSummary.totalReceipt.toLocaleString(), unit: '辆', color: '#1a4f8b' },
-            { label: '总拆解', value: productionSummary.totalDisassembly.toLocaleString(), unit: '辆', color: '#16365c' },
-            { label: '总吨位', value: productionSummary.totalWeight.toLocaleString(), unit: '吨', color: '#a86b1a' },
+            { label: '总收货', value: productionSummary.totalReceipt.toLocaleString(), unit: '辆', color: '#3d9be8' },
+            { label: '总拆解', value: productionSummary.totalDisassembly.toLocaleString(), unit: '辆', color: '#5aa8e8' },
+            { label: '总吨位', value: productionSummary.totalWeight.toLocaleString(), unit: '吨', color: '#e8a838' },
             {
               label: `${periodLabels.primary}销售`,
               value: periodLabels.showSecondary ? salesSummary.monthWan : (salesSummary.yearWan ?? salesSummary.monthWan),
               unit: '万元',
-              color: '#10233d',
+              color: '#2f8fd4',
             },
           ]}
         />
@@ -669,39 +713,39 @@ export default function DigitalDashboard() {
         </div>
 
         <div className="dash-col">
-          <div className="dash-panel dash-panel--auto">
-            <PanelTitle
-              kicker="销售"
-              title="成品销售金额"
-              sub={periodLabels.showSecondary
-                ? `${periodLabels.primary} ${salesSummary.monthWan ?? 0} 万 · ${periodLabels.secondary} ${salesSummary.yearWan ?? 0} 万`
-                : `${periodLabels.primary} ${salesSummary.yearWan ?? salesSummary.monthWan ?? 0} 万`}
-            />
-            <div className="dash-mini-grid">
-              <div className="dash-mini">
-                <div className="lbl">{periodLabels.primary}</div>
-                <div className="val">
-                  {periodLabels.showSecondary ? (salesSummary.monthWan ?? 0) : (salesSummary.yearWan ?? salesSummary.monthWan ?? 0)}
-                  <small>万元</small>
-                </div>
-                <div className="dash-soft-meta">
-                  {periodLabels.showSecondary ? (salesSummary.monthCount ?? 0) : (salesSummary.yearCount ?? salesSummary.monthCount ?? 0)} 笔
-                </div>
-              </div>
-              {periodLabels.showSecondary && (
-                <div className="dash-mini">
-                  <div className="lbl">{periodLabels.secondary}</div>
-                  <div className="val">{salesSummary.yearWan ?? 0}<small>万元</small></div>
-                  <div className="dash-soft-meta">{salesSummary.yearCount ?? 0} 笔</div>
-                </div>
-              )}
-            </div>
-            <SalesBarChart data={salesTrend} />
-          </div>
           <div className="dash-panel">
             <PanelTitle
               kicker="排行"
               title="业务员收车排行"
+              sub={salesTab === 'month' ? salespersonRankingMonthHint : undefined}
+              extra={(
+                <div className="dash-tabs">
+                  {(periodLabels.showSecondary
+                    ? [
+                        { key: 'month' as const, label: periodLabels.staffPrimary },
+                        { key: 'year' as const, label: periodLabels.staffSecondary },
+                      ]
+                    : [{ key: 'year' as const, label: periodLabels.staffPrimary }]
+                  ).map((t) => (
+                    <button
+                      key={t.key}
+                      type="button"
+                      className={salesTab === t.key ? 'active' : ''}
+                      onClick={() => setSalesTab(t.key)}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            />
+            <RankingChart data={salesTab === 'month' ? salespersonRankingMonth : salespersonRankingYear} />
+          </div>
+          <div className="dash-panel">
+            <PanelTitle
+              kicker="排行"
+              title="拆解人员排行"
+              sub={staffTab === 'month' ? staffRankingMonthHint : undefined}
               extra={(
                 <div className="dash-tabs">
                   {(periodLabels.showSecondary
@@ -735,6 +779,7 @@ export default function DigitalDashboard() {
         unit={breakdown?.unit || '辆'}
         bySource={breakdown?.bySource}
         onClose={() => setBreakdown(null)}
+        getContainer={getPopupContainer}
       />
     </div>
   );

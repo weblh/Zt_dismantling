@@ -1,4 +1,4 @@
-import { Modal, message } from 'antd';
+import { message } from 'antd';
 import {
   applySettlementCascade,
   buildSettlementMasterPatch,
@@ -7,9 +7,7 @@ import {
   matchQueryFromWeighing,
   previewSettlementCascade,
   type FindSettlementMatchQuery,
-  type SettlementCascadePreview,
   type SettlementCascadeSource,
-  type SettlementMasterPatch,
 } from '@/utils/settlementCascadeSync';
 
 const SOURCE_LABEL: Record<SettlementCascadeSource, string> = {
@@ -18,66 +16,10 @@ const SOURCE_LABEL: Record<SettlementCascadeSource, string> = {
   supplier: '供应商基础资料',
 };
 
-function buildConfirmContent(previews: SettlementCascadePreview[]) {
-  return (
-    <div style={{ maxHeight: 360, overflow: 'auto' }}>
-      <p style={{ marginBottom: 8 }}>
-        检测到 <strong>{previews.length}</strong> 条业务结账主数据可同步（金额/扣款不会修改）。是否同步？
-      </p>
-      {previews.map((p) => (
-        <div
-          key={p.id}
-          style={{
-            marginBottom: 10,
-            padding: '8px 10px',
-            background: '#fafafa',
-            borderRadius: 6,
-            border: '1px solid #f0f0f0',
-          }}
-        >
-          <div style={{ fontWeight: 600, marginBottom: 4 }}>
-            编号 {p.code}　车牌 {p.plateNumber}
-          </div>
-          <ul style={{ margin: 0, paddingLeft: 18 }}>
-            {p.changes.map((c) => (
-              <li key={c.field}>
-                {c.label}：{c.from} → {c.to}
-              </li>
-            ))}
-          </ul>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-/** 弹出确认；确定则写入结账，取消则跳过。返回是否执行了同步。 */
-export function confirmSettlementCascade(
-  previews: SettlementCascadePreview[],
-  patch: SettlementMasterPatch,
-  sourceType: SettlementCascadeSource,
-): Promise<boolean> {
-  if (!previews.length) return Promise.resolve(false);
-
-  return new Promise((resolve) => {
-    Modal.confirm({
-      title: '同步关联业务结账',
-      width: 520,
-      content: buildConfirmContent(previews),
-      okText: '同步结账',
-      cancelText: '仅保存源头',
-      onOk: async () => {
-        const n = await applySettlementCascade(previews, patch, SOURCE_LABEL[sourceType]);
-        if (n > 0) {
-          message.success(`已同步 ${n} 条业务结账主数据`);
-        }
-        resolve(true);
-      },
-      onCancel: () => resolve(false),
-    });
-  });
-}
-
+/**
+ * 源头主数据变更后自动同步到关联业务结账（金额/扣款不改；吨位变化会按现有单价重算总价）。
+ * 返回是否实际写入了结账。
+ */
 export async function offerSettlementCascade(options: {
   sourceType: SettlementCascadeSource;
   sourcePayload: Record<string, unknown>;
@@ -87,7 +29,18 @@ export async function offerSettlementCascade(options: {
   const matches = await findSettlementMatches(options.matchQuery);
   const previews = previewSettlementCascade(matches, patch);
   if (!previews.length) return false;
-  return confirmSettlementCascade(previews, patch, options.sourceType);
+
+  const n = await applySettlementCascade(previews, patch, SOURCE_LABEL[options.sourceType]);
+  if (n > 0) {
+    const codes = previews
+      .map((p) => p.code)
+      .filter(Boolean)
+      .slice(0, 3)
+      .join('、');
+    const more = previews.length > 3 ? ` 等${previews.length}条` : '';
+    message.success(`已同步业务结账主数据：${codes}${more}`);
+  }
+  return n > 0;
 }
 
 export async function offerSettlementCascadeFromWeighing(options: {

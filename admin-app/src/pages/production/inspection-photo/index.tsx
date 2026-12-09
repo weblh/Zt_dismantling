@@ -1,4 +1,4 @@
-﻿import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Card,
   Table,
@@ -23,26 +23,30 @@ import type { ColumnsType } from 'antd/es/table';
 import type { UploadFile } from 'antd';
 import QrPhotoUpload from '@/components/QrPhotoUpload';
 import BusinessJdySyncButtons from '@/components/BusinessJdySyncButtons';
-import BasicFuzzyFilter, {
-  filterBasicRows,
-  filterBasicRowsByFieldValues,
-} from '@/components/BasicFuzzyFilter';
+import BasicFuzzyFilter from '@/components/BasicFuzzyFilter';
 import BizRecordSidePanel from '@/components/BizRecordSidePanel';
 import BizExcelImportModal from '@/components/BizExcelImportModal';
 import BizFormMetaFooter, { bizRecordKey } from '@/components/BizFormMetaFooter';
 import { makeEditColumn } from '@/components/TableEditColumn';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { withMobilePagination } from '@/utils/mobileUi';
-import { getJdyBusinessData, syncJdyInspectionPhoto } from '@/api/jdy';
+import { syncJdyInspectionPhoto } from '@/api/jdy';
 import { appendBizDataLog } from '@/api/bizRecordMeta';
+import { loadWeighingSelectableRows } from '@/utils/loadWeighingSelectable';
+import {
+  loadInspectionListPage,
+  normalizeBizImages,
+} from '@/utils/productionChainData';
+import { collectUploadImages } from '@/utils/h5Upload';
 import {
   addLocalBizRow,
+  flushBizLocalServerSync,
   formatBizDateTime,
   getLocalBizRows,
-  mergeLocalRemoteRows,
   setLocalBizRows,
   upsertLocalBizRow,
 } from '@/utils/localBizStore';
+import { cosUrl } from '@/config/api';
 import {
   type ExcelColumn,
   type ImportMode,
@@ -50,11 +54,16 @@ import {
   mergeImportedRows,
 } from '@/utils/excelIo';
 import { getStoredUser } from '@/config/apps';
+import { confirmMoveToRecycleBin } from '@/utils/bizSoftDelete';
+import { useMenuAccess } from '@/contexts/MenuAccessContext';
 import { useListTableConfig } from '@/hooks/useListTableConfig';
+import { useServerListQuery } from '@/hooks/useServerListQuery';
 import { getPageListConfig, setPageSearchFieldKeys } from '@/utils/listUiConfig';
+import type { FieldFilterOp } from '@/utils/fieldFilterOps';
 
 const BIZ_KEY = 'inspection-photo';
 const PAGE_LIST_KEY = 'production.inspection-photo';
+const DEFAULT_SORT = { key: 'submitTime', order: 'descend' as const };
 
 const PHOTO_EXCEL_COLUMNS: ExcelColumn[] = [
   { key: 'entryCode', title: '入场编号' },
@@ -93,7 +102,7 @@ const FILTER_FIELDS = [
 ];
 
 const ImageStack = ({ urls }: { urls?: string[] }) => {
-  const list = (urls || []).filter(Boolean);
+  const list = (urls || []).map((u) => cosUrl(u)).filter(Boolean);
   if (list.length === 0) {
     return <span style={{ color: '#999' }}>-</span>;
   }
@@ -123,22 +132,13 @@ const ImageStack = ({ urls }: { urls?: string[] }) => {
   );
 };
 
-function normalizeImages(raw: unknown): string[] {
-  if (Array.isArray(raw)) {
-    return raw.map((item) => {
-      if (typeof item === 'string') return item;
-      if (item && typeof item === 'object') {
-        const obj = item as Record<string, unknown>;
-        return String(obj.url || obj.previewUrl || '');
-      }
-      return '';
-    }).filter(Boolean);
-  }
-  return [];
-}
+/** 与挑顶选号共用 productionChainData.normalizeBizImages，禁止再分叉 */
+const normalizeImages = normalizeBizImages;
 
 export default function InspectionPhoto() {
   const isMobile = useIsMobile();
+  const { canDeleteBiz } = useMenuAccess();
+  const canDelete = canDeleteBiz(BIZ_KEY);
   const [dataSource, setDataSource] = useState<InspectionPhotoItem[]>([]);
   const [total, setTotal] = useState(0);
   const [pageNo, setPageNo] = useState(1);
@@ -152,6 +152,17 @@ export default function InspectionPhoto() {
     const keys = getPageListConfig(PAGE_LIST_KEY).searchFieldKeys || [];
     return Object.fromEntries(keys.map((key) => [key, '']));
   });
+  const [fieldOps, setFieldOps] = useState<Record<string, FieldFilterOp>>({});
+
+  const resetToFirstPage = useCallback(() => setPageNo(1), []);
+  const { onSortChange, listQuery } = useServerListQuery({
+    defaultSort: DEFAULT_SORT,
+    selectedFields,
+    fieldValues,
+    fieldOps,
+    onFiltersChangeResetPage: resetToFirstPage,
+  });
+
   const [keyword, setKeyword] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
@@ -169,37 +180,16 @@ export default function InspectionPhoto() {
     (async () => {
       setLoading(true);
       try {
-        const res = await getJdyBusinessData('inspection-photo', {
+        // 与挑顶选号共用 loadInspectionListPage，保证列表有的编号选号一定能同源拿到
+        const { records, total: nextTotal } = await loadInspectionListPage({
           pageNo,
           pageSize,
           keyword: keyword || undefined,
+          ...listQuery,
         });
         if (cancelled) return;
-        const remote = ((res.data?.records || []) as Record<string, unknown>[]).map((row) => ({
-          id: Number(row.id),
-          dataId: row.dataId ? String(row.dataId) : undefined,
-          entryCode: String(row.entryCode || ''),
-          plateNumber: String(row.plateNumber || ''),
-          images: normalizeImages(row.images),
-          submitter: String(row.submitter || ''),
-          submitTime: String(row.submitTime || ''),
-          updateTime: String(row.updateTime || ''),
-        }));
-        const local = keyword
-          ? []
-          : getLocalBizRows<InspectionPhotoItem>('inspection-photo').map((row) => ({
-              ...row,
-              images: normalizeImages(row.images),
-            }));
-        const merged =
-          pageNo === 1
-            ? mergeLocalRemoteRows(local, remote)
-            : remote.map((r) => local.find((l) => l.id === r.id) || r);
-        setDataSource(merged);
-        setTotal(
-          (res.data?.total || 0) +
-            (keyword ? 0 : local.filter((l) => !remote.some((r) => r.id === l.id)).length),
-        );
+        setDataSource(records as InspectionPhotoItem[]);
+        setTotal(nextTotal);
       } catch {
         if (!cancelled) {
           message.error('查验照片加载失败，请稍后重试');
@@ -213,7 +203,7 @@ export default function InspectionPhoto() {
     return () => {
       cancelled = true;
     };
-  }, [pageNo, pageSize, keyword, reloadKey]);
+  }, [pageNo, pageSize, keyword, reloadKey, listQuery]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -225,18 +215,20 @@ export default function InspectionPhoto() {
     return () => clearTimeout(timer);
   }, [searchValue, keyword]);
 
-  const displayData = useMemo(() => {
-    if (selectedFields.length > 0) {
-      return filterBasicRowsByFieldValues(dataSource, fieldValues, selectedFields);
-    }
-    return filterBasicRows(dataSource, searchValue, selectedFields);
-  }, [dataSource, searchValue, selectedFields, fieldValues]);
 
-  const loadEntryOptions = async () => {
+
+  const loadEntryOptions = async (keyword?: string, keepCode?: string) => {
     setOptionsLoading(true);
     try {
+      const keep = (keepCode ?? editing?.entryCode)?.trim() || '';
+      const rows = await loadWeighingSelectableRows({
+        keyword,
+        keepEntryCode: keep,
+        excludeUsedBizKey: BIZ_KEY,
+        extraUsedCodes: dataSource.map((r) => String(r.entryCode || '').trim()).filter(Boolean),
+      });
       const map = new Map<string, InspectionOption>();
-      const push = (row: Record<string, unknown>) => {
+      rows.forEach((row) => {
         const code = String(row.code || row.entryCode || '').trim();
         if (!code) return;
         map.set(code, {
@@ -244,24 +236,35 @@ export default function InspectionPhoto() {
           label: code,
           plateNumber: String(row.plateNumber || ''),
         });
-      };
-      getLocalBizRows<Record<string, unknown>>('weighing-inspection').forEach(push);
-      const res = await getJdyBusinessData('weighing-inspection', { pageNo: 1, pageSize: 500 });
-      ((res.data?.records || []) as Record<string, unknown>[]).forEach(push);
+      });
       setEntryOptions(Array.from(map.values()));
     } catch {
-      setEntryOptions([]);
+      message.warning('过磅查验编号加载失败，可稍后重试');
     } finally {
       setOptionsLoading(false);
     }
   };
+
+  const entrySearchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  /** 服务端按关键字补全入场编号：老单据可搜索带出；已上传查验照片的编号不再出现 */
+  const handleEntrySearch = useCallback(
+    (keyword: string) => {
+      if (entrySearchTimer.current) clearTimeout(entrySearchTimer.current);
+      entrySearchTimer.current = setTimeout(() => {
+        void loadEntryOptions(keyword.trim() || undefined, editing?.entryCode);
+      }, 300);
+    },
+    // loadEntryOptions 每次渲染新建；仅随编辑编号 / 列表变化重建搜索防抖
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [editing?.entryCode, dataSource],
+  );
 
   const handleAdd = () => {
     setEditing(null);
     form.resetFields();
     setFileList([]);
     setAddModalOpen(true);
-    void loadEntryOptions();
+    void loadEntryOptions(undefined, '');
   };
 
   const handleEdit = useCallback((record: InspectionPhotoItem) => {
@@ -279,7 +282,7 @@ export default function InspectionPhoto() {
       })),
     );
     setAddModalOpen(true);
-    void loadEntryOptions();
+    void loadEntryOptions(undefined, record.entryCode);
   }, [form]);
 
   const defaultColumns: ColumnsType<InspectionPhotoItem> = useMemo(() => [
@@ -314,11 +317,34 @@ export default function InspectionPhoto() {
     columns,
     components: tableComponents,
     scrollX,
+    sticky,
     resetColumnSettings,
+    columnVisibilityButton,
   } = useListTableConfig<InspectionPhotoItem>({
     pageKey: PAGE_LIST_KEY,
     defaultColumns,
     minScrollX: 720,
+    defaultSort: DEFAULT_SORT,
+    onSortChange,
+    headerMenu: {
+      fieldValues,
+      onFieldValuesChange: setFieldValues,
+      selectedFields,
+      onSelectedFieldsChange: (nextKeys) => {
+        setSelectedFields(nextKeys);
+        setFieldOps((prev) => {
+          const keep: Record<string, FieldFilterOp> = {};
+          nextKeys.forEach((k) => {
+            if (prev[k]) keep[k] = prev[k];
+          });
+          return keep;
+        });
+      },
+      fieldOps,
+      onFieldOpsChange: setFieldOps,
+      optionSource: dataSource,
+      excludeKeys: ['action'],
+    },
   });
 
   const saveRow = async (
@@ -343,6 +369,7 @@ export default function InspectionPhoto() {
     } else {
       saved = addLocalBizRow<InspectionPhotoItem>('inspection-photo', payload);
     }
+    const synced = await flushBizLocalServerSync(BIZ_KEY, [saved]);
     const recordKey = bizRecordKey(saved);
     if (recordKey) {
       try {
@@ -360,37 +387,73 @@ export default function InspectionPhoto() {
     }
     setPageNo(1);
     setReloadKey((k) => k + 1);
+    return synced;
+  };
+
+  const isEntryCodeUsed = (entryCode: string) => {
+    const code = entryCode.trim();
+    const keep = editing?.entryCode?.trim() || '';
+    if (!code || code === keep) return false;
+    return (
+      getLocalBizRows<InspectionPhotoItem>(BIZ_KEY).some(
+        (r) => String(r.entryCode || '').trim() === code,
+      ) || dataSource.some((r) => String(r.entryCode || '').trim() === code && r.id !== editing?.id)
+    );
   };
 
   const handleAddSubmit = async () => {
     try {
       const values = await form.validateFields();
+      if (isEntryCodeUsed(String(values.entryCode || ''))) {
+        message.warning('该入场编号已上传过查验照片，请选择其他编号');
+        return;
+      }
       if (fileList.length === 0) {
         message.error('请拍照或上传至少一张查验照片');
         return;
       }
-      const images = fileList.map((f) => f.url || f.thumbUrl || '').filter(Boolean);
-      await saveRow(values, images);
-      message.success(editing ? '修改成功' : '提交成功，已写入列表');
+      const images = await collectUploadImages(fileList, 9);
+      if (!images.length) {
+        message.error('请拍照或上传至少一张查验照片');
+        return;
+      }
+      const synced = await saveRow(values, images);
+      if (synced) {
+        message.success(editing ? '修改成功，已写入本库' : '提交成功，已写入本库');
+      } else {
+        message.warning('已写入本机；写入本库失败，其它端暂时看不到（与「同步简道云」无关），请检查网络后重试');
+      }
       setEditing(null);
       setAddModalOpen(false);
       form.resetFields();
       setFileList([]);
     } catch {
-      // validation
+      // validation / upload error already toasted
     }
   };
 
   const handleSaveDraft = async () => {
     try {
       const values = await form.validateFields();
+      if (isEntryCodeUsed(String(values.entryCode || ''))) {
+        message.warning('该入场编号已上传过查验照片，请选择其他编号');
+        return;
+      }
       if (fileList.length === 0) {
         message.warning('草稿保存不完整：请添加照片');
         return;
       }
-      const images = fileList.map((f) => f.url || f.thumbUrl || '').filter(Boolean);
-      await saveRow(values, images);
-      message.success(editing ? '修改成功' : '保存草稿成功');
+      const images = await collectUploadImages(fileList, 9);
+      if (!images.length) {
+        message.warning('草稿保存不完整：请添加照片');
+        return;
+      }
+      const synced = await saveRow(values, images);
+      if (synced) {
+        message.success(editing ? '修改成功' : '保存草稿成功');
+      } else {
+        message.warning('已写入本机；写入本库失败，其它端暂时看不到（与「同步简道云」无关），请检查网络后重试');
+      }
       setEditing(null);
       setAddModalOpen(false);
       form.resetFields();
@@ -402,11 +465,30 @@ export default function InspectionPhoto() {
 
   const handleImport = () => setImportModalOpen(true);
   const handleExport = () => {
-    exportListRows({
-      allRows: displayData,
+    void exportListRows({
+      allRows: dataSource,
       selectedRowKeys,
       columns: PHOTO_EXCEL_COLUMNS,
       fileName: '查验照片',
+      fetchAllRows: async () => {
+        const all: InspectionPhotoItem[] = [];
+        let pageNo = 1;
+        let total = Number.POSITIVE_INFINITY;
+        while (all.length < total && pageNo <= 500) {
+          const { records, total: nextTotal } = await loadInspectionListPage({
+            pageNo,
+            pageSize: 100,
+            keyword: keyword || undefined,
+            ...listQuery,
+          });
+          total = nextTotal;
+          if (!records.length) break;
+          all.push(...(records as InspectionPhotoItem[]));
+          if (records.length < 100) break;
+          pageNo += 1;
+        }
+        return all;
+      },
     });
   };
   const handleImportRows = async (rows: Record<string, unknown>[], mode: ImportMode) => {
@@ -448,11 +530,17 @@ export default function InspectionPhoto() {
     setReloadKey((k) => k + 1);
   };
   const handleDelete = () => {
-    if (selectedRowKeys.length === 0) {
-      message.warning('请先选择要删除的数据');
-      return;
-    }
-    message.info('简道云同步数据请在简道云中删除');
+    confirmMoveToRecycleBin({
+      bizKey: BIZ_KEY,
+      selectedKeys: selectedRowKeys as Array<string | number>,
+      dataSource,
+      label: '查验照片',
+      canDelete,
+      onDone: () => {
+        setSelectedRowKeys([]);
+        setReloadKey((k) => k + 1);
+      },
+    });
   };
 
   const metaRecordKey = bizRecordKey(editing);
@@ -500,12 +588,14 @@ export default function InspectionPhoto() {
               }}
             />
             <Button icon={<ImportOutlined />} onClick={handleImport}>导入</Button>
-            <Tooltip title={selectedRowKeys.length ? `导出勾选的 ${selectedRowKeys.length} 条` : '未勾选时导出当前筛选数据'}>
+            <Tooltip title={selectedRowKeys.length ? `导出勾选的 ${selectedRowKeys.length} 条` : '未勾选时导出当前筛选的全部数据'}>
               <Button icon={<ExportOutlined />} onClick={handleExport}>
                 {selectedRowKeys.length ? `导出(${selectedRowKeys.length})` : '导出'}
               </Button>
             </Tooltip>
-            <Button icon={<DeleteOutlined />} onClick={handleDelete}>删除</Button>
+            {canDelete ? (
+              <Button icon={<DeleteOutlined />} onClick={handleDelete}>删除</Button>
+            ) : null}
             <Tooltip title="恢复默认列宽与列顺序">
               <Button
                 icon={<ColumnWidthOutlined />}
@@ -526,7 +616,13 @@ export default function InspectionPhoto() {
             onSelectedFieldsChange={(next) => {
               setSelectedFields(next);
               setPageSearchFieldKeys(PAGE_LIST_KEY, next);
-              setPageNo(1);
+              setFieldOps((prev) => {
+                const keep: Record<string, FieldFilterOp> = {};
+                next.forEach((k) => {
+                  if (prev[k]) keep[k] = prev[k];
+                });
+                return keep;
+              });
             }}
             fieldValues={fieldValues}
             onFieldValuesChange={(next) => {
@@ -538,6 +634,7 @@ export default function InspectionPhoto() {
             onRefresh={() => setReloadKey((k) => k + 1)}
             refreshLoading={loading}
           />
+            {columnVisibilityButton}
         </div>
 
         <div style={{ background: '#fff', padding: '0 16px' }}>
@@ -545,9 +642,10 @@ export default function InspectionPhoto() {
             rowKey="id"
             columns={columns}
             components={tableComponents}
-            dataSource={displayData}
+            dataSource={dataSource}
             loading={loading}
             scroll={{ x: scrollX }}
+          sticky={sticky}
             rowSelection={{
               selectedRowKeys,
               onChange: setSelectedRowKeys,
@@ -646,7 +744,11 @@ export default function InspectionPhoto() {
                     options={entrySelectOptions}
                     showSearch
                     optionFilterProp="label"
+                    onSearch={handleEntrySearch}
                     loading={optionsLoading}
+                    notFoundContent={
+                      optionsLoading ? '加载中…' : '暂无可选编号（已上传查验照片的不可再选）'
+                    }
                     onChange={(code: string) => {
                       const hit = entrySelectOptions.find((o) => o.value === code);
                       if (hit?.plateNumber) {
@@ -669,6 +771,7 @@ export default function InspectionPhoto() {
                     showSearch
                     allowClear
                     optionFilterProp="label"
+                    onSearch={handleEntrySearch}
                   />
                 </Form.Item>
               </div>

@@ -1,13 +1,14 @@
-import React, { useCallback, useMemo, useState } from 'react';
+﻿import React, { useCallback, useMemo, useState } from 'react';
 import { Table, Button, Space, Input, Modal, Form, message, Tooltip } from 'antd';
 import {
   PlusOutlined, ExportOutlined, ImportOutlined, DeleteOutlined,
   HistoryOutlined, EditOutlined, ColumnWidthOutlined,
 } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
-import { listPayees, createPayee, updatePayee, removePayees, type PayeeRecord } from '@/utils/payeeStore';
+import { listPayees, createPayee, updatePayee, type PayeeRecord } from '@/utils/payeeStore';
 import { useBasicDictHydrate } from '@/hooks/useBasicDictHydrate';
 import BasicJdySyncButton from '@/components/BasicJdySyncButton';
+import { deleteBasicDictRows } from '@/utils/basicDictOps';
 import BasicFuzzyFilter, {
   filterBasicRows,
   filterBasicRowsByFieldValues,
@@ -18,6 +19,7 @@ import { useListTableConfig } from '@/hooks/useListTableConfig';
 import { getPageListConfig, setPageSearchFieldKeys } from '@/utils/listUiConfig';
 import BizExcelImportModal from '@/components/BizExcelImportModal';
 import { type ExcelColumn, type ImportMode, exportListRows } from '@/utils/excelIo';
+import type { FieldFilterOp } from '@/utils/fieldFilterOps';
 
 const PAGE_LIST_KEY = 'basic.payee-info';
 
@@ -43,6 +45,7 @@ export default function PayeeInfo() {
     const keys = getPageListConfig(PAGE_LIST_KEY).searchFieldKeys || [];
     return Object.fromEntries(keys.map((key) => [key, '']));
   });
+  const [fieldOps, setFieldOps] = useState<Record<string, FieldFilterOp>>({});
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const [modalOpen, setModalOpen] = useState(false);
   const [importModalOpen, setImportModalOpen] = useState(false);
@@ -53,10 +56,11 @@ export default function PayeeInfo() {
 
   const dataSource = useMemo(() => {
     if (selectedFields.length > 0) {
-      return filterBasicRowsByFieldValues(rows, fieldValues, selectedFields);
+      return filterBasicRowsByFieldValues(rows, fieldValues, selectedFields, undefined, fieldOps);
     }
     return filterBasicRows(rows, searchValue, selectedFields);
-  }, [rows, searchValue, selectedFields, fieldValues]);
+  }, [rows, searchValue, selectedFields, fieldValues, fieldOps]);
+
 
   const handleExport = () => {
     exportListRows({ allRows: dataSource, selectedRowKeys, columns: EXCEL_COLUMNS, fileName: '收款信息' });
@@ -114,10 +118,12 @@ export default function PayeeInfo() {
       message.warning('请先选择要删除的数据');
       return;
     }
-    removePayees(selectedRowKeys.map(Number));
-    setSelectedRowKeys([]);
-    refresh();
-    message.success('删除成功');
+    void (async () => {
+      await deleteBasicDictRows('payee-info', selectedRowKeys.map(Number));
+      setSelectedRowKeys([]);
+      await refresh();
+      message.success('删除成功');
+    })();
   };
 
   const defaultColumns: ColumnsType<PayeeRecord> = useMemo(() => [
@@ -145,11 +151,34 @@ export default function PayeeInfo() {
     columns,
     components: tableComponents,
     scrollX,
+    sticky,
     resetColumnSettings,
-  } = useListTableConfig<PayeeRecord>({
+    columnVisibilityButton,
+    applyHeaderSort,
+    } = useListTableConfig<PayeeRecord>({
     pageKey: PAGE_LIST_KEY,
     defaultColumns,
     minScrollX: 1250,
+  
+    headerMenu: {
+      fieldValues,
+      onFieldValuesChange: setFieldValues,
+      selectedFields,
+      onSelectedFieldsChange: (nextKeys) => {
+        setSelectedFields(nextKeys);
+        setFieldOps((prev) => {
+          const keep: Record<string, FieldFilterOp> = {};
+          nextKeys.forEach((k) => {
+            if (prev[k]) keep[k] = prev[k];
+          });
+          return keep;
+        });
+      },
+      fieldOps,
+      onFieldOpsChange: setFieldOps,
+      optionSource: dataSource,
+      excludeKeys: ['action'],
+    },
   });
 
   return (
@@ -170,7 +199,7 @@ export default function PayeeInfo() {
           <Button type="primary" icon={<PlusOutlined />} onClick={handleAdd}>添加</Button>
           <BasicJdySyncButton onSynced={refresh} />
           <Button icon={<ImportOutlined />} onClick={() => setImportModalOpen(true)}>导入</Button>
-          <Tooltip title={selectedRowKeys.length ? `导出勾选的 ${selectedRowKeys.length} 条` : '未勾选时导出当前筛选数据'}>
+          <Tooltip title={selectedRowKeys.length ? `导出勾选的 ${selectedRowKeys.length} 条` : '未勾选时导出当前筛选的全部数据'}>
             <Button icon={<ExportOutlined />} onClick={handleExport}>
               {selectedRowKeys.length ? `导出(${selectedRowKeys.length})` : '导出'}
             </Button>
@@ -203,6 +232,13 @@ export default function PayeeInfo() {
             onSelectedFieldsChange={(next) => {
               setSelectedFields(next);
               setPageSearchFieldKeys(PAGE_LIST_KEY, next);
+              setFieldOps((prev) => {
+                const keep: Record<string, FieldFilterOp> = {};
+                next.forEach((k) => {
+                  if (prev[k]) keep[k] = prev[k];
+                });
+                return keep;
+              });
             }}
             fieldValues={fieldValues}
             onFieldValuesChange={setFieldValues}
@@ -211,6 +247,7 @@ export default function PayeeInfo() {
             onRefresh={refresh}
             refreshLoading={loading}
           />
+            {columnVisibilityButton}
         </Space>
       </div>
 
@@ -219,13 +256,14 @@ export default function PayeeInfo() {
           rowKey="id"
           columns={columns}
           components={tableComponents}
-          dataSource={dataSource}
+          dataSource={applyHeaderSort(dataSource)}
           loading={loading}
           rowSelection={{ selectedRowKeys, onChange: setSelectedRowKeys }}
           pagination={withMobilePagination(isMobile, { showSizeChanger: true, showTotal: (t) => `共 ${t} 条`, pageSize: 20 })}
           bordered
           size="middle"
           scroll={{ x: scrollX }}
+          sticky={sticky}
         />
       </div>
 

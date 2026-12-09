@@ -57,6 +57,13 @@ public class JdySyncService {
     @Value("${jiandaoyun.pricing-app-id:67ff16f5714711e0b87f173b}")
     private String pricingAppId;
 
+    /**
+     * 业务同步主来源：receipt=收车应用→jdy_form_data；pricing=议价应用→jdy_pricing_form_data。
+     * 议价独立实例（application-bargain.yml）应配置为 pricing。
+     */
+    @Value("${jiandaoyun.primary-source:receipt}")
+    private String primarySource;
+
     private volatile String runtimeCorpId;
     private volatile String runtimeAgentId;
     private volatile Boolean runtimeScheduledEnabled;
@@ -139,10 +146,16 @@ public class JdySyncService {
         }
 
         status.setAppId(jdyApiService.getEffectiveAppId());
-        status.setFormCount(safeCount(() -> jdyFormMapper.selectCount(null))
-                + safeCount(() -> jdyPricingFormMapper.selectCount(null)));
-        status.setDataCount(safeCount(() -> jdyFormDataMapper.selectCount(null))
-                + safeCount(() -> jdyPricingFormDataMapper.selectCount(null)));
+        if (isPricingPrimary()) {
+            // 议价实例只统计议价镜像，避免把收车镜像表计数带进来
+            status.setFormCount(safeCount(() -> jdyPricingFormMapper.selectCount(null)));
+            status.setDataCount(safeCount(() -> jdyPricingFormDataMapper.selectCount(null)));
+        } else {
+            status.setFormCount(safeCount(() -> jdyFormMapper.selectCount(null))
+                    + safeCount(() -> jdyPricingFormMapper.selectCount(null)));
+            status.setDataCount(safeCount(() -> jdyFormDataMapper.selectCount(null))
+                    + safeCount(() -> jdyPricingFormDataMapper.selectCount(null)));
+        }
         status.setMessage("简道云镜像已下线");
         return status;
     }
@@ -219,6 +232,17 @@ public class JdySyncService {
 
     public JdySyncResult syncInspectionPhotoBusinessForm() {
         return syncInspectionPhotoBusinessForm("auto");
+    }
+
+    /**
+     * 仅同步「异地车回车照片」一张表到 jdy_form_data，供异地车照片页手动触发。
+     */
+    public JdySyncResult syncVehiclePhotoBusinessForm(String mode) {
+        return syncOneBusinessForm("vehicle-photo", "异地车回车照片", mode);
+    }
+
+    public JdySyncResult syncVehiclePhotoBusinessForm() {
+        return syncVehiclePhotoBusinessForm("auto");
     }
 
     /**
@@ -349,7 +373,9 @@ public class JdySyncService {
             if (!jdyApiService.isConfigured()) {
                 throw new RuntimeException("简道云 API 未配置，无法同步" + label);
             }
-            String appId = resolveReceiptAppId();
+            // 议价实例 primary-source=pricing → 拉 67ff16f… 写入 jdy_pricing_form_data
+            // 收车实例默认 receipt → 拉 65c1cb… 写入 jdy_form_data
+            String appId = resolveBusinessSyncAppId();
             String entryId = JdyBusinessForms.entryIdOf(bizKey);
             if (!StringUtils.hasText(entryId)) {
                 throw new RuntimeException(label + "表单 entryId 未配置");
@@ -361,7 +387,8 @@ public class JdySyncService {
             result.setSuccessForms(1);
             result.setFailedForms(0);
             result.setUpsertedRows(upserted);
-            result.setMessage(label + (full ? "全量" : "增量") + "同步成功，写入/更新 " + upserted + " 条");
+            String tableHint = isPricingApp(appId) ? "（议价→jdy_pricing_form_data）" : "（收车→jdy_form_data）";
+            result.setMessage(label + (full ? "全量" : "增量") + "同步成功，写入/更新 " + upserted + " 条" + tableHint);
             return result;
         } finally {
             syncInProgress.set(false);
@@ -388,6 +415,12 @@ public class JdySyncService {
     }
 
     private long countLocalFormData(String appId, String entryId) {
+        if (isPricingApp(appId)) {
+            Long count = jdyPricingFormDataMapper.selectCount(new LambdaQueryWrapper<JdyPricingFormData>()
+                    .eq(JdyPricingFormData::getAppId, appId)
+                    .eq(JdyPricingFormData::getEntryId, entryId));
+            return count == null ? 0L : count;
+        }
         Long count = jdyFormDataMapper.selectCount(new LambdaQueryWrapper<JdyFormData>()
                 .eq(JdyFormData::getAppId, appId)
                 .eq(JdyFormData::getEntryId, entryId));
@@ -509,6 +542,27 @@ public class JdySyncService {
 
     /** 本地最大 jdy_update_time，其次 last_sync_at。 */
     private String resolveIncrementalSince(String appId, String entryId) {
+        if (isPricingApp(appId)) {
+            JdyPricingFormData pricingLatest = jdyPricingFormDataMapper.selectOne(
+                    new LambdaQueryWrapper<JdyPricingFormData>()
+                            .eq(JdyPricingFormData::getAppId, appId)
+                            .eq(JdyPricingFormData::getEntryId, entryId)
+                            .isNotNull(JdyPricingFormData::getJdyUpdateTime)
+                            .ne(JdyPricingFormData::getJdyUpdateTime, "")
+                            .orderByDesc(JdyPricingFormData::getJdyUpdateTime)
+                            .last("LIMIT 1"));
+            if (pricingLatest != null && StringUtils.hasText(pricingLatest.getJdyUpdateTime())) {
+                return pricingLatest.getJdyUpdateTime().trim();
+            }
+            JdyPricingForm pricingForm = jdyPricingFormMapper.selectOne(new LambdaQueryWrapper<JdyPricingForm>()
+                    .eq(JdyPricingForm::getAppId, appId)
+                    .eq(JdyPricingForm::getEntryId, entryId));
+            if (pricingForm != null && pricingForm.getLastSyncAt() != null) {
+                return pricingForm.getLastSyncAt().atOffset(ZoneOffset.UTC)
+                        .format(DateTimeFormatter.ISO_INSTANT);
+            }
+            return null;
+        }
         JdyFormData latest = jdyFormDataMapper.selectOne(new LambdaQueryWrapper<JdyFormData>()
                 .eq(JdyFormData::getAppId, appId)
                 .eq(JdyFormData::getEntryId, entryId)
@@ -572,12 +626,32 @@ public class JdySyncService {
     }
 
     private String resolveReceiptAppId() {
+        // 议价实例会把 jiandaoyun.app-id 配成议价应用；收车解析仍回落到常量，避免误把议价当收车
+        if (isPricingPrimary()) {
+            return JdyBusinessForms.APP_ID;
+        }
         String primary = jdyApiService.getEffectiveAppId();
         return StringUtils.hasText(primary) ? primary.trim() : JdyBusinessForms.APP_ID;
     }
 
     private String resolvePricingAppId() {
         return StringUtils.hasText(pricingAppId) ? pricingAppId.trim() : JdyBusinessForms.PRICING_APP_ID;
+    }
+
+    /** 业务页同步实际使用的简道云 app_id */
+    private String resolveBusinessSyncAppId() {
+        if (isPricingPrimary()) {
+            return resolvePricingAppId();
+        }
+        return resolveReceiptAppId();
+    }
+
+    private boolean isPricingPrimary() {
+        if (!StringUtils.hasText(primarySource)) {
+            return false;
+        }
+        String s = primarySource.trim();
+        return "pricing".equalsIgnoreCase(s) || "议价".equals(s);
     }
 
     /** receipt / pricing / null（双应用） */

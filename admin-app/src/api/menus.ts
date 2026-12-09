@@ -31,6 +31,8 @@ export function listMyMenus() {
 export interface MenuAccessPaths {
   allowedPaths: string[];
   protectedPaths: string[];
+  /** 按钮/操作权限，如 action:settlement:delete */
+  allowedActions?: string[];
 }
 
 export function getMenuAccessPaths() {

@@ -6,16 +6,27 @@ function normalizeBizPath(bizLogicalPath: string) {
   return p.replace(/\/+$/, '');
 }
 
-/** 打开 H5 新增/编辑二级页：`/H5/{biz}/form`，编辑带 `?id=` */
+/** 打开 H5 新增/编辑/查看二级页：`/H5/{biz}/form`，编辑带 `?id=`，查看带 `?id=&mode=view` */
 export function h5OpenForm(
   navigate: NavigateFunction,
   bizLogicalPath: string,
-  options?: { id?: string | number; title?: string; record?: Record<string, unknown> },
+  options?: {
+    id?: string | number;
+    title?: string;
+    record?: Record<string, unknown>;
+    mode?: 'edit' | 'view';
+  },
 ) {
   const base = normalizeBizPath(bizLogicalPath);
   const id = options?.id;
-  const search = id != null && String(id) !== '' ? `?id=${encodeURIComponent(String(id))}` : '';
-  const title = options?.title || (id != null && String(id) !== '' ? '编辑' : '新增');
+  const params = new URLSearchParams();
+  if (id != null && String(id) !== '') params.set('id', String(id));
+  if (options?.mode === 'view') params.set('mode', 'view');
+  const qs = params.toString();
+  const search = qs ? `?${qs}` : '';
+  const title =
+    options?.title ||
+    (options?.mode === 'view' ? '详情' : id != null && String(id) !== '' ? '编辑' : '新增');
   navigate(`${withH5Prefix(base)}/form${search}`, {
     state: { tabTitle: title, record: options?.record },
   });

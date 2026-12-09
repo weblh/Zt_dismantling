@@ -25,6 +25,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -95,18 +96,39 @@ public class BankStatementKingdeeVoucherService {
             validatePushable(item);
         }
 
-        LocalDate voucherDate = null;
-        String bankSource = null;
+        // 工商/晋商银行流水一律银字；按「交易日+银行」分组（残值费也写银字，与台账转字号无关）
+        Map<String, List<BankStatement>> groups = new LinkedHashMap<>();
         for (BankStatement item : items) {
             LocalDate date = resolveVoucherDate(item);
-            if (voucherDate == null) {
-                voucherDate = date;
-            } else if (!voucherDate.equals(date)) {
+            String key = date + "|" + item.getBankSource();
+            groups.computeIfAbsent(key, k -> new ArrayList<>()).add(item);
+        }
+        if (groups.size() == 1) {
+            Map.Entry<String, List<BankStatement>> only = groups.entrySet().iterator().next();
+            return pushSameGroupBatch(only.getValue(), accountId);
+        }
+
+        List<KingdeeVoucherSaveResultVO> results = new ArrayList<>();
+        List<String> errors = new ArrayList<>();
+        for (Map.Entry<String, List<BankStatement>> entry : groups.entrySet()) {
+            try {
+                results.add(pushSameGroupBatch(entry.getValue(), accountId));
+            } catch (RuntimeException e) {
+                log.warn("银行流水分组写入金蝶失败：group={}, count={}", entry.getKey(), entry.getValue().size(), e);
+                errors.add(entry.getKey() + "：" + e.getMessage());
+            }
+        }
+        return mergeMultiGroupResults(results, errors);
+    }
+
+    private KingdeeVoucherSaveResultVO pushSameGroupBatch(List<BankStatement> items, Long accountId) {
+        LocalDate voucherDate = resolveVoucherDate(items.get(0));
+        String bankSource = items.get(0).getBankSource();
+        for (BankStatement item : items) {
+            if (!voucherDate.equals(resolveVoucherDate(item))) {
                 throw new RuntimeException("批量写入要求所选流水的交易日期相同");
             }
-            if (bankSource == null) {
-                bankSource = item.getBankSource();
-            } else if (!bankSource.equals(item.getBankSource())) {
+            if (!bankSource.equals(item.getBankSource())) {
                 throw new RuntimeException("批量写入要求所选流水属于同一银行（工商/晋商分两个银字号）");
             }
         }
@@ -119,12 +141,8 @@ public class BankStatementKingdeeVoucherService {
             String sessionId = kingdeeLoginService.login(
                     account.getKingdeeUrl(), account.getDbId(), account.getUsername(), account.getPassword());
             String formId = fundUsageProperties.getFormId();
-            boolean residualFee = isResidualFeeBatch(items);
-            String voucherGroupName = residualFee
-                    ? defaultIfBlank(fundUsageProperties.getResidualFeeVoucherGroup(), "转")
-                    : fundUsageProperties.getVoucherGroup();
-            String voucherGroupNumber = resolveVoucherGroupNumber(
-                    account.getKingdeeUrl(), sessionId, residualFee);
+            String voucherGroupName = fundUsageProperties.getVoucherGroup();
+            String voucherGroupNumber = resolveVoucherGroupNumber(account.getKingdeeUrl(), sessionId);
 
             KingdeeVoucherEntryBuildResult buildResult = buildVoucherEntries(
                     items, account.getKingdeeUrl(), sessionId, useOrgCode);
@@ -137,8 +155,8 @@ public class BankStatementKingdeeVoucherService {
             JSONArray entity = buildResult.getEntity();
             String firstExplanation = buildResult.getFirstExplanation();
             KingdeeVoucherHeaderVO existingHeader = resolveExistingVoucher(
-                    succeededItemIds, voucherDate, bankSource, residualFee,
-                    account.getKingdeeUrl(), sessionId, formId, orgCompanyCode);
+                    succeededItemIds, voucherDate, bankSource,
+                    account.getKingdeeUrl(), sessionId, formId);
 
             KingdeeVoucherSaveResultVO result;
             try {
@@ -167,7 +185,7 @@ public class BankStatementKingdeeVoucherService {
             } catch (RuntimeException e) {
                 KingdeeVoucherSaveResultVO recovered = recoverIfVoucherAlreadyExists(
                         e, account.getKingdeeUrl(), sessionId, formId, voucherDate, bankSource,
-                        orgCompanyCode, succeededItemIds, residualFee);
+                        orgCompanyCode, succeededItemIds);
                 if (recovered != null) {
                     return recovered;
                 }
@@ -175,12 +193,71 @@ public class BankStatementKingdeeVoucherService {
                 throw e;
             }
 
+            if (!StringUtils.hasText(result.getVoucherGroup())) {
+                result.setVoucherGroup(voucherGroupName);
+            }
+            assertSavedAsYinVoucher(account.getKingdeeUrl(), sessionId, formId, result, voucherGroupName);
             markItemsPushed(succeededItemIds, result);
             result.setItemCount(succeededItemIds.size());
             return result;
         } catch (IOException e) {
             throw new RuntimeException("金蝶登录失败：" + e.getMessage(), e);
         }
+    }
+
+    /**
+     * 保存后核对金蝶实际凭证字；若仍是转字则报错，避免本地误标为已写入银字。
+     */
+    private void assertSavedAsYinVoucher(String kingdeeUrl, String sessionId, String formId,
+                                         KingdeeVoucherSaveResultVO result, String expectedGroupName) {
+        if (result == null || !StringUtils.hasText(result.getVoucherId())
+                || result.getVoucherId().startsWith("EXIST-")) {
+            return;
+        }
+        String actual = resolveVoucherGroupNameFromKingdee(
+                kingdeeUrl, sessionId, formId, result.getVoucherId());
+        if (isTransferVoucherWord(actual)) {
+            throw new RuntimeException("金蝶实际保存为转字（" + actual + result.getVoucherNumber()
+                    + "），银行流水禁止写转字。请在金蝶核对凭证字「银」的编码配置后重试");
+        }
+        String expected = defaultIfBlank(expectedGroupName, "银");
+        if (StringUtils.hasText(actual)) {
+            result.setVoucherGroup(actual.contains(expected) ? expected : actual);
+        } else {
+            result.setVoucherGroup(expected);
+        }
+    }
+
+    private KingdeeVoucherSaveResultVO mergeMultiGroupResults(List<KingdeeVoucherSaveResultVO> results,
+                                                              List<String> errors) {
+        if (results.isEmpty()) {
+            throw new RuntimeException(errors.isEmpty() ? "所选流水均无法写入金蝶" : String.join("；", errors));
+        }
+        int totalCount = 0;
+        List<String> voucherNos = new ArrayList<>();
+        for (KingdeeVoucherSaveResultVO result : results) {
+            if (result.getItemCount() != null) {
+                totalCount += result.getItemCount();
+            }
+            String word = StringUtils.hasText(result.getVoucherGroup()) ? result.getVoucherGroup() : "";
+            if (StringUtils.hasText(result.getVoucherNumber())) {
+                voucherNos.add(word + result.getVoucherNumber());
+            } else if (StringUtils.hasText(result.getVoucherId())) {
+                voucherNos.add(word + result.getVoucherId());
+            }
+        }
+        KingdeeVoucherSaveResultVO merged = new KingdeeVoucherSaveResultVO();
+        merged.setSavedMode(results.size() > 1 || !errors.isEmpty() ? "multi" : results.get(0).getSavedMode());
+        merged.setItemCount(totalCount);
+        merged.setVoucherNumber(voucherNos.isEmpty() ? "-" : String.join("、", voucherNos));
+        merged.setVoucherGroup(results.get(0).getVoucherGroup());
+        merged.setVoucherId(results.get(0).getVoucherId());
+        if (!errors.isEmpty()) {
+            merged.setExplanation("部分分组写入失败：" + String.join("；", errors));
+        } else {
+            merged.setExplanation("按日期/银行分 " + results.size() + " 组写入");
+        }
+        return merged;
     }
 
     private KingdeeVoucherEntryBuildResult buildVoucherEntries(List<BankStatement> items,
@@ -252,7 +329,8 @@ public class BankStatementKingdeeVoucherService {
                     creditBank.accountCode, creditBank.bankNumber));
             return entries;
         }
-        if (BankStatement.TYPE_MATERIAL.equals(type)) {
+        // 残值费与货款均走应付账款 2202.02（兼容旧类型 RESIDUAL_FEE）
+        if (BankStatement.TYPE_MATERIAL.equals(type) || BankStatement.TYPE_RESIDUAL_FEE.equals(type)) {
             String payee = resolvePayeeName(item);
             entries.add(buildSupplierDebitEntry(explanation, amountText,
                     fundUsageProperties.getMaterialDebitAccount(),
@@ -263,6 +341,16 @@ public class BankStatementKingdeeVoucherService {
         }
         if (BankStatement.TYPE_TAX.equals(type)) {
             entries.add(buildPlainDebitEntry(explanation, amountText, fundUsageProperties.getTaxDebitAccount()));
+            entries.add(buildBankCreditEntry(explanation, amountText,
+                    creditBank.accountCode, creditBank.bankNumber));
+            return entries;
+        }
+        if (BankStatement.TYPE_BANK_FEE.equals(type)) {
+            String feeAccount = fundUsageProperties.getBankFeeDebitAccount();
+            if (!StringUtils.hasText(feeAccount)) {
+                throw new RuntimeException("未配置银行手续费科目");
+            }
+            entries.add(buildPlainDebitEntry(explanation, amountText, feeAccount.trim()));
             entries.add(buildBankCreditEntry(explanation, amountText,
                     creditBank.accountCode, creditBank.bankNumber));
             return entries;
@@ -287,16 +375,14 @@ public class BankStatementKingdeeVoucherService {
             entries.add(buildPlainCreditEntry(explanation, amountText, creditAccount.trim()));
             return entries;
         }
-        if (BankStatement.TYPE_RESIDUAL_FEE.equals(type)) {
-            String debitAccount = fundUsageProperties.getResidualFeeDebitAccount();
-            if (!StringUtils.hasText(debitAccount)) {
-                throw new RuntimeException("未配置残值费科目");
+        if (BankStatement.TYPE_RECEIVABLE.equals(type)) {
+            String creditAccount = fundUsageProperties.getReceivableCreditAccount();
+            if (!StringUtils.hasText(creditAccount)) {
+                throw new RuntimeException("未配置收到应收科目");
             }
-            // 1403.03.01 启用数量金额核算，单位不能为空
-            String unitNumber = resolveResidualFeeUnitNumber(kingdeeUrl, sessionId);
-            entries.add(buildResidualFeeDebitEntry(explanation, amountText, debitAccount.trim(), unitNumber));
-            entries.add(buildBankCreditEntry(explanation, amountText,
+            entries.add(buildBankDebitEntry(explanation, amountText,
                     creditBank.accountCode, creditBank.bankNumber));
+            entries.add(buildPlainCreditEntry(explanation, amountText, creditAccount.trim()));
             return entries;
         }
         throw new RuntimeException("不支持的业务类型：" + type);
@@ -308,7 +394,7 @@ public class BankStatementKingdeeVoucherService {
         if (BankStatement.TYPE_EXPENSE.equals(type)) {
             return "支付" + resolveEmployeeName(item) + amountText + "元。";
         }
-        if (BankStatement.TYPE_TAX.equals(type)) {
+        if (BankStatement.TYPE_TAX.equals(type) || BankStatement.TYPE_BANK_FEE.equals(type)) {
             String reason = firstNonBlank(item.getPurpose(), item.getSummary(), item.getRemark());
             if (StringUtils.hasText(reason)) {
                 String trimmed = reason.trim();
@@ -317,7 +403,9 @@ public class BankStatementKingdeeVoucherService {
                 }
                 return trimmed + "。";
             }
-            return "缴纳税款" + amountText + "元。";
+            return BankStatement.TYPE_BANK_FEE.equals(type)
+                    ? ("支付手续费" + amountText + "元。")
+                    : ("缴纳税款" + amountText + "元。");
         }
         if (BankStatement.TYPE_TRANSFER.equals(type)) {
             return "转入" + extractBankShortName(resolveTargetBankName(item)) + amountText + "元。";
@@ -325,18 +413,49 @@ public class BankStatementKingdeeVoucherService {
         if (BankStatement.TYPE_PART_INCOME.equals(type)) {
             return "收配件款" + amountText + "元。";
         }
-        if (BankStatement.TYPE_RESIDUAL_FEE.equals(type)) {
+        if (BankStatement.TYPE_RECEIVABLE.equals(type)) {
             String reason = firstNonBlank(item.getPurpose(), item.getSummary(), item.getRemark());
-            if (StringUtils.hasText(reason) && reason.contains("残值费")) {
+            String payee = resolvePayeeName(item);
+            if (StringUtils.hasText(reason) && !"收款方".equals(payee)) {
+                return "收" + payee + reason.trim() + amountText + "元。";
+            }
+            if (StringUtils.hasText(reason)) {
                 String trimmed = reason.trim();
                 if (trimmed.endsWith("。") || trimmed.endsWith(".")) {
                     return trimmed;
                 }
-                return trimmed + "。";
+                return "收" + trimmed + amountText + "元。";
             }
-            return "支付" + resolvePayeeName(item) + "车辆残值费" + amountText + "元。";
+            return "收" + payee + amountText + "元。";
         }
-        return "支付" + resolvePayeeName(item) + amountText + "元。";
+        String reason = firstNonBlank(item.getPurpose(), item.getSummary(), item.getRemark());
+        String payee = resolvePayeeName(item);
+        // 残值费（含旧类型 RESIDUAL_FEE）：摘要「支付姓名金额元。」——给谁付款
+        if (BankStatement.TYPE_RESIDUAL_FEE.equals(type)
+                || (BankStatement.TYPE_MATERIAL.equals(type)
+                && BankStatementService.isResidualFeeRow(item))) {
+            return "支付" + payee + amountText + "元。";
+        }
+        // 晋商支出：摘要统一「支付姓名金额元。」
+        if (BankStatement.SOURCE_JINSHANG.equals(item.getBankSource())
+                && (BankStatement.TYPE_MATERIAL.equals(type) || BankStatement.TYPE_REPAIR.equals(type))) {
+            return "支付" + payee + amountText + "元。";
+        }
+        // 货款类：摘要「支付张微林货款…元。」
+        if (BankStatement.TYPE_MATERIAL.equals(type) && StringUtils.hasText(reason) && reason.contains("货款")) {
+            return "支付" + payee + "货款" + amountText + "元。";
+        }
+        if (StringUtils.hasText(reason) && !"收款方".equals(payee)) {
+            return "支付" + payee + reason.trim() + amountText + "元。";
+        }
+        if (StringUtils.hasText(reason)) {
+            String trimmed = reason.trim();
+            if (trimmed.endsWith("。") || trimmed.endsWith(".")) {
+                return trimmed;
+            }
+            return trimmed + amountText + "元。";
+        }
+        return "支付" + payee + amountText + "元。";
     }
 
     private String resolveEmployeeName(BankStatement item) {
@@ -435,13 +554,14 @@ public class BankStatementKingdeeVoucherService {
     }
 
     private void validatePushable(BankStatement item) {
-        boolean partIncome = BankStatement.TYPE_PART_INCOME.equals(item.getVoucherType());
-        if (partIncome) {
+        boolean incomeType = BankStatement.TYPE_PART_INCOME.equals(item.getVoucherType())
+                || BankStatement.TYPE_RECEIVABLE.equals(item.getVoucherType());
+        if (incomeType) {
             if (!BankStatement.DIRECTION_IN.equals(item.getDirection())) {
-                throw new RuntimeException("配件收入须为收入流水");
+                throw new RuntimeException("配件收入/收到应收须为收入流水");
             }
         } else if (!BankStatement.DIRECTION_OUT.equals(item.getDirection())) {
-            throw new RuntimeException("仅支出流水或配件收入可写入金蝶");
+            throw new RuntimeException("仅支出流水或收入类流水可写入金蝶");
         }
         if (item.getAmount() == null || item.getAmount().compareTo(BigDecimal.ZERO) <= 0) {
             throw new RuntimeException("金额必须大于0");
@@ -470,43 +590,23 @@ public class BankStatementKingdeeVoucherService {
         return LocalDate.now();
     }
 
-    private boolean isResidualFeeBatch(List<BankStatement> items) {
-        boolean residual = false;
-        boolean other = false;
-        for (BankStatement item : items) {
-            if (BankStatement.TYPE_RESIDUAL_FEE.equals(item.getVoucherType())) {
-                residual = true;
-            } else {
-                other = true;
-            }
-        }
-        if (residual && other) {
-            throw new RuntimeException("残值费记转字凭证，请与银字业务分开写入");
-        }
-        return residual;
-    }
-
     private KingdeeVoucherHeaderVO resolveExistingVoucher(List<Long> excludeItemIds,
                                                           LocalDate importDate,
                                                           String bankSource,
-                                                          boolean residualFee,
                                                           String kingdeeUrl,
                                                           String sessionId,
-                                                          String formId,
-                                                          String orgCompanyCode) {
-        KingdeeVoucherHeaderVO localHeader = findPushedVoucherForDateAndBank(
-                excludeItemIds, importDate, bankSource, residualFee);
-        // 工商/晋商分两个银字号：仅使用本地同源记录，避免跨银行合并到金蝶同日银字凭证
-        if (localHeader != null && StringUtils.hasText(localHeader.getVoucherId())) {
-            return localHeader;
-        }
-        return null;
+                                                          String formId) {
+        // 仅追加到同日同银行的「银」字凭证；旧残值费误写入的转字一律跳过，避免继续往转字追加
+        return findPushedYinVoucherForDateAndBank(
+                excludeItemIds, importDate, bankSource, kingdeeUrl, sessionId, formId);
     }
 
-    public KingdeeVoucherHeaderVO findPushedVoucherForDateAndBank(List<Long> excludeItemIds,
-                                                                  LocalDate importDate,
-                                                                  String bankSource,
-                                                                  boolean residualFee) {
+    public KingdeeVoucherHeaderVO findPushedYinVoucherForDateAndBank(List<Long> excludeItemIds,
+                                                                    LocalDate importDate,
+                                                                    String bankSource,
+                                                                    String kingdeeUrl,
+                                                                    String sessionId,
+                                                                    String formId) {
         LambdaQueryWrapper<BankStatement> wrapper = new LambdaQueryWrapper<BankStatement>()
                 .eq(BankStatement::getBankSource, bankSource)
                 .isNotNull(BankStatement::getKingdeeVoucherId)
@@ -514,24 +614,89 @@ public class BankStatementKingdeeVoucherService {
                 .notLike(BankStatement::getKingdeeVoucherId, "EXIST-%")
                 .apply("DATE(trade_time) = {0}", importDate)
                 .orderByAsc(BankStatement::getId)
-                .last("LIMIT 1");
-        if (residualFee) {
-            wrapper.eq(BankStatement::getVoucherType, BankStatement.TYPE_RESIDUAL_FEE);
-        } else {
-            wrapper.and(w -> w.isNull(BankStatement::getVoucherType)
-                    .or().ne(BankStatement::getVoucherType, BankStatement.TYPE_RESIDUAL_FEE));
-        }
+                .last("LIMIT 30");
         if (excludeItemIds != null && !excludeItemIds.isEmpty()) {
             wrapper.notIn(BankStatement::getId, excludeItemIds);
         }
-        BankStatement existing = bankStatementMapper.selectOne(wrapper);
-        if (existing == null || !StringUtils.hasText(existing.getKingdeeVoucherId())) {
+        List<BankStatement> existings = bankStatementMapper.selectList(wrapper);
+        if (existings == null || existings.isEmpty()) {
             return null;
         }
-        KingdeeVoucherHeaderVO header = new KingdeeVoucherHeaderVO();
-        header.setVoucherId(existing.getKingdeeVoucherId());
-        header.setVoucherNumber(existing.getKingdeeVoucherNo());
-        return header;
+        String expected = defaultIfBlank(fundUsageProperties.getVoucherGroup(), "银");
+        for (BankStatement existing : existings) {
+            if (!StringUtils.hasText(existing.getKingdeeVoucherId())) {
+                continue;
+            }
+            String groupName = resolveVoucherGroupNameFromKingdee(
+                    kingdeeUrl, sessionId, formId, existing.getKingdeeVoucherId());
+            if (isTransferVoucherWord(groupName)) {
+                log.warn("同日银行流水曾写入转字，清除本地写入标记并跳过追加：date={}, bank={}, voucherId={}, word={}",
+                        importDate, bankSource, existing.getKingdeeVoucherId(), groupName);
+                clearWrongTransferPushMark(existing.getKingdeeVoucherId(), bankSource);
+                continue;
+            }
+            if (StringUtils.hasText(groupName) && !groupName.contains(expected) && !"银".equals(groupName)) {
+                log.warn("同日已有非银字凭证，跳过追加：date={}, bank={}, voucherId={}, word={}",
+                        importDate, bankSource, existing.getKingdeeVoucherId(), groupName);
+                continue;
+            }
+            KingdeeVoucherHeaderVO header = new KingdeeVoucherHeaderVO();
+            header.setVoucherId(existing.getKingdeeVoucherId());
+            header.setVoucherNumber(existing.getKingdeeVoucherNo());
+            header.setVoucherGroupName(StringUtils.hasText(groupName) ? groupName : expected);
+            return header;
+        }
+        return null;
+    }
+
+    private String resolveVoucherGroupNameFromKingdee(String kingdeeUrl, String sessionId,
+                                                      String formId, String voucherId) {
+        try {
+            JSONObject model = kingdeeVoucherSaveService.view(kingdeeUrl, sessionId, formId, voucherId);
+            if (model == null) {
+                return null;
+            }
+            String name = model.getString("FVOUCHERGROUPID_FName");
+            if (!StringUtils.hasText(name)) {
+                name = model.getString("FVOUCHERGROUPID.FName");
+            }
+            if (!StringUtils.hasText(name)) {
+                JSONObject group = model.getJSONObject("FVOUCHERGROUPID");
+                if (group != null) {
+                    name = group.getString("FName");
+                    if (!StringUtils.hasText(name)) {
+                        name = group.getString("Name");
+                    }
+                }
+            }
+            return StringUtils.hasText(name) ? name.trim() : null;
+        } catch (Exception e) {
+            log.warn("查看金蝶凭证字失败 voucherId={}：{}", voucherId, e.getMessage());
+            return null;
+        }
+    }
+
+    private static boolean isTransferVoucherWord(String groupName) {
+        if (!StringUtils.hasText(groupName)) {
+            return false;
+        }
+        String word = groupName.trim();
+        return "转".equals(word) || word.contains("转");
+    }
+
+    /** 银行流水误挂在转字上时，清本地写入状态，便于重写银字（金蝶侧转字需财务自行处理）。 */
+    private void clearWrongTransferPushMark(String voucherId, String bankSource) {
+        if (!StringUtils.hasText(voucherId)) {
+            return;
+        }
+        bankStatementMapper.update(null, new LambdaUpdateWrapper<BankStatement>()
+                .eq(BankStatement::getKingdeeVoucherId, voucherId)
+                .eq(StringUtils.hasText(bankSource), BankStatement::getBankSource, bankSource)
+                .set(BankStatement::getKingdeeVoucherId, null)
+                .set(BankStatement::getKingdeeVoucherNo, null)
+                .set(BankStatement::getKingdeeExistVoucherWord, "转")
+                .set(BankStatement::getKingdeePushError,
+                        "曾误写入转字凭证，已清除本地写入状态；请重新「写入金蝶」（银字）。金蝶中的转字请财务核对后处理"));
     }
 
     private KingdeeVoucherSaveResultVO recoverIfVoucherAlreadyExists(RuntimeException error,
@@ -541,17 +706,17 @@ public class BankStatementKingdeeVoucherService {
                                                                      LocalDate voucherDate,
                                                                      String bankSource,
                                                                      String orgCompanyCode,
-                                                                     List<Long> itemIds,
-                                                                     boolean residualFee) {
+                                                                     List<Long> itemIds) {
         if (!kingdeeVoucherQueryService.isDataConflictError(error.getMessage())) {
             return null;
         }
-        KingdeeVoucherHeaderVO localHeader = findPushedVoucherForDateAndBank(
-                itemIds, voucherDate, bankSource, residualFee);
+        KingdeeVoucherHeaderVO localHeader = findPushedYinVoucherForDateAndBank(
+                itemIds, voucherDate, bankSource, kingdeeUrl, sessionId, formId);
         if (localHeader != null && StringUtils.hasText(localHeader.getVoucherId())) {
             KingdeeVoucherSaveResultVO result = new KingdeeVoucherSaveResultVO();
             result.setVoucherId(localHeader.getVoucherId());
             result.setVoucherNumber(localHeader.getVoucherNumber());
+            result.setVoucherGroup(defaultIfBlank(fundUsageProperties.getVoucherGroup(), "银"));
             result.setSavedMode("synced");
             markItemsPushed(itemIds, result);
             result.setItemCount(itemIds.size());
@@ -566,9 +731,14 @@ public class BankStatementKingdeeVoucherService {
         if (header == null || !StringUtils.hasText(header.getVoucherId())) {
             return null;
         }
+        if (isTransferVoucherWord(header.getVoucherGroupName())) {
+            log.warn("冲突恢复命中转字凭证，银行流水不采用：voucherId={}", header.getVoucherId());
+            return null;
+        }
         KingdeeVoucherSaveResultVO result = new KingdeeVoucherSaveResultVO();
         result.setVoucherId(header.getVoucherId());
         result.setVoucherNumber(header.getVoucherNumber());
+        result.setVoucherGroup(defaultIfBlank(fundUsageProperties.getVoucherGroup(), "银"));
         result.setSavedMode("synced");
         markItemsPushed(itemIds, result);
         result.setItemCount(itemIds.size());
@@ -578,11 +748,16 @@ public class BankStatementKingdeeVoucherService {
     }
 
     public void markItemsPushed(List<Long> itemIds, KingdeeVoucherSaveResultVO result) {
+        String yin = defaultIfBlank(fundUsageProperties.getVoucherGroup(), "银");
+        if (result != null && !StringUtils.hasText(result.getVoucherGroup())) {
+            result.setVoucherGroup(yin);
+        }
         for (Long itemId : itemIds) {
             bankStatementMapper.update(null, new LambdaUpdateWrapper<BankStatement>()
                     .eq(BankStatement::getId, itemId)
                     .set(BankStatement::getKingdeeVoucherId, result.getVoucherId())
                     .set(BankStatement::getKingdeeVoucherNo, result.getVoucherNumber())
+                    .set(BankStatement::getKingdeeExistVoucherWord, yin)
                     .set(BankStatement::getKingdeePushError, null));
         }
     }
@@ -621,7 +796,8 @@ public class BankStatementKingdeeVoucherService {
                 new LambdaQueryWrapper<BankStatement>()
                         .and(w -> w.eq(BankStatement::getDirection, BankStatement.DIRECTION_OUT)
                                 .or()
-                                .eq(BankStatement::getVoucherType, BankStatement.TYPE_PART_INCOME))
+                                .in(BankStatement::getVoucherType,
+                                        BankStatement.TYPE_PART_INCOME, BankStatement.TYPE_RECEIVABLE))
                         .isNotNull(BankStatement::getVoucherType)
                         .ne(BankStatement::getVoucherType, "")
                         .and(w -> w.isNull(BankStatement::getKingdeeVoucherId)
@@ -639,8 +815,7 @@ public class BankStatementKingdeeVoucherService {
                 continue;
             }
             LocalDate date = resolveVoucherDate(item);
-            String key = date + "|" + item.getBankSource() + "|"
-                    + (BankStatement.TYPE_RESIDUAL_FEE.equals(item.getVoucherType()) ? "RESIDUAL" : "BANK");
+            String key = date + "|" + item.getBankSource();
             order.add(key);
             PendingGroup group = groupMap.computeIfAbsent(key, k -> {
                 PendingGroup g = new PendingGroup();
@@ -658,22 +833,31 @@ public class BankStatementKingdeeVoucherService {
         return result;
     }
 
-    private String resolveVoucherGroupNumber(String kingdeeUrl, String sessionId, boolean residualFee) {
-        if (residualFee) {
-            String groupName = defaultIfBlank(fundUsageProperties.getResidualFeeVoucherGroup(), "转");
-            String queried = kingdeeVoucherQueryService.findVoucherGroupNumberByName(
-                    kingdeeUrl, sessionId, groupName);
-            if (!StringUtils.hasText(queried)) {
-                throw new RuntimeException("未在金蝶凭证字中找到「" + groupName + "」");
-            }
+    /**
+     * 银行流水固定用「银」字：必须按名称查到编码；配置里的 PZZ* 仅在名称校验通过后才可用。
+     */
+    private String resolveVoucherGroupNumber(String kingdeeUrl, String sessionId) {
+        String groupName = defaultIfBlank(fundUsageProperties.getVoucherGroup(), "银");
+        String queried = kingdeeVoucherQueryService.findVoucherGroupNumberByName(
+                kingdeeUrl, sessionId, groupName);
+        if (StringUtils.hasText(queried)) {
             return queried.trim();
         }
-        if (StringUtils.hasText(fundUsageProperties.getVoucherGroupNumber())) {
-            return fundUsageProperties.getVoucherGroupNumber().trim();
+        String configured = fundUsageProperties.getVoucherGroupNumber();
+        if (StringUtils.hasText(configured)) {
+            String configuredName = kingdeeVoucherQueryService.findVoucherGroupNameByNumber(
+                    kingdeeUrl, sessionId, configured.trim());
+            if (StringUtils.hasText(configuredName)
+                    && (configuredName.contains(groupName) || "银".equals(configuredName.trim()))) {
+                log.warn("未按名称查到凭证字「{}」，已用配置编码 {}（名称={}）",
+                        groupName, configured, configuredName);
+                return configured.trim();
+            }
+            throw new RuntimeException("配置的凭证字编码 " + configured
+                    + " 对应名称是「" + defaultIfBlank(configuredName, "未知")
+                    + "」，不是「" + groupName + "」。银行流水只能写银字，请修正 kingdee.fund-usage.voucher-group-number");
         }
-        String queried = kingdeeVoucherQueryService.findVoucherGroupNumberByName(
-                kingdeeUrl, sessionId, fundUsageProperties.getVoucherGroup());
-        return fundUsageProperties.resolveVoucherGroupNumber(queried);
+        throw new RuntimeException("未在金蝶凭证字中找到「" + groupName + "」，银行流水只能写银字");
     }
 
     private JSONObject buildNewVoucherModel(LocalDate voucherDate, String orgCompanyCode,
@@ -726,12 +910,32 @@ public class BankStatementKingdeeVoucherService {
         JSONObject entry = buildBaseEntry(explanation, accountCode);
         entry.put("FDEBIT", amountText);
         entry.put("FCREDIT", 0);
+        entry.put("FAMOUNTFOR", amountText);
         entry.put("FUnitId", buildNumberObject(unitNumber));
-        String qty = fundUsageProperties.getResidualFeeQty();
-        if (StringUtils.hasText(qty)) {
-            entry.put("FQty", qty.trim());
+        // 1403.03.01 数量金额核算：金蝶校验 数量×单价≈金额；流水无吨位时勿传 0
+        String qtyCfg = fundUsageProperties.getResidualFeeQty();
+        BigDecimal qty = parsePositiveDecimal(qtyCfg);
+        BigDecimal amount = parsePositiveDecimal(amountText);
+        if (qty == null || amount == null) {
+            entry.put("FQty", "1");
+            entry.put("FPrice", amountText);
+        } else {
+            entry.put("FQty", qty.stripTrailingZeros().toPlainString());
+            entry.put("FPrice", amount.divide(qty, 6, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString());
         }
         return entry;
+    }
+
+    private BigDecimal parsePositiveDecimal(String raw) {
+        if (!StringUtils.hasText(raw)) {
+            return null;
+        }
+        try {
+            BigDecimal value = new BigDecimal(raw.trim());
+            return value.compareTo(BigDecimal.ZERO) > 0 ? value : null;
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     private String resolveResidualFeeUnitNumber(String kingdeeUrl, String sessionId) {

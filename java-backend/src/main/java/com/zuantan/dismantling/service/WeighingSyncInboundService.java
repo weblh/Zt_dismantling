@@ -2,10 +2,7 @@ package com.zuantan.dismantling.service;
 
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONObject;
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.zuantan.dismantling.entity.JdyFormData;
-import com.zuantan.dismantling.mapper.JdyFormDataMapper;
-import com.zuantan.dismantling.util.JdyBusinessForms;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
@@ -35,13 +32,16 @@ public class WeighingSyncInboundService {
             DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'").withZone(ZoneId.of("UTC"));
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
 
-    private final JdyFormDataMapper jdyFormDataMapper;
+    private final JdyMirrorRepository mirrorRepository;
+    private final ObjectProvider<EntryChainSyncService> entryChainSync;
 
     @Value("${weighing.inbound-api-key:}")
     private String inboundApiKey;
 
-    public WeighingSyncInboundService(JdyFormDataMapper jdyFormDataMapper) {
-        this.jdyFormDataMapper = jdyFormDataMapper;
+    public WeighingSyncInboundService(JdyMirrorRepository mirrorRepository,
+                                      ObjectProvider<EntryChainSyncService> entryChainSync) {
+        this.mirrorRepository = mirrorRepository;
+        this.entryChainSync = entryChainSync;
     }
 
     public boolean isApiKeyValid(String authorizationHeader) {
@@ -69,7 +69,8 @@ public class WeighingSyncInboundService {
         if (body == null) {
             throw new IllegalArgumentException("请求体不能为空");
         }
-        String appId = firstNonBlank(body.getString("app_id"), JdyBusinessForms.APP_ID);
+        // 固定写当前实例的数据源，避免议价实例把地磅数据写进收车镜像表
+        String appId = mirrorRepository.appId();
         String entryId = firstNonBlank(body.getString("entry_id"), ENTRY_ID);
         if (!ENTRY_ID.equals(entryId)) {
             throw new IllegalArgumentException("仅支持过磅同步表单 entry_id=" + ENTRY_ID);
@@ -107,7 +108,7 @@ public class WeighingSyncInboundService {
         }
         String status = firstNonBlank(body.getString("status"), body.getString("状态"), "1");
         String submitter = firstNonBlank(body.getString("submitter"), body.getString("提交人"));
-        return upsert(JdyBusinessForms.APP_ID, code, negotiation, tonnage, status, submitter);
+        return upsert(mirrorRepository.appId(), code, negotiation, tonnage, status, submitter);
     }
 
     private JSONObject upsert(String appId,
@@ -123,7 +124,8 @@ public class WeighingSyncInboundService {
         LocalDateTime now = LocalDateTime.now(ZONE);
         String nowIso = ISO_DISPLAY.format(Instant.now());
 
-        JdyFormData existing = findByCode(appId, code.trim());
+        JdyMirrorRepository.Row existing = mirrorRepository.findFirstByEntryAndRawLike(
+                ENTRY_ID, "\"" + WIDGET_CODE + "\":\"" + code.trim() + "\"");
         JSONObject raw;
         if (existing != null && StringUtils.hasText(existing.getRawData())) {
             raw = JSON.parseObject(existing.getRawData());
@@ -158,41 +160,30 @@ public class WeighingSyncInboundService {
         raw.put("_id", dataId);
 
         if (existing == null) {
-            JdyFormData entity = new JdyFormData();
+            JdyMirrorRepository.Row entity = new JdyMirrorRepository.Row();
             entity.setAppId(appId);
             entity.setEntryId(ENTRY_ID);
             entity.setDataId(dataId);
             entity.setFormName(FORM_NAME);
             entity.setCreatorName(StringUtils.hasText(submitter) ? submitter.trim() : "地磅上报");
+            entity.setCreatorUsername(entity.getCreatorName());
             entity.setJdyCreateTime(nowIso);
             entity.setJdyUpdateTime(nowIso);
             entity.setSubmitDate(now.toLocalDate().toString());
             entity.setRawData(raw.toJSONString());
-            entity.setSyncedAt(now);
-            entity.setUpdatedAt(now);
-            jdyFormDataMapper.insert(entity);
+            mirrorRepository.insert(entity);
         } else {
-            existing.setCreatorName(StringUtils.hasText(submitter) ? submitter.trim() : existing.getCreatorName());
-            existing.setJdyUpdateTime(nowIso);
-            existing.setRawData(raw.toJSONString());
-            existing.setSyncedAt(now);
-            existing.setUpdatedAt(now);
-            jdyFormDataMapper.updateById(existing);
+            mirrorRepository.updateRawData(existing.getId(), raw.toJSONString(), nowIso);
+        }
+
+        EntryChainSyncService sync = entryChainSync.getIfAvailable();
+        if (sync != null) {
+            sync.afterWeighingSyncUpdated(code.trim(), negotiation, tonnage, normalizedStatus, dataId);
         }
 
         JSONObject resp = new JSONObject();
         resp.put("data", raw);
         return resp;
-    }
-
-    private JdyFormData findByCode(String appId, String code) {
-        LambdaQueryWrapper<JdyFormData> wrapper = new LambdaQueryWrapper<>();
-        wrapper.eq(JdyFormData::getAppId, appId)
-                .eq(JdyFormData::getEntryId, ENTRY_ID)
-                .like(JdyFormData::getRawData, "\"" + WIDGET_CODE + "\":\"" + code + "\"")
-                .orderByDesc(JdyFormData::getId)
-                .last("LIMIT 1");
-        return jdyFormDataMapper.selectOne(wrapper);
     }
 
     private static String extractValue(JSONObject data, String... keys) {

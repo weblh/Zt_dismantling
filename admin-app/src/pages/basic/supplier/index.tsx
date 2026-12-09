@@ -1,11 +1,12 @@
-import React, { useCallback, useMemo, useState } from 'react';
+﻿import React, { useCallback, useMemo, useState } from 'react';
 import { Table, Button, Space, Input, Modal, Form, message, Tooltip } from 'antd';
 import {
   PlusOutlined, ExportOutlined, ImportOutlined, DeleteOutlined,
   EditOutlined, ColumnWidthOutlined,
 } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
-import { listSuppliers, createSupplier, updateSupplier, removeSuppliers, type SupplierRecord } from '@/utils/supplierStore';
+import { listSuppliers, createSupplier, updateSupplier, type SupplierRecord } from '@/utils/supplierStore';
+import { deleteBasicDictRows } from '@/utils/basicDictOps';
 import { useBasicDictHydrate } from '@/hooks/useBasicDictHydrate';
 import BasicJdySyncButton from '@/components/BasicJdySyncButton';
 import BasicFuzzyFilter, { filterBasicRows, filterBasicRowsByFieldValues } from '@/components/BasicFuzzyFilter';
@@ -16,6 +17,7 @@ import { useListTableConfig } from '@/hooks/useListTableConfig';
 import { getPageListConfig, setPageSearchFieldKeys } from '@/utils/listUiConfig';
 import BizExcelImportModal from '@/components/BizExcelImportModal';
 import { type ExcelColumn, type ImportMode, exportListRows } from '@/utils/excelIo';
+import type { FieldFilterOp } from '@/utils/fieldFilterOps';
 
 const PAGE_LIST_KEY = 'basic.supplier';
 
@@ -39,6 +41,7 @@ export default function Supplier() {
     const keys = getPageListConfig(PAGE_LIST_KEY).searchFieldKeys || [];
     return Object.fromEntries(keys.map((key) => [key, '']));
   });
+  const [fieldOps, setFieldOps] = useState<Record<string, FieldFilterOp>>({});
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const [modalOpen, setModalOpen] = useState(false);
   const [importModalOpen, setImportModalOpen] = useState(false);
@@ -49,10 +52,11 @@ export default function Supplier() {
 
   const dataSource = useMemo(() => {
     if (selectedFields.length > 0) {
-      return filterBasicRowsByFieldValues(rows, fieldValues, selectedFields);
+      return filterBasicRowsByFieldValues(rows, fieldValues, selectedFields, undefined, fieldOps);
     }
     return filterBasicRows(rows, searchValue, selectedFields);
-  }, [rows, searchValue, selectedFields, fieldValues]);
+  }, [rows, searchValue, selectedFields, fieldValues, fieldOps]);
+
 
   const handleExport = () => {
     exportListRows({ allRows: dataSource, selectedRowKeys, columns: EXCEL_COLUMNS, fileName: '供应商' });
@@ -122,11 +126,34 @@ export default function Supplier() {
     columns,
     components: tableComponents,
     scrollX,
+    sticky,
     resetColumnSettings,
-  } = useListTableConfig<SupplierRecord>({
+    columnVisibilityButton,
+    applyHeaderSort,
+    } = useListTableConfig<SupplierRecord>({
     pageKey: PAGE_LIST_KEY,
     defaultColumns,
     minScrollX: 900,
+  
+    headerMenu: {
+      fieldValues,
+      onFieldValuesChange: setFieldValues,
+      selectedFields,
+      onSelectedFieldsChange: (nextKeys) => {
+        setSelectedFields(nextKeys);
+        setFieldOps((prev) => {
+          const keep: Record<string, FieldFilterOp> = {};
+          nextKeys.forEach((k) => {
+            if (prev[k]) keep[k] = prev[k];
+          });
+          return keep;
+        });
+      },
+      fieldOps,
+      onFieldOpsChange: setFieldOps,
+      optionSource: dataSource,
+      excludeKeys: ['action'],
+    },
   });
 
   return (
@@ -138,16 +165,18 @@ export default function Supplier() {
           </Button>
           <BasicJdySyncButton onSynced={refresh} />
           <Button icon={<ImportOutlined />} onClick={() => setImportModalOpen(true)}>导入</Button>
-          <Tooltip title={selectedRowKeys.length ? `导出勾选的 ${selectedRowKeys.length} 条` : '未勾选时导出当前筛选数据'}>
+          <Tooltip title={selectedRowKeys.length ? `导出勾选的 ${selectedRowKeys.length} 条` : '未勾选时导出当前筛选的全部数据'}>
             <Button icon={<ExportOutlined />} onClick={handleExport}>
               {selectedRowKeys.length ? `导出(${selectedRowKeys.length})` : '导出'}
             </Button>
           </Tooltip>
           <Button icon={<DeleteOutlined />} disabled={!selectedRowKeys.length} onClick={() => {
-            removeSuppliers(selectedRowKeys.map(Number));
-            setSelectedRowKeys([]);
-            refresh();
-            message.success('删除成功');
+            void (async () => {
+              await deleteBasicDictRows('supplier', selectedRowKeys.map(Number));
+              setSelectedRowKeys([]);
+              await refresh();
+              message.success('删除成功');
+            })();
           }}>删除</Button>
           <Tooltip title="恢复默认列宽与列顺序">
             <Button
@@ -170,6 +199,13 @@ export default function Supplier() {
             onSelectedFieldsChange={(next) => {
               setSelectedFields(next);
               setPageSearchFieldKeys(PAGE_LIST_KEY, next);
+              setFieldOps((prev) => {
+                const keep: Record<string, FieldFilterOp> = {};
+                next.forEach((k) => {
+                  if (prev[k]) keep[k] = prev[k];
+                });
+                return keep;
+              });
             }}
             fieldValues={fieldValues}
             onFieldValuesChange={setFieldValues}
@@ -178,6 +214,7 @@ export default function Supplier() {
             onRefresh={refresh}
             refreshLoading={loading}
           />
+            {columnVisibilityButton}
         </Space>
       </div>
       <div style={{ padding: '0 16px 16px' }}>
@@ -185,12 +222,13 @@ export default function Supplier() {
           rowKey="id"
           columns={columns}
           components={tableComponents}
-          dataSource={dataSource}
+          dataSource={applyHeaderSort(dataSource)}
           loading={loading}
           rowSelection={{ selectedRowKeys, onChange: setSelectedRowKeys }}
           pagination={withMobilePagination(isMobile, { showSizeChanger: true, showTotal: (t) => `共 ${t} 条`, pageSize: 20 })}
           bordered
           scroll={{ x: scrollX }}
+          sticky={sticky}
         />
       </div>
       <Modal

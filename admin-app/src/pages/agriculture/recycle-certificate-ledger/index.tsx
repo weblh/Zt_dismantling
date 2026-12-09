@@ -1,6 +1,7 @@
 import { Card, Table, Input, Button, Space, message, Modal, Form, Select, DatePicker, Radio, InputNumber, Tooltip } from 'antd';
 import { PlusOutlined, ImportOutlined, ExportOutlined, DeleteOutlined, FilterOutlined, FundProjectionScreenOutlined, UnorderedListOutlined, ColumnHeightOutlined, CalendarOutlined, CloseOutlined, ColumnWidthOutlined, ReloadOutlined } from '@ant-design/icons';
 import { type ExcelColumn, exportListRows } from '@/utils/excelIo';
+import { fetchAllFilteredBizRows } from '@/utils/fetchAllFilteredBizRows';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
@@ -8,9 +9,20 @@ import { makeEditColumn } from '@/components/TableEditColumn';
 import BusinessJdySyncButtons from '@/components/BusinessJdySyncButtons';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { useListTableConfig } from '@/hooks/useListTableConfig';
+import type { FieldFilterOp } from '@/utils/fieldFilterOps';
+import { useServerListQuery } from '@/hooks/useServerListQuery';
 import { withMobilePagination } from '@/utils/mobileUi';
 import { getJdyBusinessData, syncJdyRecycleCertificate } from '@/api/jdy';
+import { getStoredUser } from '@/config/apps';
+import {
+  addLocalBizRow,
+  flushBizLocalServerSync,
+  formatBizDateTime,
+  hydrateLocalBizRowsFromServer,
+  upsertLocalBizRow,
+} from '@/utils/localBizStore';
 
+const BIZ_KEY = 'recycle-certificate';
 const PAGE_LIST_KEY = 'agriculture.recycle-certificate-ledger';
 
 const EXCEL_COLUMNS: ExcelColumn[] = [
@@ -179,6 +191,20 @@ export default function RecycleCertificateLedger() {
   const [pageSize, setPageSize] = useState(20);
   const [loading, setLoading] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
+
+  const [selectedFields] = useState<string[]>([]);
+  const [fieldValues] = useState<Record<string, string>>({});
+  const [fieldOps] = useState<Record<string, FieldFilterOp>>({});
+
+  const resetToFirstPage = useCallback(() => setPageNo(1), []);
+  const { onSortChange, listQuery } = useServerListQuery({
+    selectedFields,
+    fieldValues,
+    fieldOps,
+    onFiltersChangeResetPage: resetToFirstPage,
+  });
+
+
   const [addOpen, setAddOpen] = useState(false);
   const [editing, setEditing] = useState<RecycleItem | null>(null);
   const [form] = Form.useForm();
@@ -188,13 +214,19 @@ export default function RecycleCertificateLedger() {
     (async () => {
       setLoading(true);
       try {
+        if (pageNo === 1) {
+          await hydrateLocalBizRowsFromServer<RecycleItem>(BIZ_KEY);
+        }
+        if (cancelled) return;
         const res = await getJdyBusinessData('recycle-certificate', {
           pageNo,
           pageSize,
           keyword: keyword || undefined,
+          ...listQuery,
         });
         if (cancelled) return;
-        setDataSource(((res.data?.records || []) as Record<string, unknown>[]).map(mapRemoteRow));
+        const remote = ((res.data?.records || []) as Record<string, unknown>[]).map(mapRemoteRow);
+        setDataSource(remote);
         setTotal(res.data?.total || 0);
       } catch {
         if (!cancelled) {
@@ -209,7 +241,7 @@ export default function RecycleCertificateLedger() {
     return () => {
       cancelled = true;
     };
-  }, [pageNo, pageSize, keyword, reloadKey]);
+  }, [pageNo, pageSize, keyword, reloadKey, listQuery]);
 
   const handleEdit = useCallback((record: RecycleItem) => {
     setEditing(record);
@@ -230,11 +262,14 @@ export default function RecycleCertificateLedger() {
     columns,
     components: tableComponents,
     scrollX,
+    sticky,
     resetColumnSettings,
+    columnVisibilityButton,
   } = useListTableConfig<RecycleItem>({
     pageKey: PAGE_LIST_KEY,
     defaultColumns,
     minScrollX: 2400,
+    onSortChange,
   });
 
   const handleSearch = (value?: string) => {
@@ -243,28 +278,34 @@ export default function RecycleCertificateLedger() {
   };
 
   const handleSubmit = () => {
-    form.validateFields().then((values) => {
-      const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
+    void form.validateFields().then(async (values) => {
+      const now = formatBizDateTime();
+      const user = getStoredUser();
+      const operator = user.nickname || user.username || '系统';
       const payload = {
         ...values,
         weighDate: values.weighDate?.format?.('YYYY-MM-DD') || values.weighDate || '',
         returnDate: values.returnDate?.format?.('YYYY-MM-DD') || values.returnDate || '',
         updateTime: now,
       };
+      let saved: RecycleItem;
       if (editing) {
-        setDataSource((prev) => prev.map((r) => (r.id === editing.id ? { ...r, ...payload } : r)));
-        message.success('修改成功（仅本地预览，请以简道云同步数据为准）');
+        saved = upsertLocalBizRow<RecycleItem>(BIZ_KEY, { ...editing, ...payload });
       } else {
-        const row = {
-          id: Date.now(),
+        saved = addLocalBizRow<RecycleItem>(BIZ_KEY, {
           ...payload,
-          submitter: '系统',
+          submitter: operator,
           submitTime: now,
-        } as RecycleItem;
-        setDataSource((prev) => [row, ...prev]);
-        setTotal((t) => t + 1);
-        message.success('提交成功（仅本地预览，请以简道云同步数据为准）');
+        } as RecycleItem);
       }
+      const synced = await flushBizLocalServerSync(BIZ_KEY, [saved]);
+      if (synced) {
+        message.success(editing ? '修改成功' : '提交成功');
+      } else {
+        message.warning('已保存在本机，但同步服务器失败，其他端暂时看不到，请检查网络后重试');
+      }
+      setPageNo(1);
+      setReloadKey((k) => k + 1);
       setEditing(null);
       setAddOpen(false);
       form.resetFields();
@@ -279,11 +320,17 @@ export default function RecycleCertificateLedger() {
 
   
   const handleExport = () => {
-    exportListRows({
+    void exportListRows({
       allRows: dataSource,
       selectedRowKeys: [],
       columns: EXCEL_COLUMNS,
       fileName: '回收证明台账',
+      fetchAllRows: () =>
+        fetchAllFilteredBizRows(
+          BIZ_KEY,
+          { keyword: keyword || undefined, ...listQuery },
+          mapRemoteRow,
+        ),
     });
   };
 
@@ -349,6 +396,7 @@ export default function RecycleCertificateLedger() {
         </div>
 
         <div style={{ background: '#fff', padding: '0 16px' }}>
+          {columnVisibilityButton}
           <Table
             rowKey="id"
             columns={columns}
@@ -356,6 +404,7 @@ export default function RecycleCertificateLedger() {
             dataSource={dataSource}
             loading={loading}
             scroll={{ x: scrollX }}
+          sticky={sticky}
             pagination={withMobilePagination(isMobile, {
               current: pageNo,
               pageSize,

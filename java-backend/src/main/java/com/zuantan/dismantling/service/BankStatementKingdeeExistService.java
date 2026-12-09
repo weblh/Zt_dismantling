@@ -37,17 +37,20 @@ public class BankStatementKingdeeExistService {
     private static final DateTimeFormatter DT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     private final BankStatementMapper bankStatementMapper;
+    private final BankStatementService bankStatementService;
     private final KingdeeAccountConfigService kingdeeAccountConfigService;
     private final KingdeeLoginService kingdeeLoginService;
     private final KingdeeVoucherQueryService kingdeeVoucherQueryService;
     private final KingdeeFundUsageVoucherProperties fundUsageProperties;
 
     public BankStatementKingdeeExistService(BankStatementMapper bankStatementMapper,
+                                            BankStatementService bankStatementService,
                                             KingdeeAccountConfigService kingdeeAccountConfigService,
                                             KingdeeLoginService kingdeeLoginService,
                                             KingdeeVoucherQueryService kingdeeVoucherQueryService,
                                             KingdeeFundUsageVoucherProperties fundUsageProperties) {
         this.bankStatementMapper = bankStatementMapper;
+        this.bankStatementService = bankStatementService;
         this.kingdeeAccountConfigService = kingdeeAccountConfigService;
         this.kingdeeLoginService = kingdeeLoginService;
         this.kingdeeVoucherQueryService = kingdeeVoucherQueryService;
@@ -106,8 +109,14 @@ public class BankStatementKingdeeExistService {
         result.setKingdeeEntryCount(allEntries.size());
 
         for (BankStatement detail : details) {
-            // 摘要/用途含「残值费」时先落库业务类型，查重按转字匹配，页面可直接看到类型
+            // 历史误把工商/晋商流水挂到转字时，查重前先清本地标记，便于重写银字
+            clearWrongTransferLocalMark(detail);
+            // 查重前先按历史学习规则/用途关键词补业务类型
             ensureResidualFeeType(detail);
+            if (!StringUtils.hasText(detail.getVoucherType()) && bankStatementService.tryAutoFillVoucherType(detail)) {
+                detail.setUpdatedAt(LocalDateTime.now());
+                bankStatementMapper.updateById(detail);
+            }
 
             BankStatementKingdeeExistResultVO.Item item = new BankStatementKingdeeExistResultVO.Item();
             item.setId(detail.getId());
@@ -136,13 +145,15 @@ public class BankStatementKingdeeExistService {
             String bankDimension = resolveBankDimension(
                     account.getKingdeeUrl(), sessionId, detail.getBankSource(), bankDimCache);
 
-            boolean residualFee = BankStatement.TYPE_RESIDUAL_FEE.equals(detail.getVoucherType())
-                    || BankStatementService.isResidualFeeText(
-                    detail.getPurpose(), detail.getSummary(), detail.getRemark(), detail.getReceiptInfo());
+            // 银行流水（含残值费）一律对照银字；转字仅用于「台账转字号」
             VoucherDetailVO hit = consumeHit(bankIndex, looseIndex,
                     bankAccount, bankDimension, primaryDates,
-                    resolveYearExpandedDates(primaryDates), side, amount, residualFee);
+                    resolveYearExpandedDates(primaryDates), side, amount, false);
 
+            if (hit != null && isTransferVoucher(hit)) {
+                // 防御：即便索引回落到转字也不采纳
+                hit = null;
+            }
             if (hit != null) {
                 String word = defaultText(hit.getFbillTypeID(), fundUsageProperties.getVoucherGroup());
                 String no = defaultText(hit.getFvoucherNo(), "");
@@ -160,15 +171,25 @@ public class BankStatementKingdeeExistService {
                 item.setKingdeeExistStatus(1);
                 item.setKingdeeExistVoucherWord(word);
                 item.setKingdeeExistVoucherNo(no);
+                // 命中金蝶后，用同凭证对方科目反推业务类型（无本地历史时也能分类）
+                String counterpartAccount = findCounterpartAccount(allEntries, hit, outflow);
+                if (bankStatementService.applyInferredTypeFromAccount(detail, counterpartAccount)) {
+                    detail.setUpdatedAt(LocalDateTime.now());
+                    bankStatementMapper.updateById(detail);
+                    item.setVoucherType(detail.getVoucherType());
+                }
                 item.setMessage("金蝶已存在 " + word + no
                         + "（" + defaultText(hit.getFaccountID(), bankAccount)
                         + "/" + defaultText(hit.getFbankDimension(), defaultText(bankDimension, "-"))
                         + " 日期" + defaultText(hitDate, "-")
-                        + " 同金额" + crossYearHint + "）");
+                        + " 同金额" + crossYearHint
+                        + (StringUtils.hasText(counterpartAccount) ? "；对方科目 " + counterpartAccount : "")
+                        + (StringUtils.hasText(detail.getVoucherType()) ? "；已推断类型 " + detail.getVoucherType() : "")
+                        + "）");
                 markExist(detail, word, no);
                 result.setExistsCount(result.getExistsCount() + 1);
             } else {
-                String nearMiss = findNearMissMessage(allEntries, primaryDates, amount, side, residualFee);
+                String nearMiss = findNearMissMessage(allEntries, primaryDates, amount, side, false);
                 item.setKingdeeExistStatus(2);
                 item.setMessage("金蝶未找到银行存款(1002)同金额分录（已查流水日 "
                         + String.join(",", primaryDates) + " 前后3天，以及同月 "
@@ -183,7 +204,8 @@ public class BankStatementKingdeeExistService {
     }
 
     /**
-     * 用途/摘要含「残值费」且尚未分类的支出，查重前自动记为残值费（转字），便于页面展示与匹配。
+     * 历史入口：银行流水残值费已改记应付账款 2202.02，不再打 RESIDUAL_FEE。
+     * isResidualFeeVoucherRow 恒为 false，本方法实际为空操作。
      */
     private void ensureResidualFeeType(BankStatement detail) {
         if (detail == null || StringUtils.hasText(detail.getVoucherType())) {
@@ -192,14 +214,72 @@ public class BankStatementKingdeeExistService {
         if (!BankStatement.DIRECTION_OUT.equals(detail.getDirection())) {
             return;
         }
-        if (!BankStatementService.isResidualFeeText(
-                detail.getPurpose(), detail.getSummary(), detail.getRemark(), detail.getReceiptInfo())) {
+        if (!BankStatementService.isResidualFeeVoucherRow(detail)) {
             return;
         }
         detail.setVoucherType(BankStatement.TYPE_RESIDUAL_FEE);
         detail.setSuggestedVoucherType(BankStatement.TYPE_RESIDUAL_FEE);
         detail.setUpdatedAt(LocalDateTime.now());
         bankStatementMapper.updateById(detail);
+    }
+
+    /**
+     * 在同凭证中找与银行存款分录对应的对方科目（支出取借方非1002，收入取贷方非1002）。
+     */
+    private String findCounterpartAccount(List<VoucherDetailVO> allEntries, VoucherDetailVO bankHit,
+                                          boolean outflow) {
+        if (allEntries == null || bankHit == null || !StringUtils.hasText(bankHit.getFvoucherNo())) {
+            return null;
+        }
+        String word = defaultText(bankHit.getFbillTypeID(), "");
+        String no = bankHit.getFvoucherNo().trim();
+        String dateKey = normalizeDateDigits(bankHit.getFdate());
+        BigDecimal amount = outflow ? scale(bankHit.getFcredit()) : scale(bankHit.getFdebit());
+        for (VoucherDetailVO e : allEntries) {
+            if (e == bankHit) {
+                continue;
+            }
+            if (!no.equals(defaultText(e.getFvoucherNo(), "").trim())) {
+                continue;
+            }
+            if (StringUtils.hasText(word) && !word.equals(defaultText(e.getFbillTypeID(), ""))) {
+                continue;
+            }
+            if (StringUtils.hasText(dateKey)) {
+                String ed = normalizeDateDigits(e.getFdate());
+                if (StringUtils.hasText(ed) && !dateKey.equals(ed)) {
+                    continue;
+                }
+            }
+            if (!StringUtils.hasText(e.getFaccountID()) || e.getFaccountID().trim().startsWith("1002.")) {
+                continue;
+            }
+            BigDecimal sideAmt = outflow ? scale(e.getFdebit()) : scale(e.getFcredit());
+            if (sideAmt == null || sideAmt.compareTo(BigDecimal.ZERO) <= 0) {
+                continue;
+            }
+            if (amount != null && sideAmt.compareTo(amount) != 0) {
+                continue;
+            }
+            return e.getFaccountID().trim();
+        }
+        // 金额对不上时，仍取同凭证第一条非银行对方科目
+        for (VoucherDetailVO e : allEntries) {
+            if (e == bankHit) {
+                continue;
+            }
+            if (!no.equals(defaultText(e.getFvoucherNo(), "").trim())) {
+                continue;
+            }
+            if (!StringUtils.hasText(e.getFaccountID()) || e.getFaccountID().trim().startsWith("1002.")) {
+                continue;
+            }
+            BigDecimal sideAmt = outflow ? scale(e.getFdebit()) : scale(e.getFcredit());
+            if (sideAmt != null && sideAmt.compareTo(BigDecimal.ZERO) > 0) {
+                return e.getFaccountID().trim();
+            }
+        }
+        return null;
     }
 
     private List<BankStatement> loadDetails(List<Long> ids, String bankSource) {
@@ -235,15 +315,43 @@ public class BankStatementKingdeeExistService {
         return details;
     }
 
+    /** 清掉本地误挂的转字写入/查重标记（不删金蝶侧转字凭证）。 */
+    private void clearWrongTransferLocalMark(BankStatement detail) {
+        if (detail == null) {
+            return;
+        }
+        String word = defaultText(detail.getKingdeeExistVoucherWord(), "");
+        String voucherId = defaultText(detail.getKingdeeVoucherId(), "");
+        boolean wrongWord = "转".equals(word) || word.contains("转");
+        boolean wrongExistId = voucherId.startsWith("EXIST-") && voucherId.contains("转");
+        if (!wrongWord && !wrongExistId) {
+            return;
+        }
+        detail.setKingdeeExistStatus(0);
+        detail.setKingdeeExistVoucherWord(null);
+        detail.setKingdeeExistVoucherNo(null);
+        detail.setKingdeeVoucherId(null);
+        detail.setKingdeeVoucherNo(null);
+        detail.setKingdeePushError("曾误关联转字凭证，已清除；请重新检查/写入银字");
+        detail.setUpdatedAt(LocalDateTime.now());
+        bankStatementMapper.updateById(detail);
+    }
+
     private void markExist(BankStatement detail, String word, String no) {
+        String safeWord = defaultText(word, "银");
+        // 银行流水不允许记成转字查重命中
+        if ("转".equals(safeWord) || safeWord.contains("转")) {
+            clearExist(detail);
+            return;
+        }
         detail.setKingdeeExistStatus(1);
-        detail.setKingdeeExistVoucherWord(word);
+        detail.setKingdeeExistVoucherWord(safeWord);
         detail.setKingdeeExistVoucherNo(no);
         detail.setKingdeeExistCheckedAt(LocalDateTime.now());
         // 查重命中视为已写入，避免重复推送
         if (!StringUtils.hasText(detail.getKingdeeVoucherId())
                 || detail.getKingdeeVoucherId().startsWith("EXIST-")) {
-            detail.setKingdeeVoucherId("EXIST-" + defaultText(word, "银") + "-" + defaultText(no, ""));
+            detail.setKingdeeVoucherId("EXIST-" + safeWord + "-" + defaultText(no, ""));
             detail.setKingdeeVoucherNo(no);
             detail.setKingdeePushError(null);
         }
@@ -290,22 +398,23 @@ public class BankStatementKingdeeExistService {
                                        String bankAccount, String bankDimension,
                                        List<String> primaryDates, List<String> yearExpandedDates,
                                        String side, BigDecimal amount, boolean residualFee) {
+        // 银行流水（含残值费）只认银字；requireYin=true，绝不回落到转字
         for (String dateKey : expandAdjacentDates(primaryDates)) {
             VoucherDetailVO hit = takePreferred(bankIndex.get(
-                    indexKey(bankAccount, bankDimension, dateKey, side, amount)), false, residualFee);
+                    indexKey(bankAccount, bankDimension, dateKey, side, amount)), true, false);
             if (hit == null && StringUtils.hasText(bankDimension)) {
                 hit = takePreferred(bankIndex.get(
-                        indexKey(bankAccount, "", dateKey, side, amount)), !residualFee, residualFee);
+                        indexKey(bankAccount, "", dateKey, side, amount)), true, false);
             }
             if (hit == null) {
                 hit = takePreferred(looseIndex.get(
-                        looseKey(bankAccount, dateKey, side, amount)), !residualFee, residualFee);
+                        looseKey(bankAccount, dateKey, side, amount)), true, false);
             }
             if (hit == null) {
-                hit = takeAny1002Hit(bankIndex, bankDimension, dateKey, side, amount, !residualFee, residualFee);
+                hit = takeAny1002Hit(bankIndex, bankDimension, dateKey, side, amount, true, false);
             }
             if (hit == null && StringUtils.hasText(bankDimension)) {
-                hit = takeAny1002Hit(bankIndex, "", dateKey, side, amount, !residualFee, residualFee);
+                hit = takeAny1002Hit(bankIndex, "", dateKey, side, amount, true, false);
             }
             if (hit != null) {
                 removeFromAllIndexes(bankIndex, looseIndex, hit);
@@ -322,7 +431,7 @@ public class BankStatementKingdeeExistService {
                 && yearExpandedDates != null) {
             for (String dateKey : yearExpandedDates) {
                 VoucherDetailVO hit = takePreferred(bankIndex.get(
-                        indexKey(bankAccount, bankDimension, dateKey, side, amount)), !residualFee, residualFee);
+                        indexKey(bankAccount, bankDimension, dateKey, side, amount)), true, false);
                 if (hit != null) {
                     removeFromAllIndexes(bankIndex, looseIndex, hit);
                     return hit;
@@ -363,11 +472,8 @@ public class BankStatementKingdeeExistService {
             }
             boolean preferredAccount = StringUtils.hasText(bankAccount) && key.startsWith(bankAccount + "|");
             for (VoucherDetailVO candidate : hits) {
-                if (residualFee) {
-                    if (!isTransferVoucher(candidate)) {
-                        continue;
-                    }
-                } else if (!isYinVoucher(candidate)) {
+                // 残值费也只认银字（与写入规则一致）
+                if (!isYinVoucher(candidate)) {
                     continue;
                 }
                 String dateKey = normalizeDateDigits(candidate.getFdate());
@@ -405,8 +511,7 @@ public class BankStatementKingdeeExistService {
         VoucherDetailVO closest = null;
         BigDecimal closestDiff = null;
         for (VoucherDetailVO e : entries) {
-            boolean wordOk = residualFee ? isTransferVoucher(e) : isYinVoucher(e);
-            if (!wordOk || !StringUtils.hasText(e.getFaccountID())
+            if (!isYinVoucher(e) || !StringUtils.hasText(e.getFaccountID())
                     || !e.getFaccountID().trim().startsWith("1002.")) {
                 continue;
             }
@@ -425,8 +530,7 @@ public class BankStatementKingdeeExistService {
             }
         }
         if (closest == null) {
-            String wordLabel = residualFee ? "转字" : "银字";
-            return "同月亦无任何 1002 " + wordLabel + ("OUT".equals(side) ? "贷方" : "借方") + "分录可对照";
+            return "同月亦无任何 1002 银字" + ("OUT".equals(side) ? "贷方" : "借方") + "分录可对照";
         }
         BigDecimal value = "OUT".equals(side) ? scale(closest.getFcredit()) : scale(closest.getFdebit());
         return "同月最近一笔："

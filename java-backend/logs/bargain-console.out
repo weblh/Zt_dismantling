@@ -1,0 +1,59 @@
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::               (v2.7.18)
+
+2026-11-04 15:21:08.081  INFO 19180 --- [           main] c.z.dismantling.DismantlingApplication   : Starting DismantlingApplication v1.0.0 using Java 1.8.0_101 on DESKTOP-RD7D8L3 with PID 19180 (D:\porject\Zt_dismantling\java-backend\target\dismantling-backend-1.0.0.jar started by Administrator in D:\porject\Zt_dismantling\java-backend)
+2026-11-04 15:21:08.088  INFO 19180 --- [           main] c.z.dismantling.DismantlingApplication   : The following 1 profile is active: "bargain"
+2026-11-04 15:21:10.189  INFO 19180 --- [           main] o.s.b.w.embedded.tomcat.TomcatWebServer  : Tomcat initialized with port(s): 8085 (http)
+2026-11-04 15:21:10.210  INFO 19180 --- [           main] o.apache.catalina.core.StandardService   : Starting service [Tomcat]
+2026-11-04 15:21:10.210  INFO 19180 --- [           main] org.apache.catalina.core.StandardEngine  : Starting Servlet engine: [Apache Tomcat/9.0.83]
+2026-11-04 15:21:10.360  INFO 19180 --- [           main] o.a.c.c.C.[.[localhost].[/bargain]       : Initializing Spring embedded WebApplicationContext
+2026-11-04 15:21:10.360  INFO 19180 --- [           main] w.s.c.ServletWebServerApplicationContext : Root WebApplicationContext: initialization completed in 2169 ms
+ _ _   |_  _ _|_. ___ _ |    _ 
+| | |\/|_)(_| | |_\  |_)||_|_\ 
+     /               |         
+                        3.5.3.1 
+2026-11-04 15:21:13.892  INFO 19180 --- [           main] o.s.b.w.embedded.tomcat.TomcatWebServer  : Tomcat started on port(s): 8085 (http) with context path '/bargain'
+2026-11-04 15:21:13.892  INFO 19180 --- [           main] o.s.m.s.b.SimpleBrokerMessageHandler     : Starting...
+2026-11-04 15:21:13.892  INFO 19180 --- [           main] o.s.m.s.b.SimpleBrokerMessageHandler     : BrokerAvailabilityEvent[available=true, SimpleBrokerMessageHandler [org.springframework.messaging.simp.broker.DefaultSubscriptionRegistry@b4beb4]]
+2026-11-04 15:21:13.892  INFO 19180 --- [           main] o.s.m.s.b.SimpleBrokerMessageHandler     : Started.
+2026-11-04 15:21:13.898  INFO 19180 --- [           main] c.z.dismantling.DismantlingApplication   : Started DismantlingApplication in 6.542 seconds (JVM running for 7.079)
+2026-11-04 15:21:13.912  INFO 19180 --- [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-1 - Starting...
+2026-11-04 15:21:14.107  INFO 19180 --- [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-1 - Start completed.
+2026-11-04 15:21:14.366  WARN 19180 --- [           main] c.z.d.config.DatabaseMigrationRunner     : 创建销售统计视图跳过/失败: StatementCallback; bad SQL grammar [CREATE OR REPLACE VIEW v_sales_line AS SELECT src.entry_id, CASE src.entry_id WHEN '663b3b4ad1a1f61d38420867' THEN 'finished-product-ledger' WHEN '67b585f3e7521f1d18cd0cf2' THEN 'part-ledger' ELSE src.entry_id END AS biz_key, CASE WHEN src.entry_id = '663b3b4ad1a1f61d38420867' THEN 'finished' WHEN src.entry_id = '67b585f3e7521f1d18cd0cf2' THEN 'part' ELSE 'other' END AS sales_type, src.data_id, src.app_id, COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(src.raw_data,'$.category')),''),NULLIF(JSON_UNQUOTE(JSON_EXTRACT(src.raw_data,'$.category')),'null'),'其他') AS product_name, COALESCE(CASE WHEN JSON_TYPE(JSON_EXTRACT(src.raw_data,'$.net_weight')) IN ('INTEGER','DOUBLE','DECIMAL') THEN CAST(JSON_EXTRACT(src.raw_data,'$.net_weight') AS DECIMAL(18,6)) ELSE NULL END,CASE WHEN JSON_TYPE(JSON_EXTRACT(src.raw_data,'$._widget_1747795452009')) IN ('INTEGER','DOUBLE','DECIMAL') THEN CAST(JSON_EXTRACT(src.raw_data,'$._widget_1747795452009') AS DECIMAL(18,6)) ELSE NULL END,CASE WHEN JSON_TYPE(JSON_EXTRACT(src.raw_data,'$._widget_1747795479048')) IN ('INTEGER','DOUBLE','DECIMAL') THEN CAST(JSON_EXTRACT(src.raw_data,'$._widget_1747795479048') AS DECIMAL(18,6)) ELSE NULL END,0) AS net_weight, COALESCE(CASE WHEN JSON_TYPE(JSON_EXTRACT(src.raw_data,'$.total_price')) IN ('INTEGER','DOUBLE','DECIMAL') THEN CAST(JSON_EXTRACT(src.raw_data,'$.total_price') AS DECIMAL(18,2)) ELSE NULL END,0) AS total_price, COALESCE(DATE(CONVERT_TZ(STR_TO_DATE(LEFT(NULLIF(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(src.raw_data,'$.ales_date')),''),'null'),19),'%Y-%m-%dT%H:%i:%s'),'+00:00','+08:00')),DATE(CONVERT_TZ(STR_TO_DATE(LEFT(NULLIF(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(src.raw_data,'$.sales_date')),''),'null'),19),'%Y-%m-%dT%H:%i:%s'),'+00:00','+08:00')),STR_TO_DATE(LEFT(NULLIF(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(src.raw_data,'$.ales_date')),''),'null'),10),'%Y-%m-%d'),STR_TO_DATE(LEFT(NULLIF(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(src.raw_data,'$.sales_date')),''),'null'),10),'%Y-%m-%d'),STR_TO_DATE(src.submit_date,'%Y-%m-%d'),STR_TO_DATE(LEFT(src.jdy_create_time,10),'%Y-%m-%d')) AS biz_date FROM (SELECT app_id, entry_id, data_id, raw_data, submit_date, jdy_create_time FROM jdy_form_data WHERE entry_id IN ('663b3b4ad1a1f61d38420867','67b585f3e7521f1d18cd0cf2') UNION ALL SELECT app_id, entry_id, data_id, raw_data, submit_date, jdy_create_time FROM jdy_pricing_form_data WHERE entry_id IN ('663b3b4ad1a1f61d38420867','67b585f3e7521f1d18cd0cf2')) src]; nested exception is java.sql.SQLSyntaxErrorException: CREATE VIEW command denied to user 'dismantling_yj_user'@'localhost' for table 'v_sales_line'
+2026-11-04 15:21:20.502  INFO 19180 --- [           main] c.z.d.config.DatabaseMigrationRunner     : 数据库迁移: 已为 7 个超管挂载付款审批角色
+2026-11-04 15:21:20.651  INFO 19180 --- [           main] c.z.d.config.DatabaseMigrationRunner     : 数据库迁移: 已调整大板/散户结账与付款菜单，并开放全部角色/用户级权限
+2026-11-04 15:21:20.654  INFO 19180 --- [           main] c.z.d.config.DatabaseMigrationRunner     : 数据库迁移: 已将财务/基础/钉钉调整到系统管理上方 (finance=1, basic=1, dingtalk=1, system=1)
+2026-11-04 15:21:20.661  INFO 19180 --- [           main] c.z.d.config.DatabaseMigrationRunner     : 数据库迁移: 已删除仓库字典项 0 条
+2026-11-04 15:21:20.769  INFO 19180 --- [           main] c.z.d.config.DatabaseMigrationRunner     : 数据库迁移: 已确保询价菜单（隐藏旧入口 0 条）
+2026-11-04 15:21:20.769  INFO 19180 --- [           main] c.z.d.config.DatabaseMigrationRunner     : 数据库迁移: 已为康小娟等 1 人确保工资明细权限
+2026-11-04 15:21:20.991  WARN 19180 --- [           main] c.z.dismantling.config.DataInitializer   : Skip rename 15635707707 -> 19803477000: target already exists
+2026-11-04 15:21:21.879  INFO 19180 --- [           main] c.z.d.s.DingtalkApprovalFormService      : 审批表单已更新: processInstanceId=Fq-A3BaYTAaPghEz_TOMIg08241782208592, businessId=202606231756000328561, formFieldCount=14
+2026-11-04 15:21:21.911  INFO 19180 --- [           main] c.z.d.s.ExpenseReimbursementService      : 费用报销结构化入库完成: processInstanceId=Fq-A3BaYTAaPghEz_TOMIg08241782208592, itemCount=1
+2026-11-04 15:21:22.097  INFO 19180 --- [           main] c.z.d.s.DingtalkApprovalFormService      : 审批表单已更新: processInstanceId=d635WtzTRYC0OFJ78PsACA08241782208674, businessId=202606231757000548024, formFieldCount=14
+2026-11-04 15:21:22.113  INFO 19180 --- [           main] c.z.d.s.ExpenseReimbursementService      : 费用报销结构化入库完成: processInstanceId=d635WtzTRYC0OFJ78PsACA08241782208674, itemCount=1
+2026-11-04 15:21:22.315  INFO 19180 --- [           main] c.z.d.s.DingtalkApprovalFormService      : 审批表单已更新: processInstanceId=7bjnD18ET5uDtVs-R5MBVg08241786593087, businessId=202608131151000279292, formFieldCount=14
+2026-11-04 15:21:22.315  INFO 19180 --- [           main] c.z.d.s.ExpenseReimbursementService      : 费用报销结构化入库完成: processInstanceId=7bjnD18ET5uDtVs-R5MBVg08241786593087, itemCount=1
+2026-11-04 15:21:22.501  INFO 19180 --- [           main] c.z.d.s.DingtalkApprovalFormService      : 审批表单已更新: processInstanceId=ntd4LPjIQF2C-WNSJaS6CA08241788143141, businessId=202608311025000417848, formFieldCount=14
+2026-11-04 15:21:22.515  INFO 19180 --- [           main] c.z.d.s.ExpenseReimbursementService      : 费用报销结构化入库完成: processInstanceId=ntd4LPjIQF2C-WNSJaS6CA08241788143141, itemCount=1
+2026-11-04 15:21:22.669  INFO 19180 --- [           main] c.z.d.s.DingtalkApprovalFormService      : 审批表单已更新: processInstanceId=vWQlS-d2RrSVf8gPeShHKg08241788167329, businessId=202608311708000497993, formFieldCount=14
+2026-11-04 15:21:22.685  INFO 19180 --- [           main] c.z.d.s.ExpenseReimbursementService      : 费用报销结构化入库完成: processInstanceId=vWQlS-d2RrSVf8gPeShHKg08241788167329, itemCount=1
+2026-11-04 15:21:22.913  INFO 19180 --- [           main] c.z.d.s.DingtalkApprovalFormService      : 审批表单已更新: processInstanceId=Be9NKVHTQcaFjS9wa3qgIg08241789035372, businessId=202609101816000123963, formFieldCount=14
+2026-11-04 15:21:22.929  INFO 19180 --- [           main] c.z.d.s.ExpenseReimbursementService      : 费用报销结构化入库完成: processInstanceId=Be9NKVHTQcaFjS9wa3qgIg08241789035372, itemCount=1
+2026-11-04 15:21:23.156  INFO 19180 --- [           main] c.z.d.s.DingtalkApprovalFormService      : 审批表单已更新: processInstanceId=GvtN2fPVQYWVctmIk0sKTw08241790042624, businessId=202609221003000444431, formFieldCount=14
+2026-11-04 15:21:23.185  INFO 19180 --- [           main] c.z.d.s.ExpenseReimbursementService      : 费用报销结构化入库完成: processInstanceId=GvtN2fPVQYWVctmIk0sKTw08241790042624, itemCount=2
+2026-11-04 15:21:23.363  INFO 19180 --- [           main] c.z.d.s.DingtalkApprovalFormService      : 审批表单已更新: processInstanceId=qnlhymODSqqorPEJAkdG_g08241790061004, businessId=202609221510000046453, formFieldCount=14
+2026-11-04 15:21:23.373  INFO 19180 --- [           main] c.z.d.s.ExpenseReimbursementService      : 费用报销结构化入库完成: processInstanceId=qnlhymODSqqorPEJAkdG_g08241790061004, itemCount=1
+2026-11-04 15:21:23.591  INFO 19180 --- [           main] c.z.d.s.DingtalkApprovalFormService      : 审批表单已更新: processInstanceId=wCyWxuKDRxG_06nFj3yRVA08241790850053, businessId=202610011820000539817, formFieldCount=14
+2026-11-04 15:21:23.610  INFO 19180 --- [           main] c.z.d.s.ExpenseReimbursementService      : 费用报销结构化入库完成: processInstanceId=wCyWxuKDRxG_06nFj3yRVA08241790850053, itemCount=1
+2026-11-04 15:21:23.806  INFO 19180 --- [           main] c.z.d.s.DingtalkApprovalFormService      : 审批表单已更新: processInstanceId=P54UoEoATbSPX417Mk-IrA08241792721204, businessId=202610231006000449523, formFieldCount=14
+2026-11-04 15:21:23.902  INFO 19180 --- [           main] c.z.d.s.DingtalkApprovalStartupSync      : 启动时已自动补全 10 条不完整审批数据
+2026-11-04 15:22:13.476  INFO 19180 --- [MessageBroker-1] o.s.w.s.c.WebSocketMessageBrokerStats    : WebSocketSession[0 current WS(0)-HttpStream(0)-HttpPoll(0), 0 total, 0 closed abnormally (0 connect failure, 0 send limit, 0 transport error)], stompSubProtocol[processed CONNECT(0)-CONNECTED(0)-DISCONNECT(0)], stompBrokerRelay[null], inboundChannel[pool size = 0, active threads = 0, queued tasks = 0, completed tasks = 0], outboundChannel[pool size = 0, active threads = 0, queued tasks = 0, completed tasks = 0], sockJsScheduler[pool size = 2, active threads = 1, queued tasks = 1, completed tasks = 0]
+2026-11-04 15:22:18.348  INFO 19180 --- [nio-8085-exec-1] o.a.c.c.C.[.[localhost].[/bargain]       : Initializing Spring DispatcherServlet 'dispatcherServlet'
+2026-11-04 15:22:18.348  INFO 19180 --- [nio-8085-exec-1] o.s.web.servlet.DispatcherServlet        : Initializing Servlet 'dispatcherServlet'
+2026-11-04 15:22:18.348  INFO 19180 --- [nio-8085-exec-1] o.s.web.servlet.DispatcherServlet        : Completed initialization in 0 ms

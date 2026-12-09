@@ -13,12 +13,13 @@ import {
   mergeImportedRows,
   parseExcelToObjects,
 } from '@/utils/excelIo';
+import { canSyncJdyData } from '@/utils/jdySyncPermission';
 import {
   addLocalBizRow,
-  deleteLocalBizRows,
   getLocalBizRows,
   setLocalBizRows,
 } from '@/utils/localBizStore';
+import { moveBizRowsToRecycleBin } from '@/utils/bizSoftDelete';
 import dayjs from 'dayjs';
 
 type MoreOpts = {
@@ -34,7 +35,7 @@ type MoreOpts = {
 /** H5 列表「更多」：同步 / 导出 / 导入 / 删除已选 */
 export function buildH5BizMoreItems(opts: MoreOpts): MenuProps['items'] {
   const items: NonNullable<MenuProps['items']> = [];
-  if (opts.onSync) {
+  if (opts.onSync && canSyncJdyData()) {
     items.push(
       {
         key: 'sync',
@@ -167,6 +168,7 @@ export async function h5ImportExcelToLocal<T extends { id: number }>(options: {
 export function confirmDeleteSelected(options: {
   bizKey: string;
   ids: number[];
+  rows?: Array<{ id?: number | string; dataId?: string; entryCode?: string; code?: string }>;
   onDone?: () => void;
 }) {
   if (!options.ids.length) {
@@ -175,12 +177,16 @@ export function confirmDeleteSelected(options: {
   }
   Modal.confirm({
     title: `删除 ${options.ids.length} 条记录？`,
-    content: '仅删除本机本地记录，不影响已同步远端数据。',
-    okText: '删除',
+    content: '将移入回收站，可在电脑端「系统管理 → 回收站」恢复。',
+    okText: '移入回收站',
     okButtonProps: { danger: true },
-    onOk: () => {
-      deleteLocalBizRows(options.bizKey, options.ids);
-      message.success('已删除');
+    onOk: async () => {
+      const idSet = new Set(options.ids.map(String));
+      const rows =
+        options.rows?.filter((r) => r.id != null && idSet.has(String(r.id))) ||
+        options.ids.map((id) => ({ id }));
+      const count = await moveBizRowsToRecycleBin(options.bizKey, rows);
+      message.success(`已移入回收站 ${count} 条`);
       options.onDone?.();
     },
   });

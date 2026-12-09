@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+﻿import React, { useCallback, useMemo, useState } from 'react';
 import { Table, Button, Space, Input, Modal, Form, InputNumber, message, Tooltip } from 'antd';
 import {
   PlusOutlined, ExportOutlined, ImportOutlined, DeleteOutlined,
@@ -9,11 +9,11 @@ import {
   listProductNames,
   createProductName,
   updateProductName,
-  removeProductNames,
   type ProductNameRecord,
 } from '@/utils/dictStore';
 import { useBasicDictHydrate } from '@/hooks/useBasicDictHydrate';
 import BasicJdySyncButton from '@/components/BasicJdySyncButton';
+import { deleteBasicDictRows } from '@/utils/basicDictOps';
 import BasicFuzzyFilter, { filterBasicRows, filterBasicRowsByFieldValues } from '@/components/BasicFuzzyFilter';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { withMobilePagination } from '@/utils/mobileUi';
@@ -21,6 +21,7 @@ import { useListTableConfig } from '@/hooks/useListTableConfig';
 import { getPageListConfig, setPageSearchFieldKeys } from '@/utils/listUiConfig';
 import BizExcelImportModal from '@/components/BizExcelImportModal';
 import { type ExcelColumn, type ImportMode, exportListRows } from '@/utils/excelIo';
+import type { FieldFilterOp } from '@/utils/fieldFilterOps';
 
 const PAGE_LIST_KEY = 'basic.product-name';
 
@@ -44,6 +45,7 @@ export default function ProductName() {
     const keys = getPageListConfig(PAGE_LIST_KEY).searchFieldKeys || [];
     return Object.fromEntries(keys.map((key) => [key, '']));
   });
+  const [fieldOps, setFieldOps] = useState<Record<string, FieldFilterOp>>({});
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const [modalOpen, setModalOpen] = useState(false);
   const [importModalOpen, setImportModalOpen] = useState(false);
@@ -54,10 +56,11 @@ export default function ProductName() {
 
   const dataSource = useMemo(() => {
     if (selectedFields.length > 0) {
-      return filterBasicRowsByFieldValues(rows, fieldValues, selectedFields);
+      return filterBasicRowsByFieldValues(rows, fieldValues, selectedFields, undefined, fieldOps);
     }
     return filterBasicRows(rows, searchValue, selectedFields);
-  }, [rows, searchValue, selectedFields, fieldValues]);
+  }, [rows, searchValue, selectedFields, fieldValues, fieldOps]);
+
 
   const handleExport = () => {
     exportListRows({ allRows: dataSource, selectedRowKeys, columns: EXCEL_COLUMNS, fileName: '产品名称' });
@@ -102,11 +105,34 @@ export default function ProductName() {
     columns,
     components: tableComponents,
     scrollX,
+    sticky,
     resetColumnSettings,
-  } = useListTableConfig<ProductNameRecord>({
+    columnVisibilityButton,
+    applyHeaderSort,
+    } = useListTableConfig<ProductNameRecord>({
     pageKey: PAGE_LIST_KEY,
     defaultColumns,
     minScrollX: 800,
+  
+    headerMenu: {
+      fieldValues,
+      onFieldValuesChange: setFieldValues,
+      selectedFields,
+      onSelectedFieldsChange: (nextKeys) => {
+        setSelectedFields(nextKeys);
+        setFieldOps((prev) => {
+          const keep: Record<string, FieldFilterOp> = {};
+          nextKeys.forEach((k) => {
+            if (prev[k]) keep[k] = prev[k];
+          });
+          return keep;
+        });
+      },
+      fieldOps,
+      onFieldOpsChange: setFieldOps,
+      optionSource: dataSource,
+      excludeKeys: ['action'],
+    },
   });
 
   return (
@@ -116,16 +142,18 @@ export default function ProductName() {
           <Button type="primary" icon={<PlusOutlined />} onClick={() => { setEditing(null); form.resetFields(); setModalOpen(true); }}>添加</Button>
           <BasicJdySyncButton onSynced={refresh} />
           <Button icon={<ImportOutlined />} onClick={() => setImportModalOpen(true)}>导入</Button>
-          <Tooltip title={selectedRowKeys.length ? `导出勾选的 ${selectedRowKeys.length} 条` : '未勾选时导出当前筛选数据'}>
+          <Tooltip title={selectedRowKeys.length ? `导出勾选的 ${selectedRowKeys.length} 条` : '未勾选时导出当前筛选的全部数据'}>
             <Button icon={<ExportOutlined />} onClick={handleExport}>
               {selectedRowKeys.length ? `导出(${selectedRowKeys.length})` : '导出'}
             </Button>
           </Tooltip>
           <Button icon={<DeleteOutlined />} disabled={!selectedRowKeys.length} onClick={() => {
-            removeProductNames(selectedRowKeys.map(Number));
-            setSelectedRowKeys([]);
-            refresh();
-            message.success('删除成功');
+            void (async () => {
+              await deleteBasicDictRows('product-name', selectedRowKeys.map(Number));
+              setSelectedRowKeys([]);
+              await refresh();
+              message.success('删除成功');
+            })();
           }}>删除</Button>
           <Button icon={<HistoryOutlined />}>操作记录</Button>
           <Tooltip title="恢复默认列宽与列顺序">
@@ -149,6 +177,13 @@ export default function ProductName() {
             onSelectedFieldsChange={(next) => {
               setSelectedFields(next);
               setPageSearchFieldKeys(PAGE_LIST_KEY, next);
+              setFieldOps((prev) => {
+                const keep: Record<string, FieldFilterOp> = {};
+                next.forEach((k) => {
+                  if (prev[k]) keep[k] = prev[k];
+                });
+                return keep;
+              });
             }}
             fieldValues={fieldValues}
             onFieldValuesChange={setFieldValues}
@@ -157,6 +192,7 @@ export default function ProductName() {
             onRefresh={refresh}
             refreshLoading={loading}
           />
+            {columnVisibilityButton}
         </Space>
       </div>
       <div style={{ padding: isMobile ? 12 : 16 }}>
@@ -164,12 +200,13 @@ export default function ProductName() {
           rowKey="id"
           columns={columns}
           components={tableComponents}
-          dataSource={dataSource}
+          dataSource={applyHeaderSort(dataSource)}
           loading={loading}
           rowSelection={{ selectedRowKeys, onChange: setSelectedRowKeys }}
           pagination={withMobilePagination(isMobile, { pageSize: 20, showTotal: (t) => `共 ${t} 条` })}
           bordered
           scroll={{ x: scrollX }}
+          sticky={sticky}
         />
       </div>
       <Modal

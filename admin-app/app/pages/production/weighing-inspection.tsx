@@ -39,6 +39,13 @@ const EXPORT_COLS: ExcelColumn[] = [
   { key: 'returnLocation', title: '回车地' },
   { key: 'tonnage', title: '吨位' },
   { key: 'flatten', title: '压扁' },
+  { key: 'operation', title: '营运' },
+  { key: 'bLevel', title: 'B级' },
+  { key: 'iron', title: '铁' },
+  { key: 'aluminum', title: '铝' },
+  { key: 'ternary', title: '三元' },
+  { key: 'battery', title: '电瓶' },
+  { key: 'tire', title: '轮胎' },
   { key: 'remark', title: '备注' },
   { key: 'submitter', title: '提交人' },
   { key: 'submitTime', title: '提交时间' },
@@ -59,6 +66,13 @@ type Item = {
   returnLocation?: string;
   tonnage: number;
   flatten: string;
+  operation?: string;
+  bLevel?: string;
+  iron?: number;
+  aluminum?: number;
+  ternary?: string;
+  battery?: string;
+  tire?: number;
   remark?: string;
   submitter?: string;
   updateTime: string;
@@ -81,6 +95,13 @@ function mapRow(r: Record<string, unknown>): Item {
     returnLocation: String(r.returnLocation || ''),
     tonnage: Number(r.tonnage) || 0,
     flatten: String(r.flatten || ''),
+    operation: String(r.operation || ''),
+    bLevel: String(r.bLevel || ''),
+    iron: Number(r.iron) || 0,
+    aluminum: Number(r.aluminum) || 0,
+    ternary: String(r.ternary || ''),
+    battery: String(r.battery || ''),
+    tire: Number(r.tire) || 0,
     remark: String(r.remark || ''),
     submitter: String(r.submitter || ''),
     updateTime: String(r.updateTime || ''),
@@ -141,7 +162,7 @@ export default function H5WeighingInspectionPage() {
 
   return (
     <div className="h5-page h5-page--with-fab">
-      <div className="h5-tip">过磅查验。手机可查、可同步、可快速建单；明细字段可回电脑端补全。</div>
+      <div className="h5-tip">过磅查验与电脑端共用同一数据。手机可查、可建单；「同步」仅拉取简道云；明细可回电脑端补全。</div>
       <H5ListToolbar
         placeholder="搜索车牌 / 编号 / 供应商"
         searchValue={list.searchValue}

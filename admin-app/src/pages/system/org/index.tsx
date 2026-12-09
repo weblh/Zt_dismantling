@@ -209,8 +209,11 @@ export default function SystemOrgPage() {
     columns,
     components: tableComponents,
     scrollX,
+    sticky,
     resetColumnSettings,
-  } = useListTableConfig<DeptNode>({
+    columnVisibilityButton,
+    applyHeaderSort,
+    } = useListTableConfig<DeptNode>({
     pageKey: PAGE_LIST_KEY,
     defaultColumns,
     minScrollX: 420,
@@ -277,6 +280,7 @@ export default function SystemOrgPage() {
               已绑定人员 {boundUserCount}
             </span>
           </div>
+          {columnVisibilityButton}
           <Table
             rowKey={(r) => `dept-${r.id}`}
             size="small"
@@ -290,6 +294,7 @@ export default function SystemOrgPage() {
             columns={columns}
             components={tableComponents}
             scroll={{ x: scrollX }}
+          sticky={sticky}
             expandable={{
               rowExpandable: () => true,
               expandedRowRender: (record) => {

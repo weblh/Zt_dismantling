@@ -16,13 +16,22 @@ public class BankStatement {
     public static final String DIRECTION_IN = "IN";
 
     public static final String TYPE_EXPENSE = "EXPENSE";
+    /** 其他支付/供应商往来，借方 2241.01 */
     public static final String TYPE_REPAIR = "REPAIR";
+    /** 应付账款（货款等），借方 2202.02 */
     public static final String TYPE_MATERIAL = "MATERIAL";
     public static final String TYPE_TAX = "TAX";
+    /** 财务费用/银行手续费，借方 6603.04 */
+    public static final String TYPE_BANK_FEE = "BANK_FEE";
     public static final String TYPE_TRANSFER = "TRANSFER";
     /** 晋商收单归集等配件销售收入 */
     public static final String TYPE_PART_INCOME = "PART_INCOME";
-    /** 用途/摘要含车辆残值费，金蝶记转字 */
+    /** 收到应收（货款/废钢/定金等），贷方 1122.01 */
+    public static final String TYPE_RECEIVABLE = "RECEIVABLE";
+    /**
+     * 历史类型：银行流水车辆残值费曾记 1403。
+     * 现工商/晋商残值费一律改记 MATERIAL/2202.02（摘要：支付姓名金额元）；保留常量兼容旧数据。
+     */
     public static final String TYPE_RESIDUAL_FEE = "RESIDUAL_FEE";
 
     @TableId(type = IdType.AUTO)

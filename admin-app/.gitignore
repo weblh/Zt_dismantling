@@ -9,8 +9,17 @@ lerna-debug.log*
 
 node_modules
 dist
+dist-admin
+dist-bargain
 dist-ssr
 *.local
+
+# 抓取/导入的业务数据（已上云，勿打包）
+*.xlsx
+*.xls
+网站素材内容/
+客服skill/
+public/images/
 
 # Editor directories and files
 .vscode/*

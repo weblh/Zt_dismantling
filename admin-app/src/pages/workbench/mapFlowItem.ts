@@ -49,13 +49,15 @@ function mapPayment(row: Record<string, unknown>): WorkbenchFlowItem {
 
 function mapSales(row: Record<string, unknown>, bizKey: WorkbenchBizKey, formName: string): WorkbenchFlowItem {
   const processStatus = str(row.processStatus) || 'processing';
+  const code = str(row.code);
   const dataId = str(row.dataId);
-  const id = dataId || `${bizKey}-${row.id || row.key}`;
+  // 流程中心列表 id 优先业务编号，便于与后端待办/已办 recordKey 对齐
+  const id = code || dataId || `${bizKey}-${row.id || row.key}`;
   return {
     id,
     bizKey,
     formName,
-    dataId: dataId || undefined,
+    dataId: dataId || code || undefined,
     title: formName,
     statusLabel: statusDisplay(processStatus, str(row.currentNode)),
     processStatus,
@@ -89,37 +91,69 @@ export function matchesUserName(name: string, userNames: string[]) {
   return userNames.some((u) => u && (n === u || n.includes(u) || u.includes(n)));
 }
 
+function itemRecordKeys(it: WorkbenchFlowItem): string[] {
+  const keys = [
+    String(it.raw?.code ?? ''),
+    it.dataId,
+    it.id,
+    String(it.raw?.dataId ?? ''),
+    String(it.raw?.id ?? ''),
+    String(it.raw?.key ?? ''),
+  ]
+    .map((k) => String(k || '').trim())
+    .filter(Boolean);
+  return Array.from(new Set(keys));
+}
+
+export type FilterByTabOptions = {
+  /** true=超管：待办/已办/抄送可看全量进行中或已完成单据 */
+  isSuperAdmin?: boolean;
+};
+
+/**
+ * 流程中心 Tab 过滤。
+ * 普通用户「我的待办 / 我处理的」只认后端任务 recordKey；
+ * 不再用空负责人或姓名模糊匹配把别人的单塞进待办。
+ */
 export function filterByTab(
   items: WorkbenchFlowItem[],
   tab: 'todo' | 'initiated' | 'processed' | 'cc',
   userNames: string[],
+  /** 后端待办 recordKey / dataId，命中则进入「我的待办」 */
+  todoRecordKeys?: Set<string>,
+  /** 后端已办 recordKey，命中则进入「我处理的」 */
+  processedRecordKeys?: Set<string>,
+  options?: FilterByTabOptions,
 ) {
+  const isSuperAdmin = Boolean(options?.isSuperAdmin);
+
   if (tab === 'todo') {
     return items.filter((it) => {
       if (!isProcessingStatus(it.processStatus)) return false;
-      if (!it.currentHandler) return true;
-      return matchesUserName(it.currentHandler, userNames) || userNames.length === 0;
+      if (isSuperAdmin) return true;
+      if (!todoRecordKeys || todoRecordKeys.size === 0) return false;
+      return itemRecordKeys(it).some((k) => todoRecordKeys.has(k));
     });
   }
   if (tab === 'initiated') {
-    if (userNames.length === 0) return items;
+    if (isSuperAdmin || userNames.length === 0) return items;
     return items.filter(
       (it) => matchesUserName(it.submitter, userNames) || matchesUserName(it.applicant, userNames),
     );
   }
   if (tab === 'processed') {
     return items.filter((it) => {
-      const done = isCompletedStatus(it.processStatus) || !isProcessingStatus(it.processStatus);
-      if (!done) return false;
-      // 我处理过：当前负责人/提交人匹配，或暂无用户信息时展示全部已结束
-      if (userNames.length === 0) return true;
-      return (
-        matchesUserName(it.currentHandler, userNames) ||
-        matchesUserName(it.submitter, userNames) ||
-        matchesUserName(it.applicant, userNames)
-      );
+      if (processedRecordKeys && processedRecordKeys.size > 0) {
+        if (itemRecordKeys(it).some((k) => processedRecordKeys.has(k))) return true;
+      }
+      // 超管：已结束单据可查阅；普通用户仅认已办任务 keys（上一段）
+      if (!isSuperAdmin) return false;
+      return isCompletedStatus(it.processStatus) || !isProcessingStatus(it.processStatus);
     });
   }
-  // cc：已完成单据作为可查阅抄送（本系统无独立抄送表）
-  return items.filter((it) => isCompletedStatus(it.processStatus));
+  // 抄送：暂无真实抄送任务源；普通用户空列表，超管可查阅已完成
+  if (isSuperAdmin) {
+    return items.filter((it) => isCompletedStatus(it.processStatus));
+  }
+  return [];
 }

@@ -23,12 +23,20 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <!-- Boot 2.7 自带 Lombok 过旧，在 JDK 21+ / 26 下不生成 getter，会连锁「找不到符号」 -->
         <lombok.version>1.18.38</lombok.version>
+        <!-- 收车包（默认）：java -jar ...；议价包用 -Pbargain 构建 -->
+        <app.finalName>dismantling-backend-1.0.0</app.finalName>
+        <app.mainClass>com.zuantan.dismantling.DismantlingApplication</app.mainClass>
     </properties>
 
     <dependencies>
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-web</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-websocket</artifactId>
         </dependency>
 
         <dependency>
@@ -106,6 +114,7 @@
     </dependencies>
 
     <build>
+        <finalName>${app.finalName}</finalName>
         <plugins>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
@@ -127,6 +136,7 @@
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
                 <configuration>
+                    <mainClass>${app.mainClass}</mainClass>
                     <jvmArguments>-Xms256m -Xmx768m</jvmArguments>
                     <excludes>
                         <exclude>
@@ -138,4 +148,33 @@
             </plugin>
         </plugins>
     </build>
+
+    <profiles>
+        <!-- 议价独立包：mvn -Pbargain package → target/dismantling-bargain-backend-1.0.0.jar -->
+        <profile>
+            <id>bargain</id>
+            <properties>
+                <app.finalName>dismantling-bargain-backend-1.0.0</app.finalName>
+                <app.mainClass>com.zuantan.dismantling.BargainApplication</app.mainClass>
+            </properties>
+        </profile>
+        <!-- JDK 23+ 默认不跑注解处理；不写 full 时 @Data 不生成 getter，连锁「找不到符号」 -->
+        <profile>
+            <id>jdk23-annotation-proc</id>
+            <activation>
+                <jdk>[23,)</jdk>
+            </activation>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-compiler-plugin</artifactId>
+                        <configuration>
+                            <proc>full</proc>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
 </project>

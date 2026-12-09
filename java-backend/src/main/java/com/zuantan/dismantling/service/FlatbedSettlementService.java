@@ -2,9 +2,6 @@ package com.zuantan.dismantling.service;
 
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONObject;
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.zuantan.dismantling.entity.JdyFormData;
-import com.zuantan.dismantling.mapper.JdyFormDataMapper;
 import com.zuantan.dismantling.util.DingtalkFormType;
 import com.zuantan.dismantling.util.JdyBusinessForms;
 import org.slf4j.Logger;
@@ -31,12 +28,12 @@ public class FlatbedSettlementService {
     private static final String FORM_NAME = "大板车业务结账";
     private static final DateTimeFormatter DT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
-    private final JdyFormDataMapper jdyFormDataMapper;
+    private final JdyMirrorRepository mirrorRepository;
     private final BizOaInstanceService bizOaInstanceService;
 
-    public FlatbedSettlementService(JdyFormDataMapper jdyFormDataMapper,
+    public FlatbedSettlementService(JdyMirrorRepository mirrorRepository,
                                     BizOaInstanceService bizOaInstanceService) {
-        this.jdyFormDataMapper = jdyFormDataMapper;
+        this.mirrorRepository = mirrorRepository;
         this.bizOaInstanceService = bizOaInstanceService;
     }
 
@@ -70,7 +67,7 @@ public class FlatbedSettlementService {
 
     @Transactional
     public Map<String, Object> markPaid(String dataId, String operator) {
-        JdyFormData row = requireRow(dataId);
+        JdyMirrorRepository.Row row = requireRow(dataId);
         JSONObject raw = parseRaw(row.getRawData());
         String status = str(raw.get("settlementFlowStatus"));
         if (!"oa_approved".equals(status)) {
@@ -81,9 +78,7 @@ public class FlatbedSettlementService {
         raw.put("paidAt", LocalDateTime.now().format(DT));
         raw.put("paidBy", operator);
         raw.put("updateTime", LocalDateTime.now().format(DT));
-        row.setRawData(raw.toJSONString());
-        row.setJdyUpdateTime(LocalDateTime.now().format(DT));
-        jdyFormDataMapper.updateById(row);
+        mirrorRepository.updateRawData(row.getId(), raw.toJSONString(), LocalDateTime.now().format(DT));
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("dataId", dataId);
@@ -93,12 +88,9 @@ public class FlatbedSettlementService {
     }
 
     public List<Map<String, Object>> listPaidForPayment() {
-        List<JdyFormData> rows = jdyFormDataMapper.selectList(
-                new LambdaQueryWrapper<JdyFormData>()
-                        .eq(JdyFormData::getEntryId, JdyBusinessForms.entryIdOf(BIZ_KEY))
-                        .orderByDesc(JdyFormData::getId));
+        List<JdyMirrorRepository.Row> rows = mirrorRepository.listByEntry(JdyBusinessForms.entryIdOf(BIZ_KEY));
         List<Map<String, Object>> out = new ArrayList<>();
-        for (JdyFormData row : rows) {
+        for (JdyMirrorRepository.Row row : rows) {
             JSONObject raw = parseRaw(row.getRawData());
             if (!"paid".equals(str(raw.get("settlementFlowStatus")))) {
                 continue;
@@ -114,23 +106,18 @@ public class FlatbedSettlementService {
     }
 
     public void markPrepayLinked(String settlementDataId, boolean linked) {
-        JdyFormData row = requireRow(settlementDataId);
+        JdyMirrorRepository.Row row = requireRow(settlementDataId);
         JSONObject raw = parseRaw(row.getRawData());
         raw.put("prepayLinked", linked);
         raw.put("updateTime", LocalDateTime.now().format(DT));
-        row.setRawData(raw.toJSONString());
-        row.setJdyUpdateTime(LocalDateTime.now().format(DT));
-        jdyFormDataMapper.updateById(row);
+        mirrorRepository.updateRawData(row.getId(), raw.toJSONString(), LocalDateTime.now().format(DT));
     }
 
     /** OA 写回：agree → oa_approved；refuse → oa_rejected；revoke → oa_revoked */
     @Transactional
     public void applyOaResult(String dataId, String approvalResult) {
-        JdyFormData row = jdyFormDataMapper.selectOne(
-                new LambdaQueryWrapper<JdyFormData>()
-                        .eq(JdyFormData::getEntryId, JdyBusinessForms.entryIdOf(BIZ_KEY))
-                        .eq(JdyFormData::getDataId, dataId)
-                        .last("LIMIT 1"));
+        JdyMirrorRepository.Row row = mirrorRepository.findByDataId(
+                JdyBusinessForms.entryIdOf(BIZ_KEY), dataId);
         if (row == null) {
             return;
         }
@@ -148,9 +135,7 @@ public class FlatbedSettlementService {
         raw.put("settlementFlowStatus", next);
         raw.put("processStatus", next);
         raw.put("updateTime", LocalDateTime.now().format(DT));
-        row.setRawData(raw.toJSONString());
-        row.setJdyUpdateTime(LocalDateTime.now().format(DT));
-        jdyFormDataMapper.updateById(row);
+        mirrorRepository.updateRawData(row.getId(), raw.toJSONString(), LocalDateTime.now().format(DT));
         log.info("大板结账OA写回: dataId={}, status={}", dataId, next);
     }
 
@@ -159,12 +144,9 @@ public class FlatbedSettlementService {
     }
 
     public List<Map<String, Object>> listAll() {
-        List<JdyFormData> rows = jdyFormDataMapper.selectList(
-                new LambdaQueryWrapper<JdyFormData>()
-                        .eq(JdyFormData::getEntryId, JdyBusinessForms.entryIdOf(BIZ_KEY))
-                        .orderByDesc(JdyFormData::getId));
+        List<JdyMirrorRepository.Row> rows = mirrorRepository.listByEntry(JdyBusinessForms.entryIdOf(BIZ_KEY));
         List<Map<String, Object>> out = new ArrayList<>();
-        for (JdyFormData row : rows) {
+        for (JdyMirrorRepository.Row row : rows) {
             JSONObject raw = parseRaw(row.getRawData());
             Map<String, Object> m = new LinkedHashMap<>(raw);
             m.put("dataId", row.getDataId());
@@ -189,8 +171,8 @@ public class FlatbedSettlementService {
         raw.put("createTime", now);
         raw.put("updateTime", now);
 
-        JdyFormData row = new JdyFormData();
-        row.setAppId(JdyBusinessForms.APP_ID);
+        JdyMirrorRepository.Row row = new JdyMirrorRepository.Row();
+        row.setAppId(mirrorRepository.appId());
         row.setEntryId(JdyBusinessForms.entryIdOf(BIZ_KEY));
         row.setDataId(dataId);
         row.setFormName(FORM_NAME);
@@ -200,15 +182,12 @@ public class FlatbedSettlementService {
         row.setJdyUpdateTime(now);
         row.setSubmitDate(now.substring(0, 10));
         row.setRawData(raw.toJSONString());
-        jdyFormDataMapper.insert(row);
+        mirrorRepository.insert(row);
     }
 
-    private JdyFormData requireRow(String dataId) {
-        JdyFormData row = jdyFormDataMapper.selectOne(
-                new LambdaQueryWrapper<JdyFormData>()
-                        .eq(JdyFormData::getEntryId, JdyBusinessForms.entryIdOf(BIZ_KEY))
-                        .eq(JdyFormData::getDataId, dataId)
-                        .last("LIMIT 1"));
+    private JdyMirrorRepository.Row requireRow(String dataId) {
+        JdyMirrorRepository.Row row = mirrorRepository.findByDataId(
+                JdyBusinessForms.entryIdOf(BIZ_KEY), dataId);
         if (row == null) {
             throw new RuntimeException("大板结账单不存在: " + dataId);
         }

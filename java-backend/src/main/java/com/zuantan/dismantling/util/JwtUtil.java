@@ -41,10 +41,23 @@ public class JwtUtil {
         }
     }
 
+    public static final String TOKEN_TYPE_VISITOR = "VISITOR";
+
     public String generateToken(Long userId, String username) {
         return Jwts.builder()
                 .claim("userId", userId)
                 .setSubject(username)
+                .setIssuedAt(new java.util.Date())
+                .setExpiration(new java.util.Date(System.currentTimeMillis() + expiration))
+                .signWith(getSigningKey())
+                .compact();
+    }
+
+    public String generateVisitorToken(Long visitorId, String visitorNo) {
+        return Jwts.builder()
+                .claim("tokenType", TOKEN_TYPE_VISITOR)
+                .claim("visitorId", visitorId)
+                .setSubject(visitorNo)
                 .setIssuedAt(new java.util.Date())
                 .setExpiration(new java.util.Date(System.currentTimeMillis() + expiration))
                 .signWith(getSigningKey())
@@ -57,6 +70,24 @@ public class JwtUtil {
     }
 
     public String getUsernameFromToken(String token) {
+        return parseClaims(token).getSubject();
+    }
+
+    public boolean isVisitorToken(String token) {
+        try {
+            Claims claims = parseClaims(token);
+            return TOKEN_TYPE_VISITOR.equals(claims.get("tokenType", String.class));
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    public Long getVisitorIdFromToken(String token) {
+        Claims claims = parseClaims(token);
+        return claims.get("visitorId", Long.class);
+    }
+
+    public String getVisitorNoFromToken(String token) {
         return parseClaims(token).getSubject();
     }
 

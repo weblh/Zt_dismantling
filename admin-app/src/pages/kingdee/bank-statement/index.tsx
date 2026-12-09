@@ -73,7 +73,7 @@ export default function BankStatementPage() {
   const [pageNo, setPageNo] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [loading, setLoading] = useState(false);
-  const [bankSource, setBankSource] = useState<BankSource | 'ALL'>('ALL');
+  const [bankSource, setBankSource] = useState<BankSource>('ICBC');
   const [searchParams, setSearchParams] = useState<SearchForm>({});
   const [selectedRowKeys, setSelectedRowKeys] = useState<number[]>([]);
   const [pushLoadingId, setPushLoadingId] = useState<number | null>(null);
@@ -105,7 +105,7 @@ export default function BankStatementPage() {
       const res = await getBankStatementItems({
         pageNo,
         pageSize,
-        bankSource: bankSource === 'ALL' ? undefined : bankSource,
+        bankSource,
         onlyOut: true,
         counterpartyName: searchParams.counterpartyName,
         voucherType: searchParams.voucherType,
@@ -194,7 +194,9 @@ export default function BankStatementPage() {
   };
 
   const canPush = (record: BankStatementItem) =>
-    (record.direction === 'OUT' || record.voucherType === 'PART_INCOME') &&
+    (record.direction === 'OUT'
+      || record.voucherType === 'PART_INCOME'
+      || record.voucherType === 'RECEIVABLE') &&
     record.amount != null &&
     Number(record.amount) > 0 &&
     Boolean(record.voucherType) &&
@@ -221,33 +223,17 @@ export default function BankStatementPage() {
       message.warning('请先选择流水');
       return;
     }
-    const selected = items.filter((item) => selectedRowKeys.includes(item.id));
-    const sources = new Set(selected.map((item) => item.bankSource));
-    if (sources.size > 1) {
-      message.warning('工商与晋商请分开批量写入');
-      return;
-    }
-    const dates = new Set(
-      selected
-        .map((item) => (item.tradeTime ? dayjs(item.tradeTime).format('YYYY-MM-DD') : ''))
-        .filter(Boolean),
-    );
-    if (dates.size > 1) {
-      message.warning('批量写入要求交易日期相同');
-      return;
-    }
-    const hasResidual = selected.some((item) => item.voucherType === 'RESIDUAL_FEE');
-    const hasOther = selected.some((item) => item.voucherType !== 'RESIDUAL_FEE');
-    if (hasResidual && hasOther) {
-      message.warning('残值费记转字凭证，请与银字业务分开写入');
-      return;
-    }
     setBatchPushLoading(true);
     try {
       const res = await batchPushBankStatementToKingdee(selectedRowKeys);
-      message.success(
-        `批量写入成功：${res.data.itemCount || selectedRowKeys.length} 条，${res.data.voucherGroup || '银'}${res.data.voucherNumber || res.data.voucherId}`,
-      );
+      const count = res.data.itemCount || selectedRowKeys.length;
+      const voucherLabel =
+        res.data.savedMode === 'multi'
+          ? res.data.voucherNumber || '-'
+          : `${res.data.voucherGroup || '银'}${res.data.voucherNumber || res.data.voucherId}`;
+      const prefix = res.data.savedMode === 'multi' ? '已按日期/银行分组写入' : '批量写入成功';
+      const suffix = res.data.explanation ? `；${res.data.explanation}` : '';
+      message.success(`${prefix}：${count} 条，${voucherLabel}${suffix}`);
       setSelectedRowKeys([]);
       fetchItems();
     } catch (e: unknown) {
@@ -271,7 +257,7 @@ export default function BankStatementPage() {
     try {
       const res = await checkBankStatementKingdeeExists({
         ids: scopeIds,
-        bankSource: bankSource === 'ALL' ? undefined : bankSource,
+        bankSource,
       });
       const data = res.data;
       setExistItems(data?.items || []);
@@ -283,7 +269,7 @@ export default function BankStatementPage() {
             ? `本次拉取金蝶分录 ${data.kingdeeEntryCount} 条（仅匹配银行存款1002）`
             : '',
           data?.periodsQueried?.length ? `查询期间：${data.periodsQueried.join('、')}` : '',
-          '说明：用途/摘要含「残值费」的支出会自动记为残值费，并按转字查重；其余按银字查重',
+          '说明：工商/晋商银行流水一律按银字查重与写入；转字仅用于「台账转字号」',
           selectedRowKeys.length === 0 ? '未勾选时检查当前页全部流水' : '',
         ].filter(Boolean),
       );
@@ -334,7 +320,9 @@ export default function BankStatementPage() {
         render: (v?: number, record?: BankStatementItem) => {
           if (v == null) return '-';
           const text = Number(v).toFixed(2);
-          if (record?.voucherType === 'PART_INCOME' || record?.direction === 'IN') {
+          if (record?.voucherType === 'PART_INCOME'
+            || record?.voucherType === 'RECEIVABLE'
+            || record?.direction === 'IN') {
             return <span style={{ color: '#389e0d' }}>收 {text}</span>;
           }
           return text;
@@ -366,7 +354,7 @@ export default function BankStatementPage() {
       {
         title: '金蝶状态',
         key: 'kingdeeStatus',
-        width: 160,
+        width: 260,
         render: (_, record) => {
           if (record.kingdeeExistStatus === 1) {
             const word = record.kingdeeExistVoucherWord || '银';
@@ -374,18 +362,25 @@ export default function BankStatementPage() {
             return <Tag color="warning">金蝶已有 {word}{no}</Tag>;
           }
           if (record.kingdeeVoucherId) {
-            const word = record.voucherType === 'RESIDUAL_FEE' ? '转' : '银';
+            // 银行流水只认银字；历史误标转字时提示清空重写
+            const existWord = record.kingdeeExistVoucherWord || '';
+            const wrongTransfer = existWord === '转' || existWord.includes('转')
+              || String(record.kingdeeVoucherId).includes('EXIST-转');
+            const word = wrongTransfer ? '转' : '银';
             return (
-              <Tag color="success">
+              <Tag color={wrongTransfer ? 'warning' : 'success'}>
                 已写入 {word}
                 {record.kingdeeVoucherNo || record.kingdeeVoucherId}
+                {wrongTransfer ? '（应银字，请清空后重写）' : ''}
               </Tag>
             );
           }
           if (record.kingdeePushError) {
             return (
               <Tooltip title={record.kingdeePushError}>
-                <Tag color="error">写入失败</Tag>
+                <Tag color="error" style={{ maxWidth: 220, whiteSpace: 'normal', height: 'auto' }}>
+                  写入失败：{record.kingdeePushError}
+                </Tag>
               </Tooltip>
             );
           }
@@ -455,8 +450,11 @@ export default function BankStatementPage() {
     columns,
     components: tableComponents,
     scrollX,
+    sticky,
     resetColumnSettings,
-  } = useListTableConfig<BankStatementItem>({
+    columnVisibilityButton,
+    applyHeaderSort,
+    } = useListTableConfig<BankStatementItem>({
     pageKey: PAGE_LIST_KEY,
     defaultColumns,
     minScrollX: 1200,
@@ -470,12 +468,11 @@ export default function BankStatementPage() {
         <Tabs
           activeKey={bankSource}
           onChange={(key) => {
-            setBankSource(key as BankSource | 'ALL');
+            setBankSource(key as BankSource);
             setPageNo(1);
             setSelectedRowKeys([]);
           }}
           items={[
-            { key: 'ALL', label: '全部' },
             { key: 'ICBC', label: '工商银行' },
             { key: 'JINSHANG', label: '晋商银行' },
           ]}
@@ -584,14 +581,16 @@ export default function BankStatementPage() {
           </Tooltip>
         </Space>
 
-        <Table
+        {columnVisibilityButton}
+          <Table
           rowKey="id"
           loading={loading}
           columns={columns}
           components={tableComponents}
-          dataSource={items}
+          dataSource={applyHeaderSort(items)}
           size={isMobile ? 'small' : 'middle'}
           scroll={{ x: scrollX }}
+          sticky={sticky}
           rowSelection={{
             selectedRowKeys,
             onChange: (keys) => setSelectedRowKeys(keys as number[]),
@@ -637,7 +636,7 @@ export default function BankStatementPage() {
           <Form.Item
             label="Excel 文件"
             required
-            extra="工商：工商*.xlsx / *historydetail*；晋商：晋商*.xlsx / *交易明细*。对方户名含「收单」的收入会自动记为配件收入；用途或摘要含「残值费」的支出会自动记为残值费（转字）。散户台账请到「散户转字号」。"
+            extra="工商：2241.01供应商往来 / 2241.03员工往来(招待费等) / 2202.02应付账款(货款、残值费；摘要支付姓名金额元) / 1122.01收到应收 / 6603.04手续费；晋商支出含残值费亦为2202.02（支付姓名金额元）。对方含「收单」记配件收入。一律银字；转字请到「台账转字号」。"
           >
             <Upload
               beforeUpload={() => false}

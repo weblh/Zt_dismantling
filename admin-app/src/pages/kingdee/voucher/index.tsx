@@ -28,23 +28,29 @@ import {
   upsertLocalBizRow,
   deleteLocalBizRows,
   setLocalBizRows,
+  flushBizLocalServerSync,
 } from '@/utils/localBizStore';
 import { getStoredUser } from '@/config/apps';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import BusinessJdySyncButtons from '@/components/BusinessJdySyncButtons';
-import { getJdyBusinessData, syncJdyWeighingSync, updateWeighingSyncStatus } from '@/api/jdy';
+import {
+  getJdyBusinessData,
+  syncJdyWeighingSync,
+  updateWeighingSyncRecord,
+  updateWeighingSyncStatus,
+} from '@/api/jdy';
 import { appendBizDataLog } from '@/api/bizRecordMeta';
 import BizRecordSidePanel from '@/components/BizRecordSidePanel';
 import BizFormMetaFooter, { bizRecordKey } from '@/components/BizFormMetaFooter';
-import BasicFuzzyFilter, {
-  filterBasicRows,
-  filterBasicRowsByFieldValues,
-} from '@/components/BasicFuzzyFilter';
+import BasicFuzzyFilter from '@/components/BasicFuzzyFilter';
 import { useListTableConfig } from '@/hooks/useListTableConfig';
+import { useServerListQuery } from '@/hooks/useServerListQuery';
 import { getPageListConfig, setPageSearchFieldKeys } from '@/utils/listUiConfig';
+import type { FieldFilterOp } from '@/utils/fieldFilterOps';
 
 const BIZ_KEY = 'weighing-sync';
 const PAGE_LIST_KEY = 'kingdee.voucher';
+const DEFAULT_SORT = { key: 'submitTime', order: 'descend' as const };
 /** 清理误添加的本地重复编号（打开页面时执行一次） */
 const DUPLICATE_CODES_TO_PURGE = ['6J0277'];
 
@@ -134,6 +140,17 @@ export default function SyncDataPage() {
     const keys = getPageListConfig(PAGE_LIST_KEY).searchFieldKeys || [];
     return Object.fromEntries(keys.map((key) => [key, '']));
   });
+  const [fieldOps, setFieldOps] = useState<Record<string, FieldFilterOp>>({});
+
+  const resetToFirstPage = useCallback(() => setPageNo(1), []);
+  const { onSortChange, listQuery } = useServerListQuery({
+    defaultSort: DEFAULT_SORT,
+    selectedFields,
+    fieldValues,
+    fieldOps,
+    onFiltersChangeResetPage: resetToFirstPage,
+  });
+
   const [reloadKey, setReloadKey] = useState(0);
   const [savingId, setSavingId] = useState<string | null>(null);
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
@@ -168,15 +185,12 @@ export default function SyncDataPage() {
           pageNo,
           pageSize,
           keyword: keyword || undefined,
+          ...listQuery,
         });
         if (cancelled) return;
         const remote = (res.data?.records || []) as unknown as SyncDataItem[];
-        const local = keyword
-          ? []
-          : getLocalBizRows<SyncDataItem>(BIZ_KEY);
-        const merged = pageNo === 1 ? [...local, ...remote] : remote;
-        setItems(merged);
-        setTotal((res.data?.total || 0) + local.length);
+        setItems(remote);
+        setTotal(res.data?.total || 0);
       } catch {
         if (!cancelled) {
           setItems([]);
@@ -189,7 +203,7 @@ export default function SyncDataPage() {
     return () => {
       cancelled = true;
     };
-  }, [pageNo, pageSize, keyword, reloadKey]);
+  }, [pageNo, pageSize, keyword, reloadKey, listQuery]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -200,18 +214,6 @@ export default function SyncDataPage() {
     }, 300);
     return () => clearTimeout(timer);
   }, [searchValue, keyword]);
-
-  const displayData = useMemo(() => {
-    if (selectedFields.length > 0) {
-      return filterBasicRowsByFieldValues(
-        items,
-        fieldValues,
-        selectedFields,
-        FILTER_VALUE_LABELS,
-      );
-    }
-    return filterBasicRows(items, searchValue, selectedFields, FILTER_VALUE_LABELS);
-  }, [items, searchValue, selectedFields, fieldValues]);
 
   const handleStatusChange = async (row: SyncDataItem, next: '0' | '1') => {
     const current = normalizeStatus(row.status);
@@ -323,11 +325,34 @@ export default function SyncDataPage() {
     columns,
     components: tableComponents,
     scrollX,
+    sticky,
     resetColumnSettings,
-  } = useListTableConfig<SyncDataItem>({
+    columnVisibilityButton,
+    } = useListTableConfig<SyncDataItem>({
     pageKey: PAGE_LIST_KEY,
     defaultColumns,
     minScrollX: 860,
+    defaultSort: DEFAULT_SORT,
+    onSortChange,
+    headerMenu: {
+      fieldValues,
+      onFieldValuesChange: setFieldValues,
+      selectedFields,
+      onSelectedFieldsChange: (nextKeys) => {
+        setSelectedFields(nextKeys);
+        setFieldOps((prev) => {
+          const keep: Record<string, FieldFilterOp> = {};
+          nextKeys.forEach((k) => {
+            if (prev[k]) keep[k] = prev[k];
+          });
+          return keep;
+        });
+      },
+      fieldOps,
+      onFieldOpsChange: setFieldOps,
+      optionSource: items,
+      excludeKeys: ['action'],
+    },
   });
 
   const isCodeDuplicate = async (code: string, excludeId?: number) => {
@@ -384,11 +409,23 @@ export default function SyncDataPage() {
       };
       const summary = buildChangeSummary(editing, payload);
       let saved: SyncDataItem;
-      if (editing) {
+      if (editing?.dataId) {
+        // 地磅/镜像行：直接写回 jdy 镜像，避免只写本地日志再读回旧吨位
+        await updateWeighingSyncRecord(editing.dataId, {
+          code,
+          negotiation: payload.negotiation,
+          tonnage: payload.tonnage,
+          status: payload.status,
+        });
+        saved = { ...editing, ...payload };
+        message.success('修改成功');
+      } else if (editing) {
         saved = upsertLocalBizRow<SyncDataItem>(BIZ_KEY, { ...payload, id: editing.id });
+        await flushBizLocalServerSync(BIZ_KEY, [saved]);
         message.success('修改成功');
       } else {
         saved = addLocalBizRow<SyncDataItem>(BIZ_KEY, payload);
+        await flushBizLocalServerSync(BIZ_KEY, [saved]);
         message.success('已添加（本地）');
       }
       const recordKey = bizRecordKey(saved);
@@ -409,7 +446,7 @@ export default function SyncDataPage() {
       setAddModalOpen(false);
       form.resetFields();
     } catch {
-      // form validation failed
+      // form validation / request failed（request 拦截器已提示）
     }
   };
 
@@ -510,7 +547,13 @@ export default function SyncDataPage() {
             onSelectedFieldsChange={(next) => {
               setSelectedFields(next);
               setPageSearchFieldKeys(PAGE_LIST_KEY, next);
-              setPageNo(1);
+              setFieldOps((prev) => {
+                const keep: Record<string, FieldFilterOp> = {};
+                next.forEach((k) => {
+                  if (prev[k]) keep[k] = prev[k];
+                });
+                return keep;
+              });
             }}
             fieldValues={fieldValues}
             onFieldValuesChange={(next) => {
@@ -523,16 +566,18 @@ export default function SyncDataPage() {
             onRefresh={() => setReloadKey((k) => k + 1)}
             refreshLoading={loading}
           />
+            {columnVisibilityButton}
         </div>
 
         <Table
           rowKey={(r) => String(r.dataId || r.id)}
           columns={columns}
           components={tableComponents}
-          dataSource={displayData}
+          dataSource={items}
           loading={loading}
           size={isMobile ? 'small' : 'middle'}
           scroll={{ x: scrollX }}
+          sticky={sticky}
           rowSelection={{
             selectedRowKeys,
             onChange: setSelectedRowKeys,

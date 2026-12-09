@@ -75,7 +75,7 @@ export default function H5SettlementPage() {
 
   return (
     <div className="h5-page h5-page--with-fab">
-      <div className="h5-tip">业务结账。手机可查、可同步、可快速建单；扣款项等明细请用电脑端。</div>
+      <div className="h5-tip">业务结账与电脑端共用同一数据。手机可查、可建单；「同步」仅拉取简道云；扣款项等明细请用电脑端。</div>
       <H5ListToolbar
         placeholder="搜索车牌 / 编号 / 供应商"
         searchValue={list.searchValue}
@@ -124,7 +124,7 @@ export default function H5SettlementPage() {
                   { label: '过磅日期', value: item.weighDate || '—' },
                   { label: '回车日期', value: item.returnDate || '—' },
                   { label: '吨位', value: fmtNum(item.tonnage) },
-                  { label: '总价', value: fmtNum(item.totalPrice, 0) },
+                  { label: '总价', value: item.totalPrice != null && Number.isFinite(Number(item.totalPrice)) ? String(Number(item.totalPrice)) : '—' },
                 ]}
                 footer={
                   <>

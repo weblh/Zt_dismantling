@@ -83,7 +83,7 @@ export function flattenMenuIds(nodes: MenuNode[], acc: number[] = []): number[] 
 
 export function menusToTreeData(nodes: MenuNode[]): { title: string; key: number; children?: ReturnType<typeof menusToTreeData> }[] {
   return nodes.map((n) => ({
-    title: n.name,
+    title: n.menuType === 'B' ? `${n.name}（按钮）` : n.name,
     key: n.id,
     children: n.children?.length ? menusToTreeData(n.children) : undefined,
   }));

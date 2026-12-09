@@ -1,10 +1,10 @@
 import { Button, Pagination, Spin, message } from 'antd';
-import { SyncOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import { syncJdyPaymentApplication } from '@/api/jdy';
 import H5ListCard from '@app/components/H5ListCard';
 import H5ListToolbar from '@app/components/H5ListToolbar';
 import { fmtNum, statusTag, useH5BizList } from '@app/hooks/useH5BizList';
+import { buildH5BizMoreItems } from '@app/utils/h5BizOps';
 import { h5OpenDetail } from '@app/utils/h5Nav';
 
 type Item = {
@@ -53,10 +53,13 @@ function mapRow(r: Record<string, unknown>): Item {
 
 function processTag(status: string) {
   if (status === 'completed' || status === '已通过' || status === '已完成' || status === '流转完成') {
-    return statusTag(status === 'completed' ? '已完成' : status, 'success');
+    return statusTag('流转完成', 'success');
   }
   if (status === '已驳回' || status === 'rejected') return statusTag('已驳回', 'danger');
-  if (status) return statusTag(status === 'processing' ? '审批中' : status, 'info');
+  if (status === 'processing' || status === '处理中' || status === '进行中' || status === '审批中') {
+    return statusTag('进行中', 'info');
+  }
+  if (status) return statusTag(status, 'info');
   return statusTag('未发起', 'warning');
 }
 
@@ -72,27 +75,17 @@ export default function H5PaymentApplicationPage() {
 
   return (
     <div className="h5-page">
-      <div className="h5-tip">付款申请可查、可同步、可看流程详情。新建完整单据请用电脑端。</div>
+      <div className="h5-tip">付款申请与电脑端共用同一数据。手机可查、可看流程；「同步」仅拉取简道云；新建完整单据请用电脑端。</div>
       <H5ListToolbar
         placeholder="搜索申请人 / 收款单位 / 金额"
         searchValue={list.searchValue}
         onSearchValueChange={list.setSearchValue}
         onSearch={list.handleSearch}
         onFilterClick={() => message.info('请用搜索框按关键字筛选')}
-        moreItems={[
-          {
-            key: 'sync',
-            icon: <SyncOutlined spin={list.syncing} />,
-            label: '同步',
-            onClick: () => void list.handleSync('auto'),
-          },
-          {
-            key: 'full',
-            icon: <SyncOutlined spin={list.syncing} />,
-            label: '重新同步所有',
-            onClick: () => void list.handleSync('full'),
-          },
-        ]}
+        moreItems={buildH5BizMoreItems({
+          syncing: list.syncing,
+          onSync: list.handleSync,
+        })}
         onRefresh={list.reload}
         refreshLoading={list.loading}
       />

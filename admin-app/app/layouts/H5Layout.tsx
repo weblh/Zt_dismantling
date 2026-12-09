@@ -5,18 +5,19 @@ import { LeftOutlined } from '@ant-design/icons';
 import { listMyMenus, type MenuNode } from '@/api/menus';
 import { buildMenuPathTitleMap } from '@/utils/menuTree';
 import { MenuGuard } from '@/router/MenuGuard';
-import { useMenuAccess } from '@/contexts/MenuAccessContext';
 import { stripH5Prefix, withH5Prefix } from '@/utils/h5Path';
 import { isH5TabRoot, resolveActiveTab } from '@app/config/portals';
 import H5TabBar from '@app/components/H5TabBar';
 import H5HomeSwitch from '@app/components/H5HomeSwitch';
+import AppSwitchTabs from '@/components/AppSwitchTabs';
 import { useEffect, useState } from 'react';
-import { getStoredUser } from '@/config/apps';
+import { currentAppCode, getStoredUser } from '@/config/apps';
 
 const TAB_TITLES: Record<string, string> = {
   '/home': '首页',
   '/biz': '业务',
   '/prod': '生产',
+  '/chat': '聊天',
   '/mine': '我的',
 };
 
@@ -24,7 +25,6 @@ export default function H5Layout() {
   const [menuTree, setMenuTree] = useState<MenuNode[]>([]);
   const navigate = useNavigate();
   const location = useLocation();
-  const { refresh: refreshAccess } = useMenuAccess();
   const user = getStoredUser();
 
   const logicalPath = stripH5Prefix(location.pathname);
@@ -43,11 +43,11 @@ export default function H5Layout() {
       .catch(() => {
         if (!cancelled) setMenuTree([]);
       });
-    refreshAccess();
+    // 菜单权限刷新由 MenuAccessProvider 负责，避免重复触发字典预热
     return () => {
       cancelled = true;
     };
-  }, [user.role, user.id, refreshAccess]);
+  }, [user.role, user.id]);
 
   const pathTitleMap = useMemo(() => {
     const map = buildMenuPathTitleMap(menuTree);
@@ -56,9 +56,10 @@ export default function H5Layout() {
     map['/workbench/flow'] = map['/workbench/flow'] || '流程中心';
     map['/biz'] = '业务';
     map['/prod'] = '生产';
+    map['/chat'] = '聊天';
     map['/mine'] = '我的';
-    map['/finance/salary-details'] = map['/finance/salary-details'] || '工资明细';
     map['/mine/salary-payslip'] = '我的工资条';
+    map['/customer-service/workspace'] = map['/customer-service/workspace'] || '客服工作台';
     return map;
   }, [menuTree]);
 
@@ -81,6 +82,7 @@ export default function H5Layout() {
     const tab = resolveActiveTab(logicalPath);
     if (tab === 'biz') navigate(withH5Prefix('/biz'));
     else if (tab === 'prod') navigate(withH5Prefix('/prod'));
+    else if (tab === 'chat') navigate(withH5Prefix('/chat'));
     else navigate(withH5Prefix('/home'));
   };
 
@@ -100,7 +102,9 @@ export default function H5Layout() {
             ) : null}
           </div>
           <div className="h5-header-title">{pageTitle}</div>
-          <div className="h5-header-side h5-header-side--right" />
+          <div className="h5-header-side h5-header-side--right h5-header-side--apps">
+            <AppSwitchTabs currentApp={currentAppCode()} compact />
+          </div>
         </div>
       </header>
 

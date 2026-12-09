@@ -4,9 +4,9 @@ import { Outlet, useNavigate, useLocation } from 'react-router-dom';
 import { LogoutOutlined, UserOutlined, MenuOutlined } from '@ant-design/icons';
 import type { MenuProps } from 'antd';
 import AppSwitchTabs from '@/components/AppSwitchTabs';
+import { currentAppBrandName, currentAppCode, getStoredUser, isBargainApp } from '@/config/apps';
 import IcpBeianLink from '@/components/IcpBeianLink';
 import TagsView from '@/components/TagsView';
-import { getStoredUser } from '@/config/apps';
 import { clearAuth } from '@/utils/authStorage';
 import { listMyMenus, type MenuNode } from '@/api/menus';
 import {
@@ -16,7 +16,6 @@ import {
   menusToAntdItems,
 } from '@/utils/menuTree';
 import { MenuGuard } from '@/router/MenuGuard';
-import { useMenuAccess } from '@/contexts/MenuAccessContext';
 import { VisitedViewsProvider } from '@/contexts/VisitedViewsContext';
 
 const { Header, Sider, Content } = Layout;
@@ -31,7 +30,6 @@ export default function AppLayout() {
   const navigate = useNavigate();
   const location = useLocation();
   const { token: themeToken } = theme.useToken();
-  const { refresh: refreshAccess } = useMenuAccess();
   const screens = useBreakpoint();
   const isMobile = !screens.md;
 
@@ -50,11 +48,11 @@ export default function AppLayout() {
       .finally(() => {
         if (!cancelled) setMenuLoading(false);
       });
-    refreshAccess();
+    // 菜单权限刷新由 MenuAccessProvider 在挂载 / 鉴权变更时负责，避免此处重复触发字典预热
     return () => {
       cancelled = true;
     };
-  }, [user.role, user.id, refreshAccess]);
+  }, [user.role, user.id]);
 
   useEffect(() => {
     setMobileMenuOpen(false);
@@ -63,7 +61,8 @@ export default function AppLayout() {
   const siderMenuItems = useMemo(() => menusToAntdItems(menuTree), [menuTree]);
   const pathTitleMap = useMemo(() => {
     const map = buildMenuPathTitleMap(menuTree);
-    map['/home'] = map['/home'] || '华成攒碳大屏';
+    map['/home'] = map['/home'] || (isBargainApp() ? '议价数据大屏' : '华成攒碳大屏');
+    map['/home/receipt'] = map['/home/receipt'] || '收车数据大屏';
     map['/workbench'] = map['/workbench'] || '工作台';
     map['/workbench/flow'] = map['/workbench/flow'] || '流程中心';
     return map;
@@ -110,15 +109,23 @@ export default function AppLayout() {
         height: 64,
         display: 'flex',
         alignItems: 'center',
-        justifyContent: 'center',
+        justifyContent: collapsed && !isMobile ? 'center' : 'flex-start',
+        gap: 10,
         color: '#fff',
         fontSize: collapsed && !isMobile ? 14 : 15,
         fontWeight: 600,
         padding: '0 12px',
-        textAlign: 'center',
+        textAlign: 'left',
       }}
     >
-      {collapsed && !isMobile ? '收车' : '汽车拆解-收车'}
+      <img
+        src="/brand-logo.png"
+        alt=""
+        width={32}
+        height={32}
+        style={{ borderRadius: 6, background: '#fff', flexShrink: 0 }}
+      />
+      {collapsed && !isMobile ? null : <span>{currentAppBrandName()}</span>}
     </div>
   );
 
@@ -156,7 +163,7 @@ export default function AppLayout() {
       )}
 
       <Drawer
-        title="汽车拆解-收车"
+        title={currentAppBrandName()}
         placement="left"
         size={280}
         open={isMobile && mobileMenuOpen}
@@ -208,7 +215,7 @@ export default function AppLayout() {
                   style={{ flexShrink: 0, fontSize: 18 }}
                 />
               )}
-              <AppSwitchTabs currentApp="receipt" compact={isMobile} />
+              <AppSwitchTabs currentApp={currentAppCode()} compact={isMobile} />
             </div>
             <Dropdown menu={{ items: userMenu }} placement="bottomRight">
               <div

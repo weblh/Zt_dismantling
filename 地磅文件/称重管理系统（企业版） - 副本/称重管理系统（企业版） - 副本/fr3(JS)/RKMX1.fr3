@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TfrxReport Version="4.12.6" DotMatrixReport="False" IniFile="\Software\Fast Reports" PreviewOptions.Buttons="4095" PreviewOptions.Zoom="1" PrintOptions.Printer="Ô¤Éè" PrintOptions.PrintOnSheet="0" ReportOptions.CreateDate="43602.5855047801" ReportOptions.Description.Text="" ReportOptions.LastChange="44368.4607806944" ScriptLanguage="PascalScript" ScriptText.Text="&#13;&#10;begin&#13;&#10;&#13;&#10;end." PropData="044C65667403800203546F7003080108446174617365747301010C2900000020446174615365743D22667278646264747374524B2220446174615365744E616D653D22C8EBBFE2220000095661726961626C657301010C0B000000204E616D653D222030312200010C10000000204E616D653D225072696E744D616E2200010C11000000204E616D653D22537461727454696D652200010C0F000000204E616D653D22456E6454696D65220000055374796C650100">
+  <TfrxDataPage Name="Data" Height="1000" Left="0" Top="0" Width="1000"/>
+  <TfrxReportPage Name="Page1" PaperWidth="210" PaperHeight="297" PaperSize="9" LeftMargin="15" RightMargin="5" TopMargin="10" BottomMargin="10" ColumnWidth="0" ColumnPositions.Text="" HGuides.Text="" VGuides.Text="">
+    <TfrxMasterData Name="MasterData1" Height="30.23624" Left="0" Top="185.19697" Width="718.1107" ColumnWidth="0" ColumnGap="0" DataSet="frxdbdtstRK" DataSetName="Èë¿â" RowCount="0">
+      <TfrxShapeView Name="Shape1" Left="11.33859" Top="0" Width="668.97681" Height="30.23622047" ShowHint="False"/>
+      <TfrxMemoView Name="Memo2" Left="154.96073" Top="7.55905999999993" Width="94.48825" Height="18.89765" ShowHint="False" DataField="³µºÅ" DataSet="frxdbdtstRK" DataSetName="Èë¿â" Font.Charset="1" Font.Color="-16777208" Font.Height="-13" Font.Name="Arial" Font.Style="0" HAlign="haCenter" ParentFont="False" Text="[å…¥åº“.&#34;è½¦å·&#34;]"/>
+      <TfrxMemoView Name="Memo4" Left="472.44125" Top="7.55905999999999" Width="60.47248" Height="18.89765" ShowHint="False" DataField="Ã«ÖØ" DataSet="frxdbdtstRK" DataSetName="Èë¿â" Font.Charset="1" Font.Color="-16777208" Font.Height="-13" Font.Name="Arial" Font.Style="0" HAlign="haCenter" ParentFont="False" Text="[å…¥åº“.&#34;æ¯›é‡&#34;]"/>
+      <TfrxMemoView Name="Memo5" Left="540.47279" Top="7.55906" Width="56.69295" Height="18.89765" ShowHint="False" DataField="Æ¤ÖØ" DataSet="frxdbdtstRK" DataSetName="Èë¿â" Font.Charset="1" Font.Color="-16777208" Font.Height="-13" Font.Name="Arial" Font.Style="0" HAlign="haCenter" ParentFont="False" Text="[å…¥åº“.&#34;çš®é‡&#34;]"/>
+      <TfrxMemoView Name="Memo6" Left="604.7248" Top="7.55906" Width="64.25201" Height="18.89765" ShowHint="False" DataField="¾»ÖØ" DataSet="frxdbdtstRK" DataSetName="Èë¿â" Font.Charset="1" Font.Color="-16777208" Font.Height="-13" Font.Name="Arial" Font.Style="0" HAlign="haCenter" ParentFont="False" Text="[å…¥åº“.&#34;å‡€é‡&#34;]"/>
+      <TfrxLineView Name="Line5" Left="151.1812" Top="0" Width="0" Height="30.2362204724409" ShowHint="False" Diagonal="True"/>
+      <TfrxLineView Name="Line7" Left="347.71676" Top="0" Width="0" Height="30.2362204724409" ShowHint="False" Diagonal="True"/>
+      <TfrxLineView Name="Line8" Left="536.69326" Top="0" Width="0" Height="30.23622047" ShowHint="False" Diagonal="True"/>
+      <TfrxLineView Name="Line18" Left="468.66172" Top="0" Width="0" Height="30.23622047" ShowHint="False" Diagonal="True"/>
+      <TfrxLineView Name="Line19" Left="253.22851" Top="0" Width="0" Height="30.2362204724409" ShowHint="False" Diagonal="True"/>
+      <TfrxLineView Name="Line20" Left="604.7248" Top="0" Width="0" Height="30.23622047" ShowHint="False" Diagonal="True"/>
+      <TfrxMemoView Name="Memo9" Left="351.49629" Top="7.55905999999999" Width="113.3859" Height="18.89765" ShowHint="False" DataField="¹©»õµ¥Î»" DataSet="frxdbdtstRK" DataSetName="Èë¿â" Font.Charset="1" Font.Color="-16777208" Font.Height="-13" Font.Name="Arial" Font.Style="0" HAlign="haCenter" ParentFont="False" Text="[å…¥åº“.&#34;ä¾›è´§å•ä½&#34;]"/>
+      <TfrxMemoView Name="Memo15" Left="257.00804" Top="7.55905999999993" Width="86.92919" Height="18.89765" ShowHint="False" DataField="Æ·Ãû" DataSet="frxdbdtstRK" DataSetName="Èë¿â" Font.Charset="1" Font.Color="-16777208" Font.Height="-13" Font.Name="Arial" Font.Style="0" HAlign="haCenter" ParentFont="False" Text="[å…¥åº“.&#34;å“å&#34;]"/>
+      <TfrxMemoView Name="Memo16" Left="15.11812" Top="7.55905999999993" Width="132.28355" Height="18.89765" ShowHint="False" DataField="Ã«ÖØÊ±¼ä" DataSet="frxdbdtstRK" DataSetName="Èë¿â" Font.Charset="1" Font.Color="-16777208" Font.Height="-13" Font.Name="Arial" Font.Style="0" HAlign="haCenter" ParentFont="False" Text="[å…¥åº“.&#34;æ¯›é‡æ—¶é—´&#34;]"/>
+    </TfrxMasterData>
+    <TfrxPageFooter Name="PageFooter1" Height="22.67718" Left="0" Top="355.27582" Width="718.1107">
+      <TfrxMemoView Name="Page" Left="306.14193" Top="0" Width="79.37013" Height="18.89765" ShowHint="False" Font.Charset="1" Font.Color="-16777208" Font.Height="-13" Font.Name="Arial" Font.Style="0" ParentFont="False" Text="[Page#]"/>
+    </TfrxPageFooter>
+    <TfrxHeader Name="Header1" Height="143.62214" Left="0" Top="18.89765" Width="718.1107">
+      <TfrxMemoView Name="Memo3" Left="291.02381" Top="30.23624" Width="120.94496" Height="22.67718" ShowHint="False" Font.Charset="1" Font.Color="-16777208" Font.Height="-21" Font.Name="Arial" Font.Style="1" HAlign="haCenter" ParentFont="False" Text="æ˜Žç»†æŠ¥è¡¨1"/>
+      <TfrxMemoView Name="FormatDateTime" Left="461.10266" Top="86.92919" Width="204.09462" Height="18.89765" ShowHint="False" Font.Charset="1" Font.Color="-16777208" Font.Height="-16" Font.Name="Arial" Font.Style="0" ParentFont="False" Text="[FormatDateTime('yyyy-MM-dd',now)]"/>
+      <TfrxMemoView Name="Memo8" Left="396.85065" Top="86.92919" Width="60.47248" Height="18.89765" ShowHint="False" Font.Charset="1" Font.Color="-16777208" Font.Height="-13" Font.Name="Arial" Font.Style="0" ParentFont="False" Text="æ‰“å°æ—¥æœŸ:"/>
+      <TfrxShapeView Name="Shape2" Left="11.33859" Top="113.3859" Width="668.97681" Height="30.23622047" ShowHint="False"/>
+      <TfrxMemoView Name="Memo1" Left="154.96073" Top="120.94496" Width="94.48825" Height="18.89765" ShowHint="False" Font.Charset="1" Font.Color="-16777208" Font.Height="-13" Font.Name="Arial" Font.Style="0" HAlign="haCenter" ParentFont="False" Text="è½¦å·"/>
+      <TfrxMemoView Name="Memo10" Left="472.44125" Top="120.94496" Width="60.47248" Height="18.89765" ShowHint="False" Font.Charset="1" Font.Color="-16777208" Font.Height="-13" Font.Name="Arial" Font.Style="0" HAlign="haCenter" ParentFont="False" Text="æ¯›é‡"/>
+      <TfrxMemoView Name="Memo11" Left="540.47279" Top="120.94496" Width="60.47248" Height="18.89765" ShowHint="False" Font.Charset="1" Font.Color="-16777208" Font.Height="-13" Font.Name="Arial" Font.Style="0" HAlign="haCenter" ParentFont="False" Text="çš®é‡"/>
+      <TfrxMemoView Name="Memo12" Left="608.50433" Top="120.94496" Width="60.47248" Height="18.89765" ShowHint="False" Font.Charset="1" Font.Color="-16777208" Font.Height="-13" Font.Name="Arial" Font.Style="0" HAlign="haCenter" ParentFont="False" Text="å‡€é‡"/>
+      <TfrxMemoView Name="Memo13" Left="37.7953" Top="120.94496" Width="68.03154" Height="18.89765" ShowHint="False" Font.Charset="1" Font.Color="-16777208" Font.Height="-13" Font.Name="Arial" Font.Style="0" HAlign="haCenter" ParentFont="False" Text="è¿‡ç£…æ—¶é—´"/>
+      <TfrxLineView Name="Line1" Left="151.1812" Top="113.3859" Width="0" Height="30.23622047" ShowHint="False" Diagonal="True"/>
+      <TfrxLineView Name="Line3" Left="253.22851" Top="113.3859" Width="0" Height="30.23622047" ShowHint="False" Diagonal="True"/>
+      <TfrxLineView Name="Line4" Left="347.71676" Top="113.3859" Width="0" Height="30.23622047" ShowHint="False" Diagonal="True"/>
+      <TfrxLineView Name="Line14" Left="468.66172" Top="113.3859" Width="0" Height="30.23622047" ShowHint="False" Diagonal="True"/>
+      <TfrxLineView Name="Line15" Left="536.69326" Top="113.3859" Width="0" Height="30.23622047" ShowHint="False" Diagonal="True"/>
+      <TfrxLineView Name="Line16" Left="604.7248" Top="113.3859" Width="0" Height="30.23622047" ShowHint="False" Diagonal="True"/>
+      <TfrxMemoView Name="StartTime" Left="75.5906" Top="71.81107" Width="143.62214" Height="18.89765" ShowHint="False" Font.Charset="1" Font.Color="-16777208" Font.Height="-13" Font.Name="Arial" Font.Style="0" ParentFont="False" Text="[StartTime]"/>
+      <TfrxMemoView Name="EndTime" Left="75.5906" Top="94.48825" Width="143.62214" Height="18.89765" ShowHint="False" Font.Charset="1" Font.Color="-16777208" Font.Height="-13" Font.Name="Arial" Font.Style="0" ParentFont="False" Text="[EndTime]"/>
+      <TfrxMemoView Name="Memo7" Left="351.49629" Top="120.94496" Width="113.3859" Height="18.89765" ShowHint="False" Font.Charset="1" Font.Color="-16777208" Font.Height="-13" Font.Name="Arial" Font.Style="0" HAlign="haCenter" ParentFont="False" Text="ä¾›è´§å•ä½"/>
+      <TfrxMemoView Name="Memo14" Left="257.00804" Top="120.94496" Width="86.92919" Height="18.89765" ShowHint="False" Font.Charset="1" Font.Color="-16777208" Font.Height="-13" Font.Name="Arial" Font.Style="0" HAlign="haCenter" ParentFont="False" Text="å“å"/>
+      <TfrxMemoView Name="PrintMan" Left="461.10266" Top="64.25201" Width="117.16543" Height="18.89765" ShowHint="False" Font.Charset="1" Font.Color="-16777208" Font.Height="-13" Font.Name="Arial" Font.Style="0" ParentFont="False" Text="[PrintMan]"/>
+      <TfrxMemoView Name="Memo17" Left="15.11812" Top="71.81107" Width="56.69295" Height="18.89765" ShowHint="False" Font.Charset="1" Font.Color="-16777208" Font.Height="-13" Font.Name="Arial" Font.Style="0" ParentFont="False" Text="èµ·å§‹æ—¶é—´"/>
+      <TfrxMemoView Name="Memo19" Left="15.11812" Top="94.48825" Width="56.69295" Height="18.89765" ShowHint="False" Font.Charset="1" Font.Color="-16777208" Font.Height="-13" Font.Name="Arial" Font.Style="0" ParentFont="False" Text="ç»“æŸæ—¶é—´"/>
+      <TfrxMemoView Name="Memo20" Left="408.18924" Top="64.25201" Width="49.13389" Height="18.89765" ShowHint="False" Font.Charset="1" Font.Color="-16777208" Font.Height="-13" Font.Name="Arial" Font.Style="0" ParentFont="False" Text="æ“ä½œäºº:"/>
+    </TfrxHeader>
+    <TfrxFooter Name="Footer1" Height="56.69295" Left="0" Top="238.11039" Width="718.1107">
+      <TfrxSysMemoView Name="SysMemo2" Left="476.22078" Top="7.55905999999993" Width="52.91338094" Height="18.89765" ShowHint="False" Font.Charset="1" Font.Color="-16777208" Font.Height="-16" Font.Name="Arial" Font.Style="0" HAlign="haCenter" ParentFont="False" Text="[SUM(&#60;å…¥åº“.&#34;æ¯›é‡&#34;&#62;,MasterData1)]"/>
+      <TfrxMemoView Name="Memo18" Left="22.67718" Top="7.55906000000004" Width="94.48825" Height="18.89765" ShowHint="False" Font.Charset="1" Font.Color="-16777208" Font.Height="-13" Font.Name="Arial" Font.Style="0" HAlign="haCenter" ParentFont="False" Text="åˆè®¡"/>
+      <TfrxSysMemoView Name="SysMemo1" Left="540.47279" Top="7.55905999999993" Width="60.47244094" Height="18.89765" ShowHint="False" Font.Charset="1" Font.Color="-16777208" Font.Height="-16" Font.Name="Arial" Font.Style="0" HAlign="haCenter" ParentFont="False" Text="[SUM(&#60;å…¥åº“.&#34;çš®é‡&#34;&#62;,MasterData1)]"/>
+      <TfrxSysMemoView Name="SysMemo3" Left="608.50433" Top="7.55905999999993" Width="68.03154" Height="18.89765" ShowHint="False" Font.Charset="1" Font.Color="-16777208" Font.Height="-16" Font.Name="Arial" Font.Style="0" HAlign="haCenter" ParentFont="False" Text="[SUM(&#60;å…¥åº“.&#34;å‡€é‡&#34;&#62;,MasterData1)]"/>
+      <TfrxSysMemoView Name="SysMemo4" Left="151.1812" Top="7.55905999999993" Width="98.26778" Height="18.89765" ShowHint="False" Font.Charset="1" Font.Color="-16777208" Font.Height="-13" Font.Name="Arial" Font.Style="0" HAlign="haCenter" ParentFont="False" Text="[COUNT(MasterData1)]"/>
+      <TfrxLineView Name="Line9" Left="151.1812" Top="0" Width="0" Height="30.23622047" ShowHint="False" Diagonal="True"/>
+      <TfrxLineView Name="Line10" Left="253.22851" Top="0" Width="0" Height="30.23622047" ShowHint="False" Diagonal="True"/>
+      <TfrxLineView Name="Line11" Left="468.66172" Top="0" Width="0" Height="30.23622047" ShowHint="False" Diagonal="True"/>
+      <TfrxLineView Name="Line12" Left="536.69326" Top="0" Width="0" Height="30.23622047" ShowHint="False" Diagonal="True"/>
+      <TfrxLineView Name="Line21" Left="604.7248" Top="0" Width="0" Height="30.23622047" ShowHint="False" Diagonal="True"/>
+      <TfrxShapeView Name="Shape3" Left="11.33859" Top="0" Width="668.97681" Height="30.23622047" ShowHint="False"/>
+    </TfrxFooter>
+  </TfrxReportPage>
+</TfrxReport>

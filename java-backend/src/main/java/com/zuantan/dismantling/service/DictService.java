@@ -4,6 +4,7 @@ import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.zuantan.dismantling.config.JdySourceResolver;
 import com.zuantan.dismantling.dto.DictItemVO;
 import com.zuantan.dismantling.dto.DictTypeVO;
 import com.zuantan.dismantling.entity.JdyForm;
@@ -22,6 +23,7 @@ import com.zuantan.dismantling.util.JdyBusinessForms;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -91,6 +93,9 @@ public class DictService {
         BUSINESS_PROCESS_ENTRY_IDS = Collections.unmodifiableSet(business);
     }
 
+    /** 报废车入库 / 拆解 / 综合拆解共用的司磅员 user 控件 */
+    private static final String WEIGHMASTER_WIDGET = "_widget_1714281773371";
+
     private final SysDictTypeMapper dictTypeMapper;
     private final SysDictItemMapper dictItemMapper;
     private final JdyFormMapper jdyFormMapper;
@@ -98,6 +103,8 @@ public class DictService {
     private final JdyPricingFormMapper jdyPricingFormMapper;
     private final JdyPricingFormDataMapper jdyPricingFormDataMapper;
     private final JdyApiService jdyApiService;
+    private final JdySourceResolver sourceResolver;
+    private final JdbcTemplate jdbcTemplate;
 
     @Value("${jiandaoyun.pricing-app-id:67ff16f5714711e0b87f173b}")
     private String pricingAppId;
@@ -108,7 +115,9 @@ public class DictService {
                        JdyFormDataMapper jdyFormDataMapper,
                        JdyPricingFormMapper jdyPricingFormMapper,
                        JdyPricingFormDataMapper jdyPricingFormDataMapper,
-                       JdyApiService jdyApiService) {
+                       JdyApiService jdyApiService,
+                       JdySourceResolver sourceResolver,
+                       JdbcTemplate jdbcTemplate) {
         this.dictTypeMapper = dictTypeMapper;
         this.dictItemMapper = dictItemMapper;
         this.jdyFormMapper = jdyFormMapper;
@@ -116,6 +125,8 @@ public class DictService {
         this.jdyPricingFormMapper = jdyPricingFormMapper;
         this.jdyPricingFormDataMapper = jdyPricingFormDataMapper;
         this.jdyApiService = jdyApiService;
+        this.sourceResolver = sourceResolver;
+        this.jdbcTemplate = jdbcTemplate;
     }
 
     public List<DictTypeVO> listTypes() {
@@ -139,11 +150,21 @@ public class DictService {
         if (!StringUtils.hasText(typeCode)) {
             return Collections.emptyList();
         }
-        if ("payee-info".equals(typeCode.trim())) {
+        String code = typeCode.trim();
+        if ("payee-info".equals(code)) {
             collapseDuplicatePayees();
         }
+        // 司磅员在简道云是 user 字段，常无独立「生产人员」表；首次读取时从业务镜像回填
+        if ("staff".equals(code)) {
+            Long staffCount = dictItemMapper.selectCount(new LambdaQueryWrapper<SysDictItem>()
+                    .eq(SysDictItem::getTypeCode, "staff")
+                    .eq(SysDictItem::getStatus, 1));
+            if (staffCount == null || staffCount == 0L) {
+                seedStaffFromBusinessMirror();
+            }
+        }
         LambdaQueryWrapper<SysDictItem> q = new LambdaQueryWrapper<SysDictItem>()
-                .eq(SysDictItem::getTypeCode, typeCode.trim())
+                .eq(SysDictItem::getTypeCode, code)
                 .eq(SysDictItem::getStatus, 1)
                 .orderByAsc(SysDictItem::getSortOrder)
                 .orderByAsc(SysDictItem::getId);
@@ -159,6 +180,105 @@ public class DictService {
             result.add(toItemVO(row));
         }
         return result;
+    }
+
+    /**
+     * 本系统手动停用字典项。带 _manualDelete 标记后，简道云同步不会再把同一条恢复为启用。
+     */
+    public Map<String, Object> deactivateItems(List<Long> ids) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        if (ids == null || ids.isEmpty()) {
+            result.put("removed", 0);
+            return result;
+        }
+        List<Long> unique = new ArrayList<>(new LinkedHashSet<>(ids));
+        List<SysDictItem> rows = dictItemMapper.selectBatchIds(unique);
+        LocalDateTime now = LocalDateTime.now();
+        int removed = 0;
+        int skipped = 0;
+        for (SysDictItem row : rows) {
+            if (row.getStatus() != null && row.getStatus() == 0 && isManualDeleted(row)) {
+                skipped++;
+                continue;
+            }
+            JSONObject extra = parseRaw(row.getExtraJson());
+            extra.put("_manualDelete", true);
+            extra.put("_manualDeleteAt", now.toString());
+            row.setExtraJson(extra.toJSONString());
+            row.setStatus(0);
+            row.setUpdatedAt(now);
+            dictItemMapper.updateById(row);
+            removed++;
+        }
+        result.put("removed", removed);
+        result.put("skipped", skipped);
+        result.put("missing", Math.max(0, unique.size() - rows.size()));
+        return result;
+    }
+
+    /** 本地新增基础资料字典项（sourceApp=local）。 */
+    public DictItemVO createLocalItem(String typeCode, String itemLabel, String itemValue, String extraJson) {
+        if (!StringUtils.hasText(typeCode)) {
+            throw new RuntimeException("字典类型不能为空");
+        }
+        String code = typeCode.trim();
+        String label = StringUtils.hasText(itemLabel) ? itemLabel.trim() : null;
+        String value = StringUtils.hasText(itemValue) ? itemValue.trim() : label;
+        if (!StringUtils.hasText(label) || !StringUtils.hasText(value)) {
+            throw new RuntimeException("名称不能为空");
+        }
+        SysDictType type = dictTypeMapper.selectOne(new LambdaQueryWrapper<SysDictType>()
+                .eq(SysDictType::getCode, code).last("LIMIT 1"));
+        if (type == null) {
+            ensureType(code, code, null, "local", "本系统维护", 900);
+        }
+        SysDictItem dup = dictItemMapper.selectOne(new LambdaQueryWrapper<SysDictItem>()
+                .eq(SysDictItem::getTypeCode, code)
+                .eq(SysDictItem::getItemValue, value)
+                .eq(SysDictItem::getSourceApp, "local")
+                .eq(SysDictItem::getStatus, 1)
+                .last("LIMIT 1"));
+        if (dup != null) {
+            throw new RuntimeException("已存在同名资料：" + label);
+        }
+        LocalDateTime now = LocalDateTime.now();
+        SysDictItem item = new SysDictItem();
+        item.setTypeCode(code);
+        item.setItemValue(value);
+        item.setItemLabel(label);
+        item.setSortOrder(0);
+        item.setStatus(1);
+        item.setSourceApp("local");
+        item.setExtraJson(StringUtils.hasText(extraJson) ? extraJson : null);
+        item.setCreatedAt(now);
+        item.setUpdatedAt(now);
+        dictItemMapper.insert(item);
+        return toItemVO(item);
+    }
+
+    /** 本地更新字典项显示名/值/扩展字段。 */
+    public DictItemVO updateLocalItem(Long id, String itemLabel, String itemValue, String extraJson) {
+        if (id == null) {
+            throw new RuntimeException("字典项 id 不能为空");
+        }
+        SysDictItem existing = dictItemMapper.selectById(id);
+        if (existing == null || (existing.getStatus() != null && existing.getStatus() == 0)) {
+            throw new RuntimeException("字典项不存在或已删除");
+        }
+        if (StringUtils.hasText(itemLabel)) {
+            existing.setItemLabel(itemLabel.trim());
+        }
+        if (StringUtils.hasText(itemValue)) {
+            existing.setItemValue(itemValue.trim());
+        } else if (StringUtils.hasText(itemLabel)) {
+            existing.setItemValue(itemLabel.trim());
+        }
+        if (extraJson != null) {
+            existing.setExtraJson(extraJson);
+        }
+        existing.setUpdatedAt(LocalDateTime.now());
+        dictItemMapper.updateById(existing);
+        return toItemVO(existing);
     }
 
     /**
@@ -196,6 +316,12 @@ public class DictService {
                         target.typeCode, target.entryId, ex.getMessage());
             }
         }
+        // 简道云「司磅员」多为成员字段，往往没有独立生产人员表：用业务镜像姓名补齐 staff
+        int staffSeeded = seedStaffFromBusinessMirror();
+        if (staffSeeded > 0) {
+            byType.merge("staff", staffSeeded, Integer::sum);
+            masterUpserted += staffSeeded;
+        }
         int stalePayees = cleanupStalePayeeRows() + collapseDuplicatePayees();
         if (masterUpserted == 0 && !errors.isEmpty()) {
             throw new RuntimeException("简道云基础资料同步失败：" + String.join("；", errors));
@@ -209,6 +335,7 @@ public class DictService {
         result.put("masterFormCount", targets.size());
         result.put("remoteSynced", remoteSynced);
         result.put("masterUpserted", masterUpserted);
+        result.put("staffSeededFromMirror", staffSeeded);
         result.put("enumUpserted", 0);
         result.put("removed", removed);
         result.put("byType", byType);
@@ -234,6 +361,58 @@ public class DictService {
             discoverStaffInApp(pricingApp, "pricing", sortBase, seen, found);
         }
         return found;
+    }
+
+    /**
+     * 简道云报废车入库 / 拆解的「司磅员」是 user 成员字段，通常没有独立「生产人员」基础表。
+     * 从本地业务镜像抽取去重姓名写入 staff，供报废车入库等页的 DictSelect 使用。
+     *
+     * @return 新写入条数
+     */
+    int seedStaffFromBusinessMirror() {
+        ensureType("staff", "生产人员", null, "jdy",
+                "自报废车入库等业务表司磅员字段回填", 6);
+        List<String> entryIds = new ArrayList<>();
+        for (String bizKey : Arrays.asList("scrapped-vehicle", "disassembly", "comprehensive-disassembly")) {
+            String entryId = JdyBusinessForms.entryIdOf(bizKey);
+            if (StringUtils.hasText(entryId)) {
+                entryIds.add(entryId);
+            }
+        }
+        if (entryIds.isEmpty()) {
+            return 0;
+        }
+        String placeholders = String.join(",", Collections.nCopies(entryIds.size(), "?"));
+        String jsonPath = "$." + WEIGHMASTER_WIDGET + ".name";
+        String sql = "SELECT DISTINCT JSON_UNQUOTE(JSON_EXTRACT(raw_data, '" + jsonPath + "')) AS n "
+                + "FROM jdy_form_data WHERE entry_id IN (" + placeholders + ") "
+                + "AND JSON_EXTRACT(raw_data, '" + jsonPath + "') IS NOT NULL "
+                + "AND JSON_UNQUOTE(JSON_EXTRACT(raw_data, '" + jsonPath + "')) <> '' "
+                + "AND JSON_UNQUOTE(JSON_EXTRACT(raw_data, '" + jsonPath + "')) <> 'null'";
+        List<String> names;
+        try {
+            names = jdbcTemplate.query(sql, (rs, rowNum) -> rs.getString("n"), entryIds.toArray());
+        } catch (Exception e) {
+            log.warn("从业务镜像提取司磅员失败: {}", e.getMessage());
+            return 0;
+        }
+        int upserted = 0;
+        int sort = 0;
+        String extra = "{\"roleType\":\"司磅员\",\"_from\":\"business-mirror\"}";
+        for (String name : names) {
+            if (!StringUtils.hasText(name)) {
+                continue;
+            }
+            String trimmed = name.trim();
+            if (upsertItem("staff", trimmed, trimmed, sort++, null, "receipt",
+                    "mirror:weighmaster:" + trimmed, extra)) {
+                upserted++;
+            }
+        }
+        if (upserted > 0) {
+            log.info("已从业务镜像回填生产人员(司磅员) {} 条", upserted);
+        }
+        return upserted;
     }
 
     private void discoverStaffInApp(String appId, String sourceApp, int sortBase,
@@ -378,7 +557,10 @@ public class DictService {
             Map<String, String> labelToWidget = buildLabelToWidgetFromSchema(form.widgetSchema);
             List<String> primaryLabels = resolvePrimaryLabels(form.widgetSchema, typeName);
             int n = 0;
-            n += syncFormRowsFromReceipt(typeCode, form.entryId, labelToWidget, primaryLabels);
+            // 议价实例只从议价镜像取基础资料，避免把收车数据灌进议价字典
+            if (!sourceResolver.isPricing()) {
+                n += syncFormRowsFromReceipt(typeCode, form.entryId, labelToWidget, primaryLabels);
+            }
             n += syncFormRowsFromPricing(typeCode, form.entryId, labelToWidget, primaryLabels);
             byType.put(typeCode, n);
             masterUpserted += n;
@@ -1099,6 +1281,10 @@ public class DictService {
             dictItemMapper.insert(item);
             return true;
         }
+        // 本系统已手动删除的行：简道云同步不再恢复，避免「删了又回来」
+        if (existing.getStatus() != null && existing.getStatus() == 0 && isManualDeleted(existing)) {
+            return false;
+        }
         existing.setItemValue(value);
         existing.setItemLabel(label);
         existing.setSortOrder(sortOrder);
@@ -1106,11 +1292,28 @@ public class DictService {
         existing.setAppId(appId);
         existing.setJdyDataId(jdyDataId);
         if (StringUtils.hasText(extraJson)) {
-            existing.setExtraJson(extraJson);
+            JSONObject merged = parseRaw(existing.getExtraJson());
+            JSONObject incoming = parseRaw(extraJson);
+            merged.putAll(incoming);
+            merged.remove("_manualDelete");
+            merged.remove("_manualDeleteAt");
+            existing.setExtraJson(merged.isEmpty() ? null : merged.toJSONString());
         }
         existing.setUpdatedAt(now);
         dictItemMapper.updateById(existing);
         return true;
+    }
+
+    private boolean isManualDeleted(SysDictItem item) {
+        if (item == null) {
+            return false;
+        }
+        JSONObject extra = parseRaw(item.getExtraJson());
+        Object flag = extra.get("_manualDelete");
+        if (flag instanceof Boolean) {
+            return (Boolean) flag;
+        }
+        return "true".equalsIgnoreCase(String.valueOf(flag));
     }
 
     private String accountTail(String value, String ignoredLabel) {

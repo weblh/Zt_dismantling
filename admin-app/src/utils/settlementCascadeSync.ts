@@ -3,23 +3,32 @@ import { appendBizDataLog } from '@/api/bizRecordMeta';
 import { bizRecordKey } from '@/components/BizFormMetaFooter';
 import { getStoredUser } from '@/config/apps';
 import {
+  flushBizLocalServerSync,
   formatBizDateTime,
   getLocalBizRows,
   upsertLocalBizRow,
 } from '@/utils/localBizStore';
+import { calcSettlementTotalPrice } from '@/utils/settlementTotalPrice';
+import { normalizeTernaryBatteryMark } from '@/utils/ternaryBatteryMark';
 
 export type SettlementCascadeSource = 'weighing-inspection' | 'receipt' | 'supplier';
 
-/** 允许同步到结账的主数据字段（不含金额/扣款） */
+/** 允许同步到结账的主数据字段（不含划价金额/扣款项） */
 export const SETTLEMENT_MASTER_FIELDS = [
   'supplier',
+  'salesperson',
   'plateNumber',
   'weighDate',
   'returnDate',
   'tonnage',
+  'iron',
+  'aluminum',
+  'ternary',
+  'battery',
   'vehicleType',
   'vehicleModel',
   'returnLocation',
+  'remark',
 ] as const;
 
 export type SettlementMasterField = (typeof SETTLEMENT_MASTER_FIELDS)[number];
@@ -32,12 +41,20 @@ export interface SettlementRow {
   code?: string;
   plateNumber?: string;
   supplier?: string;
+  salesperson?: string;
   weighDate?: string;
   returnDate?: string;
   tonnage?: number | string;
+  iron?: number | string;
+  aluminum?: number | string;
+  ternary?: number | string;
+  battery?: number | string;
   vehicleType?: string;
   vehicleModel?: string;
   returnLocation?: string;
+  remark?: string;
+  unitPrice?: number | string | null;
+  totalPrice?: number | string | null;
   updateTime?: string;
   [key: string]: unknown;
 }
@@ -60,14 +77,23 @@ export interface SettlementCascadePreview {
 
 const FIELD_LABELS: Record<SettlementMasterField, string> = {
   supplier: '供应商',
+  salesperson: '业务员',
   plateNumber: '车牌号',
   weighDate: '过磅日期',
   returnDate: '回车日期',
   tonnage: '吨位',
+  iron: '铁',
+  aluminum: '铝',
+  ternary: '三元',
+  battery: '电瓶',
   vehicleType: '车辆类型',
   vehicleModel: '车辆型号',
   returnLocation: '回车地',
+  remark: '备注',
 };
+
+const NUMERIC_MASTER_FIELDS = new Set<SettlementMasterField>(['tonnage', 'iron', 'aluminum']);
+const MARK_MASTER_FIELDS = new Set<SettlementMasterField>(['ternary', 'battery']);
 
 function norm(v: unknown): string {
   if (v == null) return '';
@@ -80,12 +106,18 @@ function hasValue(v: unknown): boolean {
   return String(v).trim() !== '';
 }
 
-function displayValue(v: unknown): string {
+function displayValue(v: unknown, field?: SettlementMasterField): string {
   if (v == null || v === '') return '（空）';
+  if (field && MARK_MASTER_FIELDS.has(field)) {
+    return normalizeTernaryBatteryMark(v) || String(v);
+  }
   return String(v);
 }
 
-function valuesEqual(a: unknown, b: unknown): boolean {
+function valuesEqual(a: unknown, b: unknown, field?: SettlementMasterField): boolean {
+  if (field && MARK_MASTER_FIELDS.has(field)) {
+    return normalizeTernaryBatteryMark(a) === normalizeTernaryBatteryMark(b);
+  }
   if (typeof a === 'number' || typeof b === 'number') {
     const na = Number(a);
     const nb = Number(b);
@@ -99,9 +131,18 @@ function pickDefinedPatch(patch: SettlementMasterPatch): SettlementMasterPatch {
   const next: SettlementMasterPatch = {};
   for (const key of SETTLEMENT_MASTER_FIELDS) {
     const val = patch[key];
-    if (hasValue(val)) {
-      next[key] = typeof val === 'number' ? val : String(val).trim();
+    if (!hasValue(val)) continue;
+    if (MARK_MASTER_FIELDS.has(key)) {
+      const mark = normalizeTernaryBatteryMark(val);
+      if (mark) next[key] = mark;
+      continue;
     }
+    if (NUMERIC_MASTER_FIELDS.has(key)) {
+      const n = Number(val);
+      if (Number.isFinite(n)) next[key] = n;
+      continue;
+    }
+    next[key] = String(val).trim();
   }
   return next;
 }
@@ -113,13 +154,19 @@ export function buildSettlementMasterPatch(
   if (sourceType === 'weighing-inspection') {
     return pickDefinedPatch({
       supplier: source.supplier as string,
+      salesperson: source.salesperson as string,
       plateNumber: source.plateNumber as string,
       weighDate: source.weighDate as string,
       returnDate: source.returnDate as string,
       tonnage: source.tonnage as number,
+      iron: source.iron as number,
+      aluminum: source.aluminum as number,
+      ternary: normalizeTernaryBatteryMark(source.ternary),
+      battery: normalizeTernaryBatteryMark(source.battery),
       vehicleType: source.vehicleType as string,
       vehicleModel: source.vehicleModel as string,
       returnLocation: source.returnLocation as string,
+      remark: source.remark as string,
     });
   }
   if (sourceType === 'receipt') {
@@ -128,7 +175,7 @@ export function buildSettlementMasterPatch(
       supplier: source.supplierName as string,
       plateNumber: (source.plateNo ?? source.plateNumber) as string,
       returnLocation: source.returnLocation as string,
-      weighDate: datetime || undefined,
+      // 收货只同步回车日期；过磅日期以过磅查验为准，避免被收货日覆盖导致差一天
       returnDate: datetime || undefined,
     });
   }
@@ -164,7 +211,8 @@ export async function findSettlementMatches(
   try {
     const res = await getJdyBusinessData('settlement', {
       pageNo: 1,
-      pageSize: 500,
+      // 后端单页上限 100；级联匹配再靠 keyword + 本地合并兜底
+      pageSize: 100,
       keyword: keyword || undefined,
     });
     remote = (res.data?.records || []) as unknown as SettlementRow[];
@@ -214,12 +262,12 @@ export function previewSettlementCascade(
       if (!(field in clean)) continue;
       const to = clean[field];
       const from = row[field];
-      if (valuesEqual(from, to)) continue;
+      if (valuesEqual(from, to, field)) continue;
       changes.push({
         field,
         label: FIELD_LABELS[field],
-        from: displayValue(from),
-        to: displayValue(to),
+        from: displayValue(from, field),
+        to: displayValue(to, field),
       });
     }
     if (!changes.length) continue;
@@ -246,15 +294,17 @@ export async function applySettlementCascade(
   const operator = getStoredUser().nickname || getStoredUser().username || '系统';
   const now = formatBizDateTime();
   let updated = 0;
+  const savedRows: SettlementRow[] = [];
 
   for (const item of previews) {
     const next: SettlementRow = {
       ...item.row,
       ...clean,
-      // patch 允许 number；行内主数据字段统一落成字符串（吨位除外）
       plateNumber:
         clean.plateNumber != null ? String(clean.plateNumber) : item.row.plateNumber,
       supplier: clean.supplier != null ? String(clean.supplier) : item.row.supplier,
+      salesperson:
+        clean.salesperson != null ? String(clean.salesperson) : item.row.salesperson,
       weighDate: clean.weighDate != null ? String(clean.weighDate) : item.row.weighDate,
       returnDate: clean.returnDate != null ? String(clean.returnDate) : item.row.returnDate,
       vehicleType:
@@ -263,13 +313,24 @@ export async function applySettlementCascade(
         clean.vehicleModel != null ? String(clean.vehicleModel) : item.row.vehicleModel,
       returnLocation:
         clean.returnLocation != null ? String(clean.returnLocation) : item.row.returnLocation,
+      remark: clean.remark != null ? String(clean.remark) : item.row.remark,
       tonnage: clean.tonnage != null ? clean.tonnage : item.row.tonnage,
+      iron: clean.iron != null ? clean.iron : item.row.iron,
+      aluminum: clean.aluminum != null ? clean.aluminum : item.row.aluminum,
+      ternary: clean.ternary != null ? clean.ternary : item.row.ternary,
+      battery: clean.battery != null ? clean.battery : item.row.battery,
       updateTime: now,
     };
-    upsertLocalBizRow<SettlementRow>('settlement', next);
+    // 吨位变了则按现有单价/扣除重算总价；未划价（单价空）保持总价为空，勿把 null 当成 0
+    if (clean.tonnage != null) {
+      const unitEmpty = next.unitPrice == null || next.unitPrice === '';
+      next.totalPrice = unitEmpty ? null : calcSettlementTotalPrice(next);
+    }
+    const saved = upsertLocalBizRow<SettlementRow>('settlement', next);
+    savedRows.push(saved);
     updated += 1;
 
-    const recordKey = bizRecordKey(next);
+    const recordKey = bizRecordKey(saved);
     if (!recordKey) continue;
     const summary = item.changes
       .map((c) => `${c.label}: ${c.from} → ${c.to}`)
@@ -283,6 +344,9 @@ export async function applySettlementCascade(
     } catch {
       // 日志失败不阻断
     }
+  }
+  if (savedRows.length) {
+    await flushBizLocalServerSync('settlement', savedRows);
   }
   return updated;
 }

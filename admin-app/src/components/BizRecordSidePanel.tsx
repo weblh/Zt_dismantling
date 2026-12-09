@@ -119,8 +119,9 @@ export default function BizRecordSidePanel({
             ) : (
               <div style={{ maxHeight: typeof height === 'number' ? height - 80 : 340, overflow: 'auto' }}>
                 <Timeline
-                  items={logs.map((item) => ({
-                    children: (
+                  items={logs.map((item, idx) => ({
+                    key: String(item.id ?? `log-${idx}`),
+                    content: (
                       <div>
                         <div style={{ fontWeight: 500 }}>
                           {item.operatorName || '-'} · {item.action || '变更'}
@@ -148,8 +149,9 @@ export default function BizRecordSidePanel({
                     <Empty description="暂无评论" image={Empty.PRESENTED_IMAGE_SIMPLE} />
                   ) : (
                     <Timeline
-                      items={comments.map((c) => ({
-                        children: (
+                      items={comments.map((c, idx) => ({
+                        key: String(c.id ?? `cmt-${idx}`),
+                        content: (
                           <div>
                             <div style={{ fontWeight: 500, fontSize: 13 }}>
                               {c.authorName || '-'} · {c.createdAt || ''}

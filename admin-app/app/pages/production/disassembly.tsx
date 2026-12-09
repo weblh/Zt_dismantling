@@ -16,7 +16,7 @@ import type { ExcelColumn } from '@/utils/excelIo';
 import {
   formatBizDateTime,
 } from '@/utils/localBizStore';
-import { filesToDataUrls } from '@/utils/fileDataUrl';
+import { collectUploadImages } from '@/utils/h5Upload';
 import H5ListCard from '@app/components/H5ListCard';
 import H5ListToolbar from '@app/components/H5ListToolbar';
 import H5Fab from '@app/components/H5Fab';
@@ -30,6 +30,7 @@ import {
 import { h5OpenForm } from '@app/utils/h5Nav';
 
 const BIZ_KEY = 'disassembly';
+const DEFAULT_SORT = { key: 'disassemblyDate', order: 'descend' as const };
 
 const EXPORT_COLS: ExcelColumn[] = [
   { key: 'entryCode', title: '入场编号' },
@@ -130,6 +131,8 @@ export default function H5DisassemblyPage() {
     bizKey: BIZ_KEY,
     mapRow,
     syncFn: syncJdyDisassembly,
+    overwriteLocalOnSync: true,
+    defaultSort: DEFAULT_SORT,
   });
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [fileList, setFileList] = useState<UploadFile[]>([]);
@@ -138,17 +141,7 @@ export default function H5DisassemblyPage() {
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
 
-  const collectImages = async (): Promise<string[]> => {
-    const existing = fileList
-      .map((f) => f.url || f.thumbUrl || '')
-      .filter((u) => isDataOrHttp(u));
-    const fresh = fileList
-      .map((f) => f.originFileObj as File | undefined)
-      .filter((f): f is File => !!f && typeof f.size === 'number');
-    if (!fresh.length) return existing;
-    const urls = await filesToDataUrls(fresh, 9);
-    return [...existing.filter((u) => !urls.includes(u)), ...urls].slice(0, 9);
-  };
+  const collectImages = async (): Promise<string[]> => collectUploadImages(fileList, 9);
 
   const moreItems = buildH5BizMoreItems({
     syncing: list.syncing,
@@ -190,7 +183,7 @@ export default function H5DisassemblyPage() {
 
   return (
     <div className="h5-page h5-page--with-fab">
-      <div className="h5-tip">拆解。手机可查、可同步、可建单编辑；明细可回电脑端补全。</div>
+      <div className="h5-tip">拆解与电脑端共用同一数据。手机可查、可建单；「同步」拉取简道云并覆盖本端对已同步行的编辑（本端新建保留）。</div>
       <H5ListToolbar
         placeholder="搜索编号 / 型号 / 拆解人员"
         searchValue={list.searchValue}
@@ -271,11 +264,32 @@ export default function H5DisassemblyPage() {
                   </span>
                   <div className="h5-card-actions">
                     <Button
+                      ghost
+                      size="middle"
+                      className="h5-card-action"
+                      onClick={() =>
+                        h5OpenForm(navigate, '/production/disassembly', {
+                          id: item.id,
+                          title: '查看拆解',
+                          mode: 'view',
+                          record: item as unknown as Record<string, unknown>,
+                        })
+                      }
+                    >
+                      查看
+                    </Button>
+                    <Button
                       type="primary"
                       ghost
                       size="middle"
                       className="h5-card-action"
-                      onClick={() => h5OpenForm(navigate, '/production/disassembly', { id: item.id, title: '编辑拆解' })}
+                      onClick={() =>
+                        h5OpenForm(navigate, '/production/disassembly', {
+                          id: item.id,
+                          title: '编辑拆解',
+                          record: item as unknown as Record<string, unknown>,
+                        })
+                      }
                     >
                       编辑
                     </Button>

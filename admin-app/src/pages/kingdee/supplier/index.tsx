@@ -170,8 +170,11 @@ export default function KingdeeSupplierPage() {
     columns,
     components: tableComponents,
     scrollX,
+    sticky,
     resetColumnSettings,
-  } = useListTableConfig<SupplierDetailVO>({
+    columnVisibilityButton,
+    applyHeaderSort,
+    } = useListTableConfig<SupplierDetailVO>({
     pageKey: PAGE_LIST_KEY,
     defaultColumns,
     minScrollX: 1600,
@@ -220,13 +223,15 @@ export default function KingdeeSupplierPage() {
       </Card>
 
       <Card>
-        <Table
+        {columnVisibilityButton}
+          <Table
           rowKey={(record) => `${record.fnumber || ''}-${record.fname || ''}-${record.fuseOrgName || ''}`}
           columns={columns}
           components={tableComponents}
-          dataSource={items}
+          dataSource={applyHeaderSort(items)}
           loading={loading}
           scroll={{ x: scrollX }}
+          sticky={sticky}
           pagination={withMobilePagination(isMobile, {
             current: pageNo,
             pageSize,

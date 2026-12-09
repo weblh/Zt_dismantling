@@ -1,0 +1,62 @@
+# 生产议价实例外部配置（与 JAR 内 application-bargain.yml 合并）
+# 启动：
+#   java -jar dismantling-bargain-backend-1.0.0.jar --spring.config.additional-location=./application-bargain.yml
+# 议价专用包已内置 bargain profile，并在启动前强制校验数据源必须是 dismantling_platform_yj
+# 密码/密钥请用环境变量或本机 env.bat 注入，勿提交真实生产口令
+
+spring:
+  datasource:
+    url: jdbc:mysql://${BARGAIN_DB_HOST:localhost}:${BARGAIN_DB_PORT:3306}/dismantling_platform_yj?useUnicode=true&characterEncoding=utf-8&useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
+    username: ${BARGAIN_DB_USERNAME:dismantling_yj_user}
+    password: ${BARGAIN_DB_PASSWORD}
+    hikari:
+      max-lifetime: 1800000
+      keepalive-time: 300000
+      connection-timeout: 30000
+  sql:
+    init:
+      mode: never
+
+server:
+  port: ${BARGAIN_SERVER_PORT:8085}
+  servlet:
+    context-path: /bargain
+
+logging:
+  file:
+    name: logs/bargain-backend.log
+    max-size: 10MB
+    max-history: 7
+
+jwt:
+  secret: ${BARGAIN_JWT_SECRET}
+  expiration: 86400000
+
+dingtalk:
+  stream:
+    auto-start: false
+  approval:
+    scheduled:
+      enabled: false
+  login:
+    redirect-uri: ${BARGAIN_DINGTALK_LOGIN_REDIRECT:https://hxgc.cc/bargain-web/login}
+    frontend-callback: ${BARGAIN_DINGTALK_LOGIN_REDIRECT:https://hxgc.cc/bargain-web/login}
+
+jiandaoyun:
+  app-id: ${JDY_PRICING_APP_ID:67ff16f5714711e0b87f173b}
+  pricing-app-id: ${JDY_PRICING_APP_ID:67ff16f5714711e0b87f173b}
+  primary-source: pricing
+  scheduled:
+    enabled: false
+
+platform:
+  upload-dir: ${BARGAIN_UPLOAD_DIR:./data/uploads-bargain}
+  default-app-name: 汽车拆解-议价
+
+hub:
+  dashboard:
+    enabled: false
+
+dashboard:
+  pricing-mirror:
+    enabled: false

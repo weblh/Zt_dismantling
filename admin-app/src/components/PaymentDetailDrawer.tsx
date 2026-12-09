@@ -9,39 +9,47 @@ import {
   Space,
   Tag,
   Image,
-  message,
   Spin,
   Table,
   Row,
   Col,
 } from 'antd';
-import { PrinterOutlined, PartitionOutlined } from '@ant-design/icons';
+import type { UploadFile } from 'antd';
+import { PrinterOutlined, PartitionOutlined, UploadOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
+import { appMessage as message } from '@/components/AntdAppBridge';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { getStoredUser } from '@/config/apps';
 import {
   addPaymentComment,
   approvePaymentApplication,
+  completePaymentAfterPaid,
   getPaymentComments,
   getPaymentDataLogs,
+  getPaymentOaDetail,
   getPaymentTimeline,
   rejectPaymentApplication,
+  savePaymentAttachments,
   type DataLogItem,
   type ProcessTimelineItem,
   type RecordComment,
 } from '@/api/paymentApplication';
+import DingTalkOaDetailPanel from '@/components/DingTalkOaDetailPanel';
 import PaymentProcessAnalysisModal from '@/components/PaymentProcessAnalysisModal';
+import QrPhotoUpload from '@/components/QrPhotoUpload';
 import { printPaymentApplication } from '@/utils/printPaymentApplication';
 import { matchesUserName } from '@/pages/workbench/mapFlowItem';
 import { isProcessingStatus } from '@/pages/workbench/types';
+import { collectUploadImages, urlsToUploadFileList } from '@/utils/h5Upload';
 
 function resolveLocalImage(url?: string): string {
   if (!url) return '';
   if (/^(https?:|data:|blob:)/i.test(url)) return url;
-  const base = (import.meta.env.BASE_URL || '/').replace(/\/$/, '');
+  // /images/** 由站点根 nginx→后端提供，勿拼 Vite BASE（议价 /bargain-web 会 404）
   if (url.startsWith('/images/')) {
-    return `${base}${url}`;
+    return url;
   }
+  const base = (import.meta.env.BASE_URL || '/').replace(/\/$/, '');
   return url.startsWith('/') ? `${base}${url}` : url;
 }
 
@@ -93,6 +101,29 @@ function FieldBlock({ label, children }: { label: string; children: ReactNode })
       <div style={{ color: '#262626', fontSize: 14, minHeight: 22 }}>{children}</div>
     </div>
   );
+}
+
+function toUrlList(v?: string[] | string): string[] {
+  if (v == null || v === '') return [];
+  if (Array.isArray(v)) return v.map(String).map((s) => s.trim()).filter(Boolean);
+  const s = String(v).trim();
+  return s ? [s] : [];
+}
+
+/** 财务审核 / 上传回执节点才允许改图片与付款回执单 */
+function isFinanceUploadNode(node?: string) {
+  const n = String(node || '');
+  return /财务审核|上传回执/.test(n);
+}
+
+/** 财务已付却卡在高管节点（误入主链） */
+function isPaidStuckNode(node?: string) {
+  const n = String(node || '');
+  return /财务总监|副总经理|总经理|共成总经理|上传回执/.test(n);
+}
+
+function hasReceiptValue(v?: string[] | string) {
+  return toUrlList(v).length > 0;
 }
 
 export interface PaymentDetailLine {
@@ -188,6 +219,20 @@ const detailColumns: ColumnsType<PaymentDetailLine> = [
   { title: '业务员', dataIndex: 'salesman', width: 80 },
   { title: '回车地', dataIndex: 'returnLocation', width: 80 },
   { title: '吨位', dataIndex: 'tonnage', width: 70 },
+  { title: '铁', dataIndex: 'iron', width: 70 },
+  { title: '铝', dataIndex: 'aluminum', width: 70 },
+  { title: '三元', dataIndex: 'ternary', width: 70 },
+  { title: '电瓶', dataIndex: 'battery', width: 70 },
+  { title: '公斤差', dataIndex: 'kgDiff', width: 80 },
+  { title: '扣净重', dataIndex: 'deductNetWeight', width: 80 },
+  { title: '扣电瓶', dataIndex: 'deductBattery', width: 80 },
+  { title: '车况较好', dataIndex: 'goodCondition', width: 90 },
+  { title: '扣两厢', dataIndex: 'deductTwoBox', width: 80 },
+  { title: '扣面包斗斗', dataIndex: 'deductBreadBox', width: 100 },
+  { title: '扣铁圈', dataIndex: 'deductIronRing', width: 80 },
+  { title: '扣柴油', dataIndex: 'deductDiesel', width: 80 },
+  { title: '自送', dataIndex: 'selfDelivery', width: 70 },
+  { title: '扣小件', dataIndex: 'deductSmallParts', width: 80 },
   { title: '单价', dataIndex: 'unitPrice', width: 80 },
   { title: '总价', dataIndex: 'totalPrice', width: 80 },
   { title: '备注', dataIndex: 'remark', width: 100, ellipsis: true },
@@ -210,14 +255,34 @@ export default function PaymentDetailDrawer({
   const [commentText, setCommentText] = useState('');
   const [posting, setPosting] = useState(false);
   const [acting, setActing] = useState(false);
+  const [savingAttach, setSavingAttach] = useState(false);
   const [processOpen, setProcessOpen] = useState(false);
   const [view, setView] = useState<PaymentDetailRecord | null>(record);
+  const [imageFileList, setImageFileList] = useState<UploadFile[]>([]);
+  const [receiptFileList, setReceiptFileList] = useState<UploadFile[]>([]);
 
   useEffect(() => {
     setView(record);
+    if (!record) {
+      setImageFileList([]);
+      setReceiptFileList([]);
+      return;
+    }
+    const imageUrls = toUrlList(record.images?.length ? record.images : record.image);
+    setImageFileList(urlsToUploadFileList(imageUrls, 'pay-img'));
+    setReceiptFileList(urlsToUploadFileList(toUrlList(record.paymentReceipt), 'pay-receipt'));
   }, [record]);
 
   const recordKey = view?.dataId || (view?.id != null ? String(view.id) : '');
+  const showOaTab =
+    !!recordKey &&
+    (String(view?.branch || '') === 'oa' ||
+      !!view?.dingtalkProcessInstanceId ||
+      String(view?.currentNode || '').includes('钉钉OA'));
+  const loadOaDetail = useMemo(
+    () => () => getPaymentOaDetail(recordKey),
+    [recordKey],
+  );
   const storedUser = getStoredUser();
   const userNames = [storedUser.nickname, storedUser.username]
     .map((s) => (s || '').trim())
@@ -225,8 +290,17 @@ export default function PaymentDetailDrawer({
   const canAct =
     !!recordKey &&
     !!view &&
+    !showOaTab &&
     isProcessingStatus(String(view.processStatus || '')) &&
     matchesUserName(String(view.currentHandler || ''), userNames);
+  const canUpload = canAct && isFinanceUploadNode(view?.currentNode);
+  const canCompletePaid =
+    !!recordKey &&
+    !!view &&
+    !showOaTab &&
+    isProcessingStatus(String(view.processStatus || '')) &&
+    hasReceiptValue(view.paymentReceipt) &&
+    isPaidStuckNode(view.currentNode);
 
   const detailRows = useMemo(() => {
     const list = Array.isArray(view?.details) ? view!.details! : [];
@@ -264,7 +338,7 @@ export default function PaymentDetailDrawer({
             ? '流转完成'
             : view.processStatus === 'rejected'
               ? '已驳回'
-              : '处理中',
+              : '进行中',
         operatorName: view.currentHandler || '-',
         remark: '',
         createdAt: view.updateTime || '',
@@ -305,6 +379,37 @@ export default function PaymentDetailDrawer({
     }
   }, [open, recordKey, autoShowProcess]);
 
+  // 已有付款回执却仍卡在财务总监等节点：打开详情时自动完结
+  useEffect(() => {
+    if (!open || !recordKey || !view) return;
+    if (!isProcessingStatus(String(view.processStatus || ''))) return;
+    if (String(view.currentNode || '').includes('钉钉OA')) return;
+    if (!hasReceiptValue(view.paymentReceipt)) return;
+    if (!isPaidStuckNode(view.currentNode)) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const user = getStoredUser();
+        const res = await completePaymentAfterPaid(
+          recordKey,
+          user.nickname || user.username || '系统',
+        );
+        if (cancelled) return;
+        if (res.data?.processStatus === 'completed') {
+          applyProcessPatch(res.data);
+          message.success(String(res.data?.message || '财务已付款，流程已完结'));
+          await loadSide();
+        }
+      } catch {
+        // 无权限或不满足条件时忽略
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 仅在打开且单据状态变化时纠偏
+  }, [open, recordKey, view?.processStatus, view?.currentNode, view?.paymentReceipt]);
+
   const handlePostComment = async () => {
     const text = commentText.trim();
     if (!text) {
@@ -333,7 +438,7 @@ export default function PaymentDetailDrawer({
     ) : view?.processStatus === 'rejected' ? (
       <Tag color="red">已驳回</Tag>
     ) : (
-      <Tag color="orange">处理中</Tag>
+      <Tag color="orange">进行中</Tag>
     );
 
   const applyProcessPatch = (data: Record<string, unknown> | undefined) => {
@@ -348,12 +453,82 @@ export default function PaymentDetailDrawer({
     onProcessUpdated?.(patch);
   };
 
+  const collectAttachmentPayload = async () => {
+    const images = await collectUploadImages(imageFileList, 9);
+    const paymentReceipt = await collectUploadImages(receiptFileList, 9);
+    return { images, paymentReceipt };
+  };
+
+  const applyAttachmentPatch = (images: string[], paymentReceipt: string[]) => {
+    if (!view) return;
+    setView({
+      ...view,
+      images,
+      image: images[0] || '',
+      paymentReceipt,
+    });
+    setImageFileList(urlsToUploadFileList(images, 'pay-img'));
+    setReceiptFileList(urlsToUploadFileList(paymentReceipt, 'pay-receipt'));
+  };
+
+  const handleSaveAttachments = async () => {
+    if (!recordKey || !canUpload) return;
+    setSavingAttach(true);
+    try {
+      const { images, paymentReceipt } = await collectAttachmentPayload();
+      const user = getStoredUser();
+      const res = await savePaymentAttachments(recordKey, {
+        images,
+        paymentReceipt,
+        operatorName: user.nickname || user.username || '系统',
+      });
+      message.success(String(res.data?.message || '已保存图片/付款回执单'));
+      applyAttachmentPatch(images, paymentReceipt);
+      if (res.data?.processStatus) {
+        applyProcessPatch(res.data);
+      }
+      await loadSide();
+    } catch {
+      // interceptor
+    } finally {
+      setSavingAttach(false);
+    }
+  };
+
+  const handleCompletePaid = async () => {
+    if (!recordKey) return;
+    setActing(true);
+    try {
+      const user = getStoredUser();
+      const res = await completePaymentAfterPaid(
+        recordKey,
+        user.nickname || user.username || '系统',
+      );
+      message.success(String(res.data?.message || '财务已付款，流程已完结'));
+      applyProcessPatch(res.data);
+      await loadSide();
+    } catch {
+      // interceptor
+    } finally {
+      setActing(false);
+    }
+  };
+
   const handleApprove = async () => {
     if (!recordKey || !canAct) return;
     setActing(true);
     try {
-      const res = await approvePaymentApplication(recordKey);
+      const attachments = canUpload ? await collectAttachmentPayload() : undefined;
+      const res = await approvePaymentApplication(
+        recordKey,
+        attachments
+          ? { images: attachments.images, paymentReceipt: attachments.paymentReceipt }
+          : undefined,
+      );
       message.success(String(res.data?.message || '已通过'));
+      if (attachments) {
+        applyAttachmentPatch(attachments.images, attachments.paymentReceipt);
+      }
       applyProcessPatch(res.data);
       await loadSide();
     } catch {
@@ -411,7 +586,7 @@ export default function PaymentDetailDrawer({
         size="small"
         bordered
         pagination={false}
-        scroll={{ x: 1200 }}
+        scroll={{ x: 2600 }}
         columns={detailColumns}
         dataSource={detailRows}
         locale={{ emptyText: '暂无付款明细' }}
@@ -481,17 +656,54 @@ export default function PaymentDetailDrawer({
         <Col xs={24} sm={6}>
           <FieldBlock label="银行账号1">{display(record?.bankAccount1)}</FieldBlock>
         </Col>
-        <Col xs={24} sm={6}>
+        <Col xs={24} sm={canUpload ? 12 : 6}>
           <FieldBlock label="图片">
-            <ImageStack urls={record?.images?.length ? record.images : record?.image} />
+            {canUpload ? (
+              <QrPhotoUpload
+                fileList={imageFileList}
+                onFiles={setImageFileList}
+                label="拍照/选择图片"
+                active={open && canUpload}
+                title="付款申请图片上传"
+                bizKey="payment-application-image"
+              />
+            ) : (
+              <ImageStack urls={view?.images?.length ? view.images : view?.image} />
+            )}
           </FieldBlock>
         </Col>
-        <Col xs={24} sm={6}>
+        <Col xs={24} sm={canUpload ? 12 : 6}>
           <FieldBlock label="付款回执单">
-            <ImageStack urls={record?.paymentReceipt} />
+            {canUpload ? (
+              <QrPhotoUpload
+                fileList={receiptFileList}
+                onFiles={setReceiptFileList}
+                label="拍照/选择回执单"
+                active={open && canUpload}
+                title="付款回执单上传"
+                bizKey="payment-application-receipt"
+              />
+            ) : (
+              <ImageStack urls={view?.paymentReceipt} />
+            )}
           </FieldBlock>
         </Col>
       </Row>
+
+      {canUpload ? (
+        <div style={{ marginBottom: 14 }}>
+          <Button
+            icon={<UploadOutlined />}
+            loading={savingAttach}
+            onClick={handleSaveAttachments}
+          >
+            保存图片/回执单
+          </Button>
+          <span style={{ marginLeft: 8, color: '#8c8c8c', fontSize: 12 }}>
+            可先上传保存，再点通过；通过时也会一并提交当前图片与回执
+          </span>
+        </div>
+      ) : null}
 
       <Row gutter={24}>
         <Col span={24}>
@@ -527,6 +739,21 @@ export default function PaymentDetailDrawer({
         <Button size="small" icon={<PartitionOutlined />} onClick={() => setProcessOpen(true)}>
           流程图
         </Button>
+        {canCompletePaid ? (
+          <Button size="small" type="primary" loading={acting} onClick={handleCompletePaid}>
+            确认完结
+          </Button>
+        ) : null}
+        {canUpload ? (
+          <Button
+            size="small"
+            icon={<UploadOutlined />}
+            loading={savingAttach}
+            onClick={handleSaveAttachments}
+          >
+            保存回执
+          </Button>
+        ) : null}
         {canAct ? (
           <>
             <Button size="small" type="primary" loading={acting} onClick={handleApprove}>
@@ -645,6 +872,19 @@ export default function PaymentDetailDrawer({
               </div>
             ),
           },
+          ...(showOaTab
+            ? [
+                {
+                  key: 'oa',
+                  label: '钉钉审批',
+                  children: (
+                    <div style={{ maxHeight: isMobile ? 280 : 'calc(100vh - 360px)', overflow: 'auto', paddingTop: 8 }}>
+                      <DingTalkOaDetailPanel open={open && tab === 'oa'} load={loadOaDetail} />
+                    </div>
+                  ),
+                },
+              ]
+            : []),
         ]}
       />
     </div>
@@ -652,6 +892,11 @@ export default function PaymentDetailDrawer({
 
   const actionBar = (
     <Space wrap>
+      {canUpload ? (
+        <Button icon={<UploadOutlined />} loading={savingAttach} onClick={handleSaveAttachments}>
+          保存图片/回执单
+        </Button>
+      ) : null}
       {canAct ? (
         <>
           <Button type="primary" loading={acting} onClick={handleApprove}>
@@ -717,7 +962,7 @@ export default function PaymentDetailDrawer({
   return (
     <Drawer
       title={view?.date || '付款申请详情'}
-      width={isMobile ? '100%' : '92vw'}
+      size={isMobile ? '100%' : '92vw'}
       styles={{
         body: { padding: isMobile ? 12 : '12px 16px 16px', overflow: 'hidden' },
         wrapper: { maxWidth: 1400 },

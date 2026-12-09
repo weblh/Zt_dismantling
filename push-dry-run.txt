@@ -1,0 +1,16 @@
+mode=WRITE_THEN_DELETE
+org=106 useOrg=null url=https://dichanerp.huaxianggroup.cn/k3cloud/
+pick day=2026-10-22 rows=1
+  id=7381 name=董海林 amt=1696.00
+kingdee login ok
+voucherGroupNumber=PRE004
+unitNumber=T
+supplier 董海林 -> VEN00349
+  credit: 10月22日采购董海林1辆车，0.76吨，1696.00元。
+debit: 10月22日采购报废车1辆，0.76吨，1696.00元。
+voucherDate=2026-10-31 entries=2
+calling Save...
+SAVE_OK id=195196 no=24
+calling Delete id=195196 ...
+DELETE_OK
+WRITE_DELETE_OK: 已写入并删除，本地台账未改动
