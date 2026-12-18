@@ -713,9 +713,95 @@ public class DatabaseMigrationRunner implements CommandLineRunner {
         ensureInquiryMenu();
         ensureSalaryDetailMenu();
         ensureWeighingSystemMenu();
+        ensureGongchengPermissionMenu();
         purgeReceiptMirrorForPricing();
         ensureBizEntryChainTables();
         ensureBizRecycleBin();
+    }
+
+    /** 系统管理 → 共成权限配置；并确保 GONGCHENG 角色存在（仅超管可见该菜单）。 */
+    private void ensureGongchengPermissionMenu() {
+        try {
+            Integer menuTable = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM information_schema.TABLES "
+                            + "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sys_menu'",
+                    Integer.class);
+            if (menuTable == null || menuTable == 0) {
+                return;
+            }
+            Integer roleTable = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM information_schema.TABLES "
+                            + "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sys_role'",
+                    Integer.class);
+            if (roleTable != null && roleTable > 0) {
+                Integer roleExists = jdbcTemplate.queryForObject(
+                        "SELECT COUNT(*) FROM sys_role WHERE code = 'GONGCHENG'",
+                        Integer.class);
+                if (roleExists == null || roleExists == 0) {
+                    jdbcTemplate.update(
+                            "INSERT INTO sys_role (code, name, remark, status) VALUES (?, ?, ?, 1)",
+                            "GONGCHENG", "共成用户", "广州华翔共成 / HCR 第二组织默认角色，菜单在「共成权限配置」中勾选");
+                    log.info("数据库迁移: 已创建角色 GONGCHENG");
+                }
+            }
+
+            Long systemId = null;
+            try {
+                systemId = jdbcTemplate.queryForObject(
+                        "SELECT id FROM sys_menu WHERE path = 'system' AND parent_id = 0 ORDER BY id LIMIT 1",
+                        Long.class);
+            } catch (Exception ignored) {
+                return;
+            }
+            if (systemId == null) {
+                return;
+            }
+            String path = "/system/gongcheng-permissions";
+            Integer exists = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM sys_menu WHERE path = ?", Integer.class, path);
+            Long menuId;
+            if (exists == null || exists == 0) {
+                jdbcTemplate.update(
+                        "INSERT INTO sys_menu (parent_id, name, path, icon, menu_type, sort_order, visible, status) "
+                                + "VALUES (?, ?, ?, ?, 'M', ?, 1, 1)",
+                        systemId, "共成权限配置", path, "SafetyCertificateOutlined", 5);
+                menuId = jdbcTemplate.queryForObject(
+                        "SELECT id FROM sys_menu WHERE path = ? ORDER BY id DESC LIMIT 1",
+                        Long.class, path);
+                log.info("数据库迁移: 已添加菜单 共成权限配置");
+            } else {
+                menuId = jdbcTemplate.queryForObject(
+                        "SELECT id FROM sys_menu WHERE path = ? ORDER BY id LIMIT 1",
+                        Long.class, path);
+                jdbcTemplate.update(
+                        "UPDATE sys_menu SET name = ?, parent_id = ?, icon = ?, sort_order = ?, visible = 1, status = 1 "
+                                + "WHERE path = ?",
+                        "共成权限配置", systemId, "SafetyCertificateOutlined", 5, path);
+            }
+            // 字典/回收站顺延
+            jdbcTemplate.update(
+                    "UPDATE sys_menu SET sort_order = 6 WHERE path = '/system/dicts' AND parent_id = ?",
+                    systemId);
+            jdbcTemplate.update(
+                    "UPDATE sys_menu SET sort_order = 7 WHERE path = '/system/recycle-bin' AND parent_id = ?",
+                    systemId);
+
+            // 系统管理菜单仅超管；不绑定 USER/INSPECTOR/GONGCHENG
+            if (menuId != null) {
+                Integer roleMenuTable = jdbcTemplate.queryForObject(
+                        "SELECT COUNT(*) FROM information_schema.TABLES "
+                                + "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sys_role_menu'",
+                        Integer.class);
+                if (roleMenuTable != null && roleMenuTable > 0) {
+                    jdbcTemplate.update(
+                            "DELETE FROM sys_role_menu WHERE menu_id = ? AND role_id IN "
+                                    + "(SELECT id FROM sys_role WHERE code IN ('USER','INSPECTOR','GONGCHENG'))",
+                            menuId);
+                }
+            }
+        } catch (Exception e) {
+            log.warn("补齐共成权限配置菜单跳过/失败: {}", e.getMessage());
+        }
     }
 
     /** 业务软删除回收站表 + 各环节删除按钮权限 + 系统回收站菜单 */
@@ -765,6 +851,7 @@ public class DatabaseMigrationRunner implements CommandLineRunner {
 
             String[][] deleteActions = {
                     {"/business/receipt", "receipt", "删除"},
+                    {"/kingdee/voucher", "weighing-sync", "删除"},
                     {"/production/weighing-inspection", "weighing-inspection", "删除"},
                     {"/production/inspection-photo", "inspection-photo", "删除"},
                     {"/business/vehicle-photo", "vehicle-photo", "删除"},

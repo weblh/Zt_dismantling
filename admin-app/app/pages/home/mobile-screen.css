@@ -147,6 +147,32 @@
   transform: scale(0.96);
 }
 
+.m-screen__sync {
+  height: 32px;
+  flex: none;
+  padding: 0 10px;
+  border: 1px solid rgba(61, 155, 232, 0.45);
+  border-radius: 8px;
+  background: #fff;
+  color: #1a5f9a;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.m-screen__sync:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.m-screen__sync:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
 .m-screen__meta {
   position: relative;
   display: flex;

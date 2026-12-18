@@ -1,10 +1,20 @@
 import request from '@/utils/request';
 
+export interface DingtalkOrgStatus {
+  key: string;
+  name: string;
+  clientId: string;
+  corpId?: string;
+  primary?: boolean;
+  connected: boolean;
+}
+
 export interface DingtalkStatus {
   connected: boolean;
   clientId: string;
   configured: boolean;
   message: string;
+  orgs?: DingtalkOrgStatus[];
 }
 
 export interface DingtalkEvent {

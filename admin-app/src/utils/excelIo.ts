@@ -33,20 +33,55 @@ export type ExcelParseResult = {
 
 export type ImportMode = 'only_add' | 'update' | 'overwrite';
 
+const pad2 = (n: number) => String(n).padStart(2, '0');
+
+/**
+ * SheetJS `cellDates: true` 常把 Excel 日历日（如 12/6）落成前一晚 UTC
+ *（`2026-12-05T15:59:59.999Z`），用本地 getDate 会少一天。
+ * 优先走序列号 parse_date_code；若已是 Date，则 +12h 再取 UTC 年月日对齐 Excel 日历日。
+ */
+function excelDateToYmd(raw: Date): string {
+  const shifted = new Date(raw.getTime() + 12 * 60 * 60 * 1000);
+  return `${shifted.getUTCFullYear()}-${pad2(shifted.getUTCMonth() + 1)}-${pad2(shifted.getUTCDate())}`;
+}
+
+function excelSerialToYmd(serial: number): string | null {
+  const parsed = XLSX.SSF.parse_date_code(serial);
+  if (!parsed || !parsed.y) return null;
+  return `${parsed.y}-${pad2(parsed.m)}-${pad2(parsed.d)}`;
+}
+
+/**
+ * 导入单元格 → yyyy-MM-dd。兼容 Excel 序列号 / Date / 2026.12.6 / ISO(含 Z)。
+ * ISO 如 `2026-12-05T16:00:00Z` 按本地日历日（上海为 12-06），勿对原串 slice(0,10)。
+ */
+export function normalizeExcelDateCell(raw: unknown): string {
+  if (raw == null || raw === '') return '';
+  if (raw instanceof Date) return excelDateToYmd(raw);
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 30000 && raw < 80000) {
+    return excelSerialToYmd(raw) || '';
+  }
+  const s = String(raw).trim();
+  if (!s) return '';
+  const dotted = s.match(/^(\d{4})[./年](\d{1,2})[./月](\d{1,2})/);
+  if (dotted) {
+    return `${dotted[1]}-${pad2(Number(dotted[2]))}-${pad2(Number(dotted[3]))}`;
+  }
+  const d = dayjs(s);
+  if (d.isValid()) return d.format('YYYY-MM-DD');
+  return s.length >= 10 ? s.slice(0, 10) : s;
+}
+
 function cellToString(raw: unknown): string {
   if (raw == null) return '';
   if (raw instanceof Date) {
-    const pad = (n: number) => String(n).padStart(2, '0');
-    return `${raw.getFullYear()}-${pad(raw.getMonth() + 1)}-${pad(raw.getDate())}`;
+    return excelDateToYmd(raw);
   }
   if (typeof raw === 'number' && Number.isFinite(raw)) {
     // Excel 日期序列号（约 2000–2100）
     if (raw > 30000 && raw < 80000) {
-      const parsed = XLSX.SSF.parse_date_code(raw);
-      if (parsed) {
-        const pad = (n: number) => String(n).padStart(2, '0');
-        return `${parsed.y}-${pad(parsed.m)}-${pad(parsed.d)}`;
-      }
+      const ymd = excelSerialToYmd(raw);
+      if (ymd) return ymd;
     }
     return String(raw);
   }
@@ -166,7 +201,8 @@ export function findExcelHeaderRowIndex(aoa: unknown[][]): number {
 /** 解析 Excel 为表头 + 数据行（自动跳过简道云 HiddenHeader 行） */
 export async function parseExcelFile(file: File): Promise<{ headers: string[]; rows: unknown[][] }> {
   const buf = await file.arrayBuffer();
-  const book = XLSX.read(buf, { type: 'array', cellDates: true });
+  // 不用 cellDates：日期保留为 Excel 序列号，由 cellToString → parse_date_code 取日历日，避免少一天
+  const book = XLSX.read(buf, { type: 'array', cellDates: false });
   const sheetName = book.SheetNames[0];
   if (!sheetName) return { headers: [], rows: [] };
   const sheet = book.Sheets[sheetName];
@@ -320,7 +356,10 @@ export function mergeImportedRows<T extends Record<string, unknown>>(
 }
 
 /**
- * 列表导出：有勾选则导勾选；未勾选时若提供 fetchAllRows 则拉当前筛选全部，否则导 allRows。
+ * 列表导出：
+ * - 未勾选 / 表头全选当前页：若提供 fetchAllRows 则拉当前筛选全部（跨页），否则导 allRows
+ * - 仅勾了当前页的一部分：只导这些勾选行
+ * - 跨页勾选导致 selectedRowKeys 多于当前页时，只要当前页是「全选」仍按筛选全量导出
  * @returns 导出条数；无数据返回 0
  */
 export async function exportListRows<T>(options: {
@@ -329,8 +368,10 @@ export async function exportListRows<T>(options: {
   columns: ExcelColumn[];
   fileName: string;
   rowKey?: (row: T) => Key;
-  /** 未勾选时拉取当前筛选的全部数据（服务端分页列表应传入） */
+  /** 拉取当前筛选的全部数据（服务端分页列表应传入） */
   fetchAllRows?: () => Promise<T[]>;
+  /** 列表「共 N 条」，用于全量拉取时对齐条数、避免提前结束 */
+  expectedTotal?: number;
 }): Promise<number> {
   const {
     allRows,
@@ -339,22 +380,50 @@ export async function exportListRows<T>(options: {
     fileName,
     rowKey = (r) => (r as { id?: Key }).id ?? '',
     fetchAllRows,
+    expectedTotal,
   } = options;
   let rows = allRows;
   let selectedOnly = false;
   let hideLoading: (() => void) | undefined;
   try {
-    if (selectedRowKeys.length > 0) {
-      const keySet = new Set(selectedRowKeys.map(String));
-      rows = allRows.filter((r) => keySet.has(String(rowKey(r))));
+    const keySet = new Set(selectedRowKeys.map(String));
+    const selectedOnPage =
+      selectedRowKeys.length > 0
+        ? allRows.filter((r) => keySet.has(String(rowKey(r))))
+        : [];
+    // 当前页被全部勾选（含跨页多选后 selectedRowKeys 多于本页）→ 按筛选全量导
+    const selectAllOnPage =
+      !!fetchAllRows &&
+      allRows.length > 0 &&
+      selectedOnPage.length === allRows.length;
+    // 只勾了本页一部分 → 仅导勾选；未勾选或本页全选 → 走全量
+    const partialSelectionOnPage =
+      selectedOnPage.length > 0 && selectedOnPage.length < allRows.length;
+
+    if (partialSelectionOnPage) {
+      rows = selectedOnPage;
       selectedOnly = true;
-      if (!rows.length) {
-        message.warning('勾选的数据不在当前列表中，请重新勾选');
-        return 0;
-      }
-    } else if (fetchAllRows) {
+    } else if (fetchAllRows && (selectedRowKeys.length === 0 || selectAllOnPage)) {
       hideLoading = message.loading('正在导出全部筛选数据…', 0);
       rows = await fetchAllRows();
+      if (
+        expectedTotal != null &&
+        Number.isFinite(expectedTotal) &&
+        expectedTotal > 0 &&
+        rows.length < expectedTotal
+      ) {
+        message.warning(
+          `已导出 ${rows.length} 条，少于列表合计 ${expectedTotal} 条，请重试或缩小筛选范围`,
+        );
+      }
+    } else if (selectedRowKeys.length > 0) {
+      // 有勾选但不在当前页（筛选后残留勾选）
+      rows = selectedOnPage;
+      selectedOnly = true;
+      if (!rows.length) {
+        message.warning('勾选的数据不在当前列表中，请取消勾选后重新导出（将导出全部筛选结果）');
+        return 0;
+      }
     }
     if (!rows.length) {
       message.warning('没有可导出的数据');

@@ -32,8 +32,13 @@ public class DeptService {
     }
 
     public OrgSyncResult syncFromDingTalk(Long operatorId, boolean syncUsers) {
+        return syncFromDingTalk(operatorId, syncUsers, null);
+    }
+
+    /** @param orgKey null/primary=主组织；secondary/hcr/gongcheng=共成第二组织 */
+    public OrgSyncResult syncFromDingTalk(Long operatorId, boolean syncUsers, String orgKey) {
         authService.requireSuperAdmin(operatorId);
-        return orgSyncService.syncAll(syncUsers);
+        return orgSyncService.syncAll(syncUsers, orgKey);
     }
 
     public List<DeptVO> listTree(boolean includeDisabled) {

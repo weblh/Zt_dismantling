@@ -120,7 +120,11 @@ export default function SystemRecycleBinPage() {
     { title: '删除时间', dataIndex: 'deletedAt', width: 170 },
   ];
 
-  const { columns, resetColumnSettings } = useListTableConfig(PAGE_LIST_KEY, baseColumns);
+  const { columns, resetColumnSettings } = useListTableConfig<BizRecycleItem>({
+    pageKey: PAGE_LIST_KEY,
+    defaultColumns: baseColumns,
+    enableHeaderMenu: false,
+  });
 
   return (
     <div className="page-container">
@@ -213,7 +217,7 @@ export default function SystemRecycleBinPage() {
             selectedRowKeys,
             onChange: setSelectedRowKeys,
           }}
-          pagination={withMobilePagination({ pageSize: 20 }, isMobile)}
+          pagination={withMobilePagination(isMobile, { pageSize: 20 })}
           scroll={{ x: 960 }}
           size="middle"
         />

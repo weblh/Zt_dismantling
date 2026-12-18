@@ -93,18 +93,24 @@ npm run dev
 
 **线上登录地址：** [https://hxgc.cc/login](https://hxgc.cc/login)
 
-1. 开放平台应用使用现有 Client ID / Secret（见 `dingtalk.stream`）
-2. 开通扫码登录，**回调地址必须与线上一致**：
+1. 主组织凭证见 `dingtalk.stream` / `corp-id` / `agent-id`（勿随意覆盖）
+2. 第二组织（华翔共成 HCR）见 `dingtalk.secondary`，与主组织并存；可用 `DINGTALK_SECONDARY_*` 覆盖
+3. 开通扫码登录，**回调地址必须与线上一致**：
    - 生产：`https://hxgc.cc/login`
    - 本地：`http://localhost:5173/login`
-3. 工作台应用首页改为：`https://hxgc.cc/`（勿再指向简道云）
-4. 生产配置见 `deploy/package/backend/application-prod.yml`（`dingtalk.login.redirect-uri`）
+4. 工作台应用首页：`https://hxgc.cc/login`（新组织可带 `?corpId=` 加速免登）
+5. 生产配置见 `deploy/package/backend/application-prod.yml`
 
 ```bash
 DINGTALK_CLIENT_ID=...
 DINGTALK_CLIENT_SECRET=...
 DINGTALK_CORP_ID=dingcb1f88f31ec617c6f5bf40eda33b7ba0
 DINGTALK_LOGIN_REDIRECT=https://hxgc.cc/login
+# 第二组织（默认已启用）
+DINGTALK_SECONDARY_ENABLED=true
+DINGTALK_SECONDARY_CLIENT_ID=dingu7hmfyoqty2c59py
+DINGTALK_SECONDARY_CORP_ID=dinged14c00f0e0daff8f2c783f7214b6d69
+DINGTALK_SECONDARY_AGENT_ID=5197146248
 ```
 
 Nginx：`hxgc.cc` 根路径指向静态站，`/api/` 反代后端。

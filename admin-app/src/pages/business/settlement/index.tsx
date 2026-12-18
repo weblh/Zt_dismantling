@@ -81,6 +81,7 @@ import {
   normalizeTernaryBatteryMark,
   TERNARY_BATTERY_OPTIONS,
 } from '@/utils/ternaryBatteryMark';
+import { parseBizDate, toBizDateString } from '@/utils/bizDate';
 import { repairSettlementMarksFromWeighing } from '@/utils/repairSettlementMarksFromWeighing';
 import {
   repairSettlementTotalPrice,
@@ -651,16 +652,10 @@ export default function SettlementPage() {
   const handleEdit = useCallback((record: SettlementItem) => {
     setEditing(record);
     setFormTab('info');
-    // 取日期前缀，避免 ISO/带时区字符串被 dayjs 解析后偏一天
-    const toFormDate = (raw: string | undefined) => {
-      if (!raw) return undefined;
-      const m = String(raw).trim().match(/^(\d{4}-\d{2}-\d{2})/);
-      return m ? dayjs(m[1]) : undefined;
-    };
     addForm.setFieldsValue({
       ...record,
-      returnDate: toFormDate(record.returnDate),
-      weighDate: toFormDate(record.weighDate),
+      returnDate: parseBizDate(record.returnDate),
+      weighDate: parseBizDate(record.weighDate),
       ternary: normalizeTernaryBatteryMark(record.ternary) || undefined,
       battery: normalizeTernaryBatteryMark(record.battery) || undefined,
       totalPrice: isPriceEmpty(record.unitPrice) ? null : calcSettlementTotalPrice(record),
@@ -897,8 +892,8 @@ export default function SettlementPage() {
       const payload = {
         settlementStatus: (values.settlementStatus || editing?.settlementStatus || 'unsettled') as SettlementItem['settlementStatus'],
         code: values.code || editing?.code || `JZ${Date.now().toString().slice(-6)}`,
-        returnDate: values.returnDate?.format?.('YYYY-MM-DD') || values.returnDate || '',
-        weighDate: values.weighDate?.format?.('YYYY-MM-DD') || values.weighDate || '',
+        returnDate: toBizDateString(values.returnDate),
+        weighDate: toBizDateString(values.weighDate),
         plateNumber: values.plateNumber || '',
         vehicleType: values.vehicleType || '',
         vehicleModel: values.vehicleModel || '',

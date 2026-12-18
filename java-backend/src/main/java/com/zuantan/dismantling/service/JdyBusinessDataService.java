@@ -316,7 +316,7 @@ public class JdyBusinessDataService {
     /**
      * 业务列表 / 入场编号选号统一入口：只读本库（jdy 镜像表 + biz_local），不实时调用简道云开放接口。
      * 简道云数据须先经「同步」写入本地后再可查。
-     * slim=true 时只保留选号字段与最多 2 张图 URL，供 H5 挑顶等跨端选号使用。
+     * slim=true 时只保留选号字段与最多 9 张图 URL，供 H5 挑顶等跨端选号使用。
      * sortField/sortOrder/sortsJson/filtersJson：表头排序与分字段筛选，对全量本库生效后再分页。
      * sortsJson 优先：[{ field, order }] 多列同时升/降序；可与 keyword、filters 叠加。
      */
@@ -1240,11 +1240,13 @@ public class JdyBusinessDataService {
             Map<String, Object> item = mapRow(id, dataId, raw, creator, createTime, updateTime, fieldMap, labelToWidget);
             Object dt = item.get("datetime");
             if (dt != null && StringUtils.hasText(String.valueOf(dt))) {
-                String text = String.valueOf(dt);
-                if (text.length() >= 10) {
-                    item.put("datetime", text.substring(0, 10));
-                    item.put("日期时间", text.substring(0, 10));
+                // 简道云存 UTC（如 2026-12-05T16:00:00Z = 上海 12-06），勿直接 substring 前 10 位
+                String day = formatDate(String.valueOf(dt).trim());
+                if (StringUtils.hasText(day) && day.length() >= 10) {
+                    day = day.substring(0, 10);
                 }
+                item.put("datetime", day);
+                item.put("日期时间", day);
             }
             return item;
         });
@@ -1335,6 +1337,218 @@ public class JdyBusinessDataService {
         return pageMirrorByEntry(entryId, safePage, safeSize, keyword, true,
                 (id, dataId, raw, creator, createTime, updateTime) ->
                         mapRow(id, dataId, raw, creator, createTime, updateTime, fieldMap, labelToWidget));
+    }
+
+    private static final int WEIGHING_SELECTABLE_RECENT_PAGES = 3;
+    private static final int WEIGHING_SELECTABLE_KEYWORD_PAGES = 3;
+    private static final int WEIGHING_SELECTABLE_PAGE_SIZE = 100;
+    private static final int WEIGHING_SELECTABLE_LIMIT = 300;
+
+    /**
+     * 过磅入场编号选号（拆解 / 综合拆解 / 查验照片 / 报废入库）：
+     * 一次返回；镜像近期或按编号等字段搜 + biz_local；按入场编号去重；可选排除下游已占用。
+     * 关键字只走 JSON 业务字段 / 提交人，禁止 raw_data 全量 LIKE（含图片时极慢）。
+     */
+    public List<Map<String, Object>> listWeighingSelectable(String keepEntryCode,
+                                                           String keyword,
+                                                           String excludeUsedBizKey) {
+        Set<String> used = collectUsedEntryCodes(excludeUsedBizKey, keepEntryCode);
+        Map<String, Map<String, Object>> byCode = new LinkedHashMap<>();
+
+        upsertWeighingSelectableRows(byCode, bizLocalService.getRows("weighing-inspection"), used);
+
+        String kw = StringUtils.hasText(keyword) ? keyword.trim() : "";
+        int maxPages = StringUtils.hasText(kw) ? WEIGHING_SELECTABLE_KEYWORD_PAGES : WEIGHING_SELECTABLE_RECENT_PAGES;
+        for (int page = 1; page <= maxPages; page++) {
+            PageResult<List<Map<String, Object>>> mirrorPage = StringUtils.hasText(kw)
+                    ? listWeighingInspectionSelectableFromDb(page, WEIGHING_SELECTABLE_PAGE_SIZE, kw)
+                    : listWeighingInspectionFromDb(page, WEIGHING_SELECTABLE_PAGE_SIZE, null);
+            List<Map<String, Object>> records = mirrorPage != null ? mirrorPage.getRecords() : null;
+            if (records == null || records.isEmpty()) {
+                break;
+            }
+            upsertWeighingSelectableRows(byCode, records, used);
+            long total = mirrorPage.getTotal() != null ? mirrorPage.getTotal() : 0L;
+            if ((long) page * WEIGHING_SELECTABLE_PAGE_SIZE >= total) {
+                break;
+            }
+        }
+
+        List<Map<String, Object>> list = new ArrayList<>(byCode.values());
+        if (StringUtils.hasText(kw)) {
+            String norm = kw.toLowerCase(Locale.ROOT).replaceAll("\\s+", "");
+            List<Map<String, Object>> filtered = new ArrayList<>();
+            for (Map<String, Object> row : list) {
+                if (weighingSelectableMatchesKeyword(row, norm)) {
+                    filtered.add(row);
+                }
+            }
+            list = filtered;
+        }
+        list.sort((a, b) -> weighingSelectableSortKey(b).compareTo(weighingSelectableSortKey(a)));
+        if (list.size() > WEIGHING_SELECTABLE_LIMIT) {
+            list = new ArrayList<>(list.subList(0, WEIGHING_SELECTABLE_LIMIT));
+        }
+        return bizLocalService.slimRowsForSelectable(list);
+    }
+
+    private Set<String> collectUsedEntryCodes(String excludeUsedBizKey, String keepEntryCode) {
+        Set<String> used = new LinkedHashSet<>();
+        String keep = StringUtils.hasText(keepEntryCode) ? keepEntryCode.trim() : "";
+        if (!StringUtils.hasText(excludeUsedBizKey)) {
+            return used;
+        }
+        try {
+            for (Map<String, Object> row : bizLocalService.getRows(excludeUsedBizKey.trim())) {
+                if (row == null) {
+                    continue;
+                }
+                String code = weighingEntryCodeOf(row);
+                if (!StringUtils.hasText(code)) {
+                    continue;
+                }
+                if (StringUtils.hasText(keep) && code.equalsIgnoreCase(keep)) {
+                    continue;
+                }
+                used.add(code);
+            }
+        } catch (Exception e) {
+            log.warn("选号收集已占用编号失败 bizKey={}: {}", excludeUsedBizKey, e.getMessage());
+        }
+        return used;
+    }
+
+    private void upsertWeighingSelectableRows(Map<String, Map<String, Object>> byCode,
+                                              List<Map<String, Object>> rows,
+                                              Set<String> used) {
+        if (rows == null || rows.isEmpty()) {
+            return;
+        }
+        for (Map<String, Object> row : rows) {
+            if (row == null) {
+                continue;
+            }
+            String code = weighingEntryCodeOf(row);
+            if (!StringUtils.hasText(code) || used.contains(code)) {
+                continue;
+            }
+            Map<String, Object> prev = byCode.get(code);
+            if (prev == null) {
+                Map<String, Object> copy = new LinkedHashMap<>(row);
+                copy.put("entryCode", code);
+                copy.put("code", code);
+                byCode.put(code, copy);
+                continue;
+            }
+            String prevSort = weighingSelectableSortKey(prev);
+            String nextSort = weighingSelectableSortKey(row);
+            Map<String, Object> base = nextSort.compareTo(prevSort) >= 0 ? row : prev;
+            Map<String, Object> other = base == row ? prev : row;
+            Map<String, Object> merged = new LinkedHashMap<>(other);
+            merged.putAll(base);
+            merged.put("entryCode", code);
+            merged.put("code", code);
+            byCode.put(code, merged);
+        }
+    }
+
+    private static String weighingEntryCodeOf(Map<String, Object> row) {
+        Object entry = row.get("entryCode");
+        if (entry != null && StringUtils.hasText(String.valueOf(entry).trim())) {
+            return String.valueOf(entry).trim();
+        }
+        Object code = row.get("code");
+        return code == null ? "" : String.valueOf(code).trim();
+    }
+
+    private static String weighingSelectableSortKey(Map<String, Object> row) {
+        for (String key : new String[]{"updateTime", "submitTime", "weighDate", "createTime"}) {
+            Object v = row.get(key);
+            if (v != null && StringUtils.hasText(String.valueOf(v))) {
+                return String.valueOf(v).trim();
+            }
+        }
+        Object id = row.get("id");
+        return id == null ? "" : String.valueOf(id);
+    }
+
+    private static boolean weighingSelectableMatchesKeyword(Map<String, Object> row, String kw) {
+        if (!StringUtils.hasText(kw)) {
+            return true;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (String key : new String[]{
+                "entryCode", "code", "submitter", "vehicleModel", "vehicleType",
+                "supplier", "weighDate", "submitTime", "plateNumber", "weighmaster"
+        }) {
+            Object v = row.get(key);
+            if (v != null) {
+                sb.append(String.valueOf(v));
+            }
+        }
+        return sb.toString().toLowerCase(Locale.ROOT).replaceAll("\\s+", "").contains(kw);
+    }
+
+    /**
+     * 选号专用过磅镜像分页：关键字只匹配编号/车牌/提交人等 JSON 字段，避免 raw_data LIKE 扫图片。
+     */
+    private PageResult<List<Map<String, Object>>> listWeighingInspectionSelectableFromDb(int pageNo,
+                                                                                         int pageSize,
+                                                                                         String keyword) {
+        int safePage = Math.max(pageNo, 1);
+        int safeSize = Math.min(Math.max(pageSize, 1), 100);
+        String entryId = requireEntryId("weighing-inspection");
+        Map<String, String> fieldMap = JdyBusinessForms.fieldMapOf("weighing-inspection");
+        Map<String, String> labelToWidget = weighingInspectionWidgetMap();
+        String like = "%" + keyword.trim() + "%";
+        if (usePricingMirror()) {
+            LambdaQueryWrapper<JdyPricingFormData> wrapper = new LambdaQueryWrapper<>();
+            wrapper.eq(JdyPricingFormData::getEntryId, entryId);
+            applyWeighingSelectableKeywordPricing(wrapper, like, keyword.trim());
+            wrapper.orderByDesc(JdyPricingFormData::getJdyCreateTime).orderByDesc(JdyPricingFormData::getId);
+            Page<JdyPricingFormData> page = jdyPricingFormDataMapper.selectPage(new Page<>(safePage, safeSize), wrapper);
+            List<Map<String, Object>> records = new ArrayList<>();
+            for (JdyPricingFormData row : page.getRecords()) {
+                Map<String, Object> item = mapRow(row.getId(), row.getDataId(), row.getRawData(),
+                        row.getCreatorName(), row.getJdyCreateTime(), row.getJdyUpdateTime(), fieldMap, labelToWidget);
+                item.put("_source", JdyBusinessForms.SOURCE_PRICING);
+                records.add(item);
+            }
+            return new PageResult<>(page.getTotal(), records);
+        }
+        LambdaQueryWrapper<JdyFormData> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(JdyFormData::getEntryId, entryId);
+        applyWeighingSelectableKeyword(wrapper, like, keyword.trim());
+        wrapper.orderByDesc(JdyFormData::getJdyCreateTime).orderByDesc(JdyFormData::getId);
+        Page<JdyFormData> page = jdyFormDataMapper.selectPage(new Page<>(safePage, safeSize), wrapper);
+        List<Map<String, Object>> records = new ArrayList<>();
+        for (JdyFormData row : page.getRecords()) {
+            records.add(mapRow(row.getId(), row.getDataId(), row.getRawData(),
+                    row.getCreatorName(), row.getJdyCreateTime(), row.getJdyUpdateTime(), fieldMap, labelToWidget));
+        }
+        return new PageResult<>(page.getTotal(), records);
+    }
+
+    private static void applyWeighingSelectableKeyword(LambdaQueryWrapper<JdyFormData> wrapper,
+                                                       String like,
+                                                       String keyword) {
+        wrapper.and(w -> w.like(JdyFormData::getCreatorName, keyword)
+                .or().apply("JSON_UNQUOTE(JSON_EXTRACT(raw_data, '$.number')) LIKE {0}", like)
+                .or().apply("JSON_UNQUOTE(JSON_EXTRACT(raw_data, '$.code')) LIKE {0}", like)
+                .or().apply("JSON_UNQUOTE(JSON_EXTRACT(raw_data, '$.entryCode')) LIKE {0}", like)
+                .or().apply("JSON_UNQUOTE(JSON_EXTRACT(raw_data, '$.car_number')) LIKE {0}", like)
+                .or().apply("JSON_UNQUOTE(JSON_EXTRACT(raw_data, '$.plateNumber')) LIKE {0}", like));
+    }
+
+    private static void applyWeighingSelectableKeywordPricing(LambdaQueryWrapper<JdyPricingFormData> wrapper,
+                                                             String like,
+                                                             String keyword) {
+        wrapper.and(w -> w.like(JdyPricingFormData::getCreatorName, keyword)
+                .or().apply("JSON_UNQUOTE(JSON_EXTRACT(raw_data, '$.number')) LIKE {0}", like)
+                .or().apply("JSON_UNQUOTE(JSON_EXTRACT(raw_data, '$.code')) LIKE {0}", like)
+                .or().apply("JSON_UNQUOTE(JSON_EXTRACT(raw_data, '$.entryCode')) LIKE {0}", like)
+                .or().apply("JSON_UNQUOTE(JSON_EXTRACT(raw_data, '$.car_number')) LIKE {0}", like)
+                .or().apply("JSON_UNQUOTE(JSON_EXTRACT(raw_data, '$.plateNumber')) LIKE {0}", like));
     }
 
     /**
@@ -1552,7 +1766,7 @@ public class JdyBusinessDataService {
         Map<String, Object> item = new LinkedHashMap<>();
         item.put("id", id);
         item.put("dataId", firstNonBlank(raw.getString("_id"), raw.getString("data_id")));
-        String photoDate = formatDateTime(textOrEmpty(raw.get(dateWidget)));
+        String photoDate = formatDate(textOrEmpty(raw.get(dateWidget)));
         if (photoDate != null && photoDate.length() >= 10) {
             photoDate = photoDate.substring(0, 10);
         }
@@ -2000,8 +2214,11 @@ public class JdyBusinessDataService {
         Map<String, Object> item = mapRow(id, dataId, rawData, creator, createTime, updateTime, fieldMap, labelToWidget);
         if ("receipt".equals(bizKey) && item.get("datetime") instanceof String) {
             String dt = (String) item.get("datetime");
-            if (dt.length() >= 10) {
-                item.put("datetime", dt.substring(0, 10));
+            if (StringUtils.hasText(dt)) {
+                String day = formatDate(dt.trim());
+                if (StringUtils.hasText(day) && day.length() >= 10) {
+                    item.put("datetime", day.substring(0, 10));
+                }
             }
         }
         return item;
@@ -3262,7 +3479,10 @@ public class JdyBusinessDataService {
         if (field.toLowerCase(Locale.ROOT).contains("date")
                 || field.toLowerCase(Locale.ROOT).contains("time")
                 || "datetime".equals(field)) {
-            if (field.toLowerCase(Locale.ROOT).endsWith("date") && !field.toLowerCase(Locale.ROOT).contains("time")) {
+            // datetime / *Date：按上海日历日；含 time 的提交/更新时间保留时分秒
+            String lower = field.toLowerCase(Locale.ROOT);
+            if ("datetime".equals(lower)
+                    || (lower.endsWith("date") && !lower.contains("time"))) {
                 return formatDate(text);
             }
             return formatDateTime(text);
@@ -3357,12 +3577,25 @@ public class JdyBusinessDataService {
         if (!StringUtils.hasText(iso)) {
             return null;
         }
+        String text = iso.trim();
         try {
-            if (iso.endsWith("Z") || iso.contains("T")) {
-                return LocalDateTime.ofInstant(Instant.parse(iso), ZONE);
+            if (text.endsWith("Z")) {
+                return LocalDateTime.ofInstant(Instant.parse(text), ZONE);
             }
-            if (iso.length() >= 19) {
-                return LocalDateTime.parse(iso.substring(0, 19).replace(' ', 'T'));
+            if (text.contains("T")) {
+                // 带偏移（+08:00 / -05:00）按瞬时转上海；无偏移按墙上时间
+                try {
+                    return LocalDateTime.ofInstant(java.time.OffsetDateTime.parse(text).toInstant(), ZONE);
+                } catch (Exception ignore) {
+                    String body = text.length() >= 19 ? text.substring(0, 19) : text;
+                    return LocalDateTime.parse(body);
+                }
+            }
+            if (text.length() >= 19) {
+                return LocalDateTime.parse(text.substring(0, 19).replace(' ', 'T'));
+            }
+            if (text.length() >= 10 && text.charAt(4) == '-' && text.charAt(7) == '-') {
+                return LocalDateTime.parse(text.substring(0, 10) + "T00:00:00");
             }
         } catch (Exception ignored) {
             // ignore

@@ -179,6 +179,7 @@ export default function H5DisassemblyFormPage() {
   const [form] = Form.useForm();
   const [fileList, setFileList] = useState<UploadFile[]>([]);
   const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
   const [detailLoading, setDetailLoading] = useState(false);
   const [optionsLoading, setOptionsLoading] = useState(false);
   const [weighingEntryOptions, setWeighingEntryOptions] = useState<WeighingEntryOption[]>([]);
@@ -191,7 +192,15 @@ export default function H5DisassemblyFormPage() {
   const loadWeighingEntryOptions = useCallback(async (keyword?: string) => {
     setOptionsLoading(true);
     try {
-      const rows = await loadWeighingSelectableRows({ keyword });
+      const keep = editing?.entryCode?.trim() || '';
+      const rows = await loadWeighingSelectableRows({
+        keyword,
+        keepEntryCode: keep || undefined,
+        excludeUsedBizKey: BIZ_KEY,
+        extraUsedCodes: getLocalBizRows<Item>(BIZ_KEY)
+          .map((r) => String(r.entryCode || '').trim())
+          .filter(Boolean),
+      });
       const map = new Map<string, WeighingEntryOption>();
       rows.forEach((row) => {
         const opt = toWeighingOption(row);
@@ -203,7 +212,7 @@ export default function H5DisassemblyFormPage() {
     } finally {
       setOptionsLoading(false);
     }
-  }, []);
+  }, [editing?.entryCode]);
 
   const searchTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const handleEntrySearch = useCallback(
@@ -323,17 +332,31 @@ export default function H5DisassemblyFormPage() {
     }
   }, [editing, isEdit, form]);
 
+  const isEntryCodeAlreadyUsed = (code: string) => {
+    const keep = editing?.entryCode?.trim() || '';
+    if (!code || code === keep) return false;
+    return getLocalBizRows<Item>(BIZ_KEY).some((r) => String(r.entryCode || '').trim() === code);
+  };
+
   const handleSubmit = async () => {
-    if (isViewMode) return;
+    if (isViewMode || submittingRef.current) return;
+    submittingRef.current = true;
     setSubmitting(true);
     try {
       const values = await form.validateFields();
+      const entryCode = String(
+        (editing ? editing.entryCode : values.entryCode) || editing?.entryCode || '',
+      ).trim();
+      if (isEntryCodeAlreadyUsed(entryCode)) {
+        message.warning('该入场编号已添加过拆解，请选择其他编号');
+        return;
+      }
       const photos = await collectUploadImages(fileList, 9);
       const user = getStoredUser();
       const now = formatBizDateTime();
       const operator = user.nickname || user.username || '系统';
       const payload = {
-        entryCode: (editing ? editing.entryCode : values.entryCode) || editing?.entryCode || `CJ${Date.now()}`,
+        entryCode: entryCode || `CJ${Date.now()}`,
         weighDate: editing
           ? editing.weighDate
           : values.weighDate
@@ -384,6 +407,7 @@ export default function H5DisassemblyFormPage() {
     } catch (err) {
       notifyH5SubmitError(err);
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
@@ -430,7 +454,9 @@ export default function H5DisassemblyFormPage() {
             onOpenChange={(open) => {
               if (open && !isEdit) void loadWeighingEntryOptions();
             }}
-            notFoundContent={optionsLoading ? '加载中…' : '暂无过磅查验编号，可输入编号搜索'}
+            notFoundContent={
+              optionsLoading ? '加载中…' : '暂无可选编号（可输入搜索；已添加过的不可再选）'
+            }
           />
         </Form.Item>
         <Form.Item name="disassemblyDate" label="拆解日期" rules={[{ required: true, message: '请选择' }]}>

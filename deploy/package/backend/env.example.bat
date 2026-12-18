@@ -44,6 +44,20 @@ REM 工作通知 AgentId（付款申请抄送/测试通知）
 
 REM set DINGTALK_AGENT_ID=4699470741
 
+REM 第二组织（华翔共成HCR，与主组织并存；默认已写入 application-prod.yml）
+
+REM set DINGTALK_SECONDARY_ENABLED=true
+
+REM set DINGTALK_SECONDARY_CLIENT_ID=dingu7hmfyoqty2c59py
+
+REM set DINGTALK_SECONDARY_CLIENT_SECRET=your-secondary-secret
+
+REM set DINGTALK_SECONDARY_CORP_ID=dinged14c00f0e0daff8f2c783f7214b6d69
+
+REM set DINGTALK_SECONDARY_AGENT_ID=5197146248
+
+REM set DINGTALK_SECONDARY_STREAM_ENABLED=true
+
 REM 付款申请 ≥1 万走钉钉 OA（processCode 默认资金使用申请模板，可改成「资金付款申请」）
 
 REM set DINGTALK_PAYMENT_OA_THRESHOLD=10000

@@ -8,6 +8,7 @@ import {
   formatBizDateTime,
   getLocalBizRows,
 } from '@/utils/localBizStore';
+import { toBizDateString } from '@/utils/bizDate';
 
 export interface WeighingForScrappedVehicle {
   id?: number | string;
@@ -122,7 +123,7 @@ export async function ensureScrappedVehicleFromWeighing(
   }>('scrapped-vehicle', {
     entryCode,
     negotiation: norm(weighing.negotiation) || '议价',
-    weighDate: norm(weighing.weighDate),
+    weighDate: toBizDateString(weighing.weighDate) || norm(weighing.weighDate),
     netWeight: num(weighing.tonnage),
     supplier: norm(weighing.supplier),
     vehicleType: norm(weighing.vehicleType),

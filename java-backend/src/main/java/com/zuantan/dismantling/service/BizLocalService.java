@@ -45,8 +45,11 @@ public class BizLocalService {
         }
     }
 
+    /** 选号带图上限：与表单上传 max=9 一致，挑顶需带出全部查验照片。 */
+    private static final int SELECTABLE_IMAGE_LIMIT = 9;
+
     /**
-     * 选号用瘦身：只保留编号/时间/提交人及最多 2 张图片 URL，去掉 base64 与其它大字段，避免 H5 超时。
+     * 选号用瘦身：只保留编号/时间/提交人及最多 9 张图片 URL，去掉 base64 与其它大字段，避免 H5 超时。
      */
     public List<Map<String, Object>> slimRowsForSelectable(List<Map<String, Object>> rows) {
         if (rows == null || rows.isEmpty()) {
@@ -72,8 +75,21 @@ public class BizLocalService {
             copyIfPresent(slim, row, "updateTime");
             copyIfPresent(slim, row, "createTime");
             copyIfPresent(slim, row, "weighDate");
+            copyIfPresent(slim, row, "vehicleType");
             copyIfPresent(slim, row, "vehicleModel");
             copyIfPresent(slim, row, "supplier");
+            // 拆解/综合拆解选过磅编号后带入
+            copyIfPresent(slim, row, "tonnage");
+            copyIfPresent(slim, row, "netWeight");
+            copyIfPresent(slim, row, "weighmaster");
+            copyIfPresent(slim, row, "flatten");
+            copyIfPresent(slim, row, "operation");
+            copyIfPresent(slim, row, "bLevel");
+            copyIfPresent(slim, row, "iron");
+            copyIfPresent(slim, row, "aluminum");
+            copyIfPresent(slim, row, "ternary");
+            copyIfPresent(slim, row, "battery");
+            copyIfPresent(slim, row, "tire");
             slim.put("images", slimImageList(firstNonNull(row.get("images"), row.get("photos"), row.get("inspectionPhotos"))));
             List<String> pickTop = slimImageList(row.get("pickTopPhotos"));
             if (!pickTop.isEmpty()) {
@@ -118,12 +134,12 @@ public class BizLocalService {
 
     @SuppressWarnings("unchecked")
     private static List<String> slimImageList(Object raw) {
-        List<String> urls = new ArrayList<>(2);
+        List<String> urls = new ArrayList<>(SELECTABLE_IMAGE_LIMIT);
         if (!(raw instanceof List)) {
             return urls;
         }
         for (Object item : (List<Object>) raw) {
-            if (urls.size() >= 2) {
+            if (urls.size() >= SELECTABLE_IMAGE_LIMIT) {
                 break;
             }
             String url = null;
@@ -218,7 +234,7 @@ public class BizLocalService {
                 byCode.put(code, copy);
                 continue;
             }
-            // 同号合并：保留更新的时间字段，图片取并集（最多 2 张）
+            // 同号合并：保留更新的时间字段，图片取并集（最多 9 张，与上传上限一致）
             String prevSort = selectableSortKey(prev);
             String nextSort = selectableSortKey(raw);
             Map<String, Object> base = nextSort.compareTo(prevSort) >= 0 ? raw : prev;
@@ -233,7 +249,7 @@ public class BizLocalService {
             for (String u : imgs) {
                 if (u != null && !u.isEmpty() && !u.regionMatches(true, 0, "data:", 0, 5)) {
                     uniq.add(u);
-                    if (uniq.size() >= 2) {
+                    if (uniq.size() >= SELECTABLE_IMAGE_LIMIT) {
                         break;
                     }
                 }

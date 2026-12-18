@@ -61,6 +61,7 @@ function normalizeUser(u: UserInfo): UserInfo {
 function roleTag(role?: string, roleName?: string) {
   if (role === 'SUPER_ADMIN') return <Tag color="purple">超管</Tag>;
   if (role === 'INSPECTOR') return <Tag color="orange">{roleName || '查验员'}</Tag>;
+  if (role === 'GONGCHENG') return <Tag color="cyan">{roleName || '共成用户'}</Tag>;
   return <Tag>{roleName || role || '普通用户'}</Tag>;
 }
 

@@ -51,6 +51,27 @@ export function getPickTopSelectableRows<T = Record<string, unknown>>(opts?: {
   });
 }
 
+/** 过磅入场编号选号：服务端一次去重/排除已占用，关键字不扫 raw_data */
+export function getWeighingSelectableRows<T = Record<string, unknown>>(opts?: {
+  keepEntryCode?: string;
+  keyword?: string;
+  excludeUsedBizKey?: string;
+  timeout?: number;
+  silent?: boolean;
+}) {
+  return request<T[]>({
+    url: `/biz-local/selectable/weighing`,
+    method: 'get',
+    params: {
+      keepEntryCode: opts?.keepEntryCode || undefined,
+      keyword: opts?.keyword || undefined,
+      excludeUsedBizKey: opts?.excludeUsedBizKey || undefined,
+    },
+    timeout: opts?.timeout ?? 20000,
+    silent: opts?.silent,
+  });
+}
+
 /** 将本地扩展数据按行合并同步到服务端（同 id 覆盖，其它行保留） */
 export function putBizLocalRows<T>(bizKey: string, rows: T[]) {
   return request<null>({

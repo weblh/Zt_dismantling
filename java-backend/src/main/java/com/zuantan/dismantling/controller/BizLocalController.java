@@ -2,6 +2,7 @@ package com.zuantan.dismantling.controller;
 
 import com.zuantan.dismantling.common.Result;
 import com.zuantan.dismantling.service.BizLocalService;
+import com.zuantan.dismantling.service.JdyBusinessDataService;
 import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.*;
 
@@ -16,9 +17,12 @@ import java.util.Map;
 public class BizLocalController {
 
     private final BizLocalService bizLocalService;
+    private final JdyBusinessDataService jdyBusinessDataService;
 
-    public BizLocalController(BizLocalService bizLocalService) {
+    public BizLocalController(BizLocalService bizLocalService,
+                              JdyBusinessDataService jdyBusinessDataService) {
         this.bizLocalService = bizLocalService;
+        this.jdyBusinessDataService = jdyBusinessDataService;
     }
 
     /**
@@ -30,6 +34,23 @@ public class BizLocalController {
             @RequestParam(required = false) String keepEntryCode,
             @RequestParam(required = false) String keyword) {
         return Result.success(bizLocalService.listPickTopSelectable(keepEntryCode, keyword));
+    }
+
+    /**
+     * 过磅入场编号选号：拆解 / 综合拆解 / 查验照片 / 报废入库。
+     * 服务端一次合并镜像+biz_local、去重、排除已占用；关键字不扫 raw_data 全量。
+     */
+    @GetMapping("/selectable/weighing")
+    public Result<List<Map<String, Object>>> weighingSelectable(
+            @RequestParam(required = false) String keepEntryCode,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) String excludeUsedBizKey) {
+        try {
+            return Result.success(jdyBusinessDataService.listWeighingSelectable(
+                    keepEntryCode, keyword, excludeUsedBizKey));
+        } catch (RuntimeException e) {
+            return Result.error(e.getMessage());
+        }
     }
 
     /**

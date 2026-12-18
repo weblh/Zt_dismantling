@@ -20,6 +20,7 @@ import { ensureSettlementFromWeighing } from '@/utils/ensureSettlementFromWeighi
 import { ensureScrappedVehicleFromWeighing } from '@/utils/ensureScrappedVehicleFromWeighing';
 import { loadMergedBizRows } from '@/utils/loadMergedBizRows';
 import { compareSelectableNewestFirst, entryCodeOf } from '@/utils/productionChainData';
+import { parseBizDate, toBizDateString } from '@/utils/bizDate';
 import H5FormPage from '@app/components/H5FormPage';
 import { h5BackToList } from '@app/utils/h5Nav';
 import { notifyH5SubmitError } from '@app/utils/h5SubmitError';
@@ -70,9 +71,7 @@ function toReceiptPlateOption(row: Record<string, unknown>): ReceiptPlateOption 
 }
 
 function parseReceiptDate(val: unknown) {
-  if (!val) return undefined;
-  const d = dayjs(String(val));
-  return d.isValid() ? d : undefined;
+  return parseBizDate(val);
 }
 
 /** 过磅同步 type：√→收车/销户，×→议价 */
@@ -395,7 +394,8 @@ export default function H5WeighingInspectionFormPage() {
     );
     if (!hit) return;
     const dateVal = parseReceiptDate(hit.datetime);
-    // 仅回填回车日期/供应商等；过磅日期保持新建默认「今天」，避免被收货日带偏一天
+    // 只回填回车日期/供应商等。过磅日期保持新建时的「今天」，
+    // 禁止用收货日覆盖（旧逻辑会导致查验当天显示成昨天）。
     form.setFieldsValue({
       returnDate: dateVal,
       supplier: hit.supplier || undefined,
@@ -451,20 +451,15 @@ export default function H5WeighingInspectionFormPage() {
   }, []);
 
   useEffect(() => {
-    const toFormDate = (raw?: string) => {
-      if (!raw) return undefined;
-      const m = String(raw).trim().match(/^(\d{4}-\d{2}-\d{2})/);
-      return m ? dayjs(m[1]) : undefined;
-    };
     if (editing) {
       const rawType = String(editing.vehicleType || '').trim();
       const isKnown = KNOWN_VEHICLE_TYPES.has(rawType);
       form.setFieldsValue({
         code: editing.code,
         negotiation: mapNegotiation(editing.negotiation) || '销户',
-        weighDate: toFormDate(editing.weighDate) || dayjs(),
+        weighDate: parseBizDate(editing.weighDate) || dayjs(),
         plateNumber: editing.plateNumber,
-        returnDate: toFormDate(editing.returnDate) || dayjs(),
+        returnDate: parseBizDate(editing.returnDate) || dayjs(),
         vehicleType: isKnown ? rawType : '其他',
         vehicleTypeOther: isKnown || !rawType ? undefined : rawType,
         vehicleModel: editing.vehicleModel,
@@ -523,9 +518,9 @@ export default function H5WeighingInspectionFormPage() {
       const payload = {
         code: values.code || '',
         negotiation: values.negotiation || '',
-        weighDate: values.weighDate ? dayjs(values.weighDate).format('YYYY-MM-DD') : '',
+        weighDate: toBizDateString(values.weighDate) || dayjs().format('YYYY-MM-DD'),
         plateNumber: values.plateNumber || '',
-        returnDate: values.returnDate ? dayjs(values.returnDate).format('YYYY-MM-DD') : '',
+        returnDate: toBizDateString(values.returnDate),
         vehicleType,
         vehicleModel: values.vehicleModel || '',
         supplier: values.supplier || '',

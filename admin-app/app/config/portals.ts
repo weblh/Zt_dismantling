@@ -16,6 +16,7 @@ export const BIZ_PORTAL_ENTRIES: PortalEntry[] = [
   { path: '/business/vehicle-receipt-summary', title: '收车汇总', desc: '按日台数吨位总价', icon: 'BarChartOutlined', color: '#08979c' },
   { path: '/business/flatbed-payment-application', title: '大板付款', desc: '大板付款申请', icon: 'PayCircleOutlined', color: '#531dab' },
   { path: '/business/payment-application', title: '散户付款', desc: '散户结账付款', icon: 'PayCircleOutlined', color: '#722ed1' },
+  { path: '/basic/payee-info', title: '收款人', desc: '添加收款人信息', icon: 'BankOutlined', color: '#389e0d' },
   { path: '/sales/finished-product-approval', title: '成品审批', desc: '成品销售', icon: 'AuditOutlined', color: '#fa8c16' },
   { path: '/sales/finished-product-ledger', title: '成品台账', desc: '成品台账', icon: 'ProfileOutlined', color: '#faad14' },
   { path: '/sales/part-approval', title: '配件审批', desc: '配件销售', icon: 'FileDoneOutlined', color: '#2f54eb' },
@@ -69,7 +70,7 @@ export function resolveActiveTab(logicalPath: string): H5TabKey | null {
   if (path === '/prod') return 'prod';
   if (path === '/chat') return 'chat';
   if (path === '/mine') return 'mine';
-  if (path.startsWith('/business') || path.startsWith('/sales')) {
+  if (path.startsWith('/business') || path.startsWith('/sales') || path.startsWith('/basic')) {
     return 'biz';
   }
   if (path.startsWith('/chat') || path.startsWith('/customer-service')) return 'chat';

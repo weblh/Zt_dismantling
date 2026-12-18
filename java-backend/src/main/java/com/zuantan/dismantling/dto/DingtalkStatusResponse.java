@@ -1,11 +1,16 @@
 package com.zuantan.dismantling.dto;
 
+import java.util.List;
+import java.util.Map;
+
 public class DingtalkStatusResponse {
 
     private boolean connected;
     private String clientId;
     private boolean configured;
     private String message;
+    /** 各组织 Stream 状态（主组织 + secondary） */
+    private List<Map<String, Object>> orgs;
 
     public boolean isConnected() {
         return connected;
@@ -37,5 +42,13 @@ public class DingtalkStatusResponse {
 
     public void setMessage(String message) {
         this.message = message;
+    }
+
+    public List<Map<String, Object>> getOrgs() {
+        return orgs;
+    }
+
+    public void setOrgs(List<Map<String, Object>> orgs) {
+        this.orgs = orgs;
     }
 }

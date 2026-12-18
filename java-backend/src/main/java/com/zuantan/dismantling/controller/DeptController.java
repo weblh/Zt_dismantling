@@ -41,14 +41,16 @@ public class DeptController {
     /**
      * 从钉钉拉取组织架构。
      * @param syncUsers true 时同步部门下人员（手机号合并本地账号）
+     * @param org primary=主组织；secondary/hcr/gongcheng=共成第二组织
      */
     @PostMapping("/sync")
     public Result<OrgSyncResult> sync(
             @RequestParam(defaultValue = "true") boolean syncUsers,
+            @RequestParam(required = false) String org,
             HttpServletRequest request) {
         try {
             Long userId = (Long) request.getAttribute("userId");
-            return Result.success(deptService.syncFromDingTalk(userId, syncUsers));
+            return Result.success(deptService.syncFromDingTalk(userId, syncUsers, org));
         } catch (RuntimeException e) {
             return Result.error(e.getMessage());
         }

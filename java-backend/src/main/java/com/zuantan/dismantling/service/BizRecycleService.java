@@ -36,6 +36,7 @@ public class BizRecycleService {
     static {
         Map<String, String> m = new LinkedHashMap<>();
         m.put("receipt", "业务收货");
+        m.put("weighing-sync", "过磅同步数据");
         m.put("weighing-inspection", "过磅查验");
         m.put("inspection-photo", "查验照片");
         m.put("vehicle-photo", "异地车辆照片");
@@ -115,6 +116,15 @@ public class BizRecycleService {
             String recordId = normalizeId(item.getId());
             if (recordId == null && item.getPayload() != null) {
                 recordId = normalizeId(item.getPayload().get("id"));
+            }
+            // 镜像行偶发缺数字 id：用 dataId 作为墓碑键，列表仍按 dataId: 前缀排除
+            if (recordId == null) {
+                String fallbackDataId = firstText(
+                        item.getDataId(),
+                        item.getPayload() != null ? item.getPayload().get("dataId") : null);
+                if (fallbackDataId != null) {
+                    recordId = fallbackDataId;
+                }
             }
             if (recordId == null) {
                 continue;
@@ -384,9 +394,15 @@ public class BizRecycleService {
     private String buildTitle(String bizKey, Map<String, Object> payload, String entryCode) {
         String plate = firstText(payload.get("plateNumber"), payload.get("车牌号"));
         String supplier = firstText(payload.get("supplier"), payload.get("供应商"));
+        String tonnage = "weighing-sync".equals(bizKey)
+                ? firstText(payload.get("tonnage"), payload.get("吨位"))
+                : null;
         StringBuilder sb = new StringBuilder(bizLabel(bizKey));
         if (StringUtils.hasText(entryCode)) {
             sb.append(' ').append(entryCode);
+        }
+        if (StringUtils.hasText(tonnage)) {
+            sb.append(' ').append(tonnage).append('吨');
         }
         if (StringUtils.hasText(plate)) {
             sb.append(' ').append(plate);

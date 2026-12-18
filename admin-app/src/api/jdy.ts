@@ -214,7 +214,7 @@ export function getJdyBusinessData(
     pageSize?: number;
     keyword?: string;
     id?: number | string;
-    /** 选号瘦身：少字段、最多 2 张图 URL，避免 H5 超时 */
+    /** 选号瘦身：少字段、最多 9 张图 URL，避免 H5 超时 */
     slim?: boolean;
     /** 表头排序字段（对全量本库生效；兼容单列） */
     sortField?: string;

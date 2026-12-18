@@ -13,10 +13,12 @@ import com.zuantan.dismantling.service.JdyBusinessDataService;
 import com.zuantan.dismantling.service.JdyDashboardService;
 import com.zuantan.dismantling.service.JdyMirrorStoreService;
 import com.zuantan.dismantling.service.JdySyncService;
+import com.zuantan.dismantling.service.PricingMirrorSyncService;
 import com.zuantan.dismantling.service.SalesCodeService;
 import com.zuantan.dismantling.service.SalesStatisticsService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.web.bind.annotation.*;
 
 import javax.servlet.http.HttpServletRequest;
@@ -38,6 +40,8 @@ public class JdyController {
     private final SalesStatisticsService salesStatisticsService;
     private final SalesCodeService salesCodeService;
     private final AuthService authService;
+    /** 仅收车且 dashboard.pricing-mirror.enabled=true 时存在 */
+    private final ObjectProvider<PricingMirrorSyncService> pricingMirrorSyncService;
 
     public JdyController(JdySyncService jdySyncService,
                          JdyBusinessDataService jdyBusinessDataService,
@@ -46,7 +50,8 @@ public class JdyController {
                          DictService dictService,
                          SalesStatisticsService salesStatisticsService,
                          SalesCodeService salesCodeService,
-                         AuthService authService) {
+                         AuthService authService,
+                         ObjectProvider<PricingMirrorSyncService> pricingMirrorSyncService) {
         this.jdySyncService = jdySyncService;
         this.jdyBusinessDataService = jdyBusinessDataService;
         this.jdyDashboardService = jdyDashboardService;
@@ -55,6 +60,7 @@ public class JdyController {
         this.salesStatisticsService = salesStatisticsService;
         this.salesCodeService = salesCodeService;
         this.authService = authService;
+        this.pricingMirrorSyncService = pricingMirrorSyncService;
     }
 
     /** 仅超管与钉钉账号「刘欢」可触发简道云同步。 */
@@ -579,10 +585,29 @@ public class JdyController {
     public Result<Map<String, Object>> digitalDashboard(
             @RequestParam(required = false) Integer year,
             @RequestParam(required = false) String startDate,
-            @RequestParam(required = false) String endDate) {
+            @RequestParam(required = false) String endDate,
+            @RequestParam(required = false) String source) {
         try {
-            return Result.success(jdyDashboardService.getDigitalDashboard(year, startDate, endDate));
+            return Result.success(jdyDashboardService.getDigitalDashboard(year, startDate, endDate, source));
         } catch (RuntimeException e) {
+            return Result.error(e.getMessage());
+        }
+    }
+
+    /**
+     * 华成攒碳合屏：手动把议价库 jdy_pricing_form_data 同步到收车库。
+     * 仅收车进程且 dashboard.pricing-mirror.enabled=true 可用。
+     */
+    @PostMapping("/dashboard/sync-pricing-mirror")
+    public Result<Map<String, Object>> syncPricingMirror() {
+        PricingMirrorSyncService service = pricingMirrorSyncService.getIfAvailable();
+        if (service == null) {
+            return Result.error("议价镜像同步未启用（请确认收车实例且 dashboard.pricing-mirror.enabled=true）");
+        }
+        try {
+            return Result.success(service.syncNow());
+        } catch (RuntimeException e) {
+            log.error("手动同步议价镜像失败: {}", e.getMessage(), e);
             return Result.error(e.getMessage());
         }
     }

@@ -133,17 +133,18 @@ public class AuthController {
     public Result<LoginResponse> dingtalkQrCallback(@RequestBody Map<String, String> body) {
         try {
             return Result.success(dingTalkAuthService.loginByOauthCode(
-                    body.get("code"), body.get("state")));
+                    body.get("code"), body.get("state"), body.get("clientId")));
         } catch (RuntimeException e) {
             return Result.error(e.getMessage());
         }
     }
 
-    /** 钉钉工作台免登 */
+    /** 钉钉工作台免登（可传 corpId 指定组织，不传则按主→副顺序尝试） */
     @PostMapping("/dingtalk/free-login")
     public Result<LoginResponse> dingtalkFreeLogin(@RequestBody Map<String, String> body) {
         try {
-            return Result.success(dingTalkAuthService.loginByFreeCode(body.get("authCode")));
+            return Result.success(dingTalkAuthService.loginByFreeCode(
+                    body.get("authCode"), body.get("corpId")));
         } catch (RuntimeException e) {
             return Result.error(e.getMessage());
         }

@@ -159,6 +159,14 @@ html.is-h5 body {
   color: var(--h5-color-primary);
 }
 
+.h5-select-bar--wrap {
+  flex-wrap: wrap;
+}
+
+.h5-status-tabs {
+  margin-bottom: var(--h5-card-gap);
+}
+
 .h5-list-card__title-row {
   display: inline-flex;
   align-items: center;
@@ -245,6 +253,12 @@ html.is-h5 body {
 /* —— 审批 / 付款详情二级页（复用 PC 内容，无 Drawer 壳） —— */
 .h5-detail-page {
   padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+}
+
+/* 付款详情里转账凭证预览层级要盖过 H5 顶栏 */
+html.is-h5 .ant-image-preview-root,
+html.is-h5 .ant-image-preview-wrap {
+  z-index: 1200 !important;
 }
 
 .h5-detail-page__toolbar {

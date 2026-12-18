@@ -44,6 +44,7 @@ import SystemUsers from '@/pages/system/users';
 import SystemOrg from '@/pages/system/org';
 import SystemRoles from '@/pages/system/roles';
 import SystemMenus from '@/pages/system/menus';
+import SystemGongchengPermissions from '@/pages/system/gongcheng-permissions';
 import SystemDicts from '@/pages/system/dicts';
 import SystemRecycleBin from '@/pages/system/recycle-bin';
 import ForbiddenPage from '@/pages/system/forbidden';
@@ -74,6 +75,9 @@ import H5ChatPage from '@app/pages/chat';
 import H5ChatSessionPage from '@app/pages/chat/session';
 import H5SettlementFormPage from '@app/pages/business/settlement-form';
 import H5PaymentApplicationDetailPage from '@app/pages/business/payment-application-detail';
+import H5PaymentApplicationFormPage from '@app/pages/business/payment-application-form';
+import H5PayeeInfoPage from '@app/pages/basic/payee-info';
+import H5PayeeInfoFormPage from '@app/pages/basic/payee-info-form';
 import H5FinishedProductLedgerFormPage from '@app/pages/sales/finished-product-ledger-form';
 import H5PartLedgerFormPage from '@app/pages/sales/part-ledger-form';
 import H5FinishedProductApprovalDetailPage from '@app/pages/sales/finished-product-approval-detail';
@@ -264,7 +268,7 @@ export const adminRouteDefs: AdminRouteDef[] = [
   { path: 'basic/supplier', element: <Supplier />, h5Element: h5BizRemoved('供应商') },
   { path: 'basic/vehicle-model', element: <VehicleModel />, h5Element: h5BizRemoved('车辆型号') },
   { path: 'basic/product-name', element: <ProductName />, h5Element: h5BizRemoved('产品名称') },
-  { path: 'basic/payee-info', element: <PayeeInfo />, h5Element: h5BizRemoved('收款信息') },
+  { path: 'basic/payee-info', element: <PayeeInfo />, h5Element: <H5PayeeInfoPage /> },
   { path: 'basic/staff', element: <Staff />, h5Element: h5BizRemoved('生产人员') },
   {
     path: 'system/users',
@@ -319,6 +323,19 @@ export const adminRouteDefs: AdminRouteDef[] = [
     ),
   },
   {
+    path: 'system/gongcheng-permissions',
+    element: (
+      <SuperAdminRoute>
+        <SystemGongchengPermissions />
+      </SuperAdminRoute>
+    ),
+    h5Element: (
+      <SuperAdminRoute>
+        <H5PcOnlyTip title="共成权限配置" />
+      </SuperAdminRoute>
+    ),
+  },
+  {
     path: 'system/dicts',
     element: (
       <SuperAdminRoute>
@@ -348,6 +365,7 @@ export const adminRouteDefs: AdminRouteDef[] = [
   { path: 'business/receipt/form', element: <Navigate to="/business/receipt" replace />, h5Element: h5BizRemoved('收车单') },
   { path: 'business/settlement/form', element: <Navigate to="/business/settlement" replace />, h5Element: <H5SettlementFormPage /> },
   { path: 'business/vehicle-photo/form', element: <Navigate to="/business/vehicle-photo" replace />, h5Element: h5BizRemoved('车辆照片') },
+  { path: 'business/payment-application/form', element: <Navigate to="/business/payment-application" replace />, h5Element: <H5PaymentApplicationFormPage /> },
   { path: 'business/payment-application/detail', element: <Navigate to="/business/payment-application" replace />, h5Element: <H5PaymentApplicationDetailPage /> },
   { path: 'sales/finished-product-ledger/form', element: <Navigate to="/sales/finished-product-ledger" replace />, h5Element: <H5FinishedProductLedgerFormPage /> },
   { path: 'sales/part-ledger/form', element: <Navigate to="/sales/part-ledger" replace />, h5Element: <H5PartLedgerFormPage /> },
@@ -363,7 +381,7 @@ export const adminRouteDefs: AdminRouteDef[] = [
   { path: 'basic/supplier/form', element: <Navigate to="/basic/supplier" replace />, h5Element: h5BizRemoved('供应商') },
   { path: 'basic/vehicle-model/form', element: <Navigate to="/basic/vehicle-model" replace />, h5Element: h5BizRemoved('车辆型号') },
   { path: 'basic/product-name/form', element: <Navigate to="/basic/product-name" replace />, h5Element: h5BizRemoved('产品名称') },
-  { path: 'basic/payee-info/form', element: <Navigate to="/basic/payee-info" replace />, h5Element: h5BizRemoved('收款信息') },
+  { path: 'basic/payee-info/form', element: <Navigate to="/basic/payee-info" replace />, h5Element: <H5PayeeInfoFormPage /> },
   { path: 'basic/staff/form', element: <Navigate to="/basic/staff" replace />, h5Element: h5BizRemoved('生产人员') },
   { path: 'agriculture/recycle-certificate-daily/form', element: <Navigate to="/agriculture/recycle-certificate-daily" replace />, h5Element: h5BizRemoved('回收证明日报') },
   { path: 'agriculture/recycle-certificate-ledger/form', element: <Navigate to="/agriculture/recycle-certificate-ledger" replace />, h5Element: h5BizRemoved('回收证明台账') },
@@ -401,7 +419,7 @@ export const pricingChildDefs: AdminRouteDef[] = [
   { path: 'basic/supplier', element: <Supplier />, h5Element: h5BizRemoved('供应商') },
   { path: 'basic/vehicle-model', element: <VehicleModel />, h5Element: h5BizRemoved('车辆型号') },
   { path: 'basic/product-name', element: <ProductName />, h5Element: h5BizRemoved('产品名称') },
-  { path: 'basic/payee-info', element: <PayeeInfo />, h5Element: h5BizRemoved('收款信息') },
+  { path: 'basic/payee-info', element: <PayeeInfo />, h5Element: <H5PayeeInfoPage /> },
   { path: 'basic/staff', element: <Staff />, h5Element: h5BizRemoved('生产人员') },
   { path: 'business/receipt', element: <ReceiptPage />, h5Element: h5BizRemoved('收车单') },
   { path: 'business/vehicle-photo', element: <VehiclePhotoPage />, h5Element: h5BizRemoved('车辆照片') },
@@ -496,6 +514,7 @@ export const pricingChildDefs: AdminRouteDef[] = [
   { path: 'business/receipt/form', element: <Navigate to="/pricing/business/receipt" replace />, h5Element: h5BizRemoved('收车单') },
   { path: 'business/settlement/form', element: <Navigate to="/pricing/business/settlement" replace />, h5Element: <H5SettlementFormPage /> },
   { path: 'business/vehicle-photo/form', element: <Navigate to="/pricing/business/vehicle-photo" replace />, h5Element: h5BizRemoved('车辆照片') },
+  { path: 'business/payment-application/form', element: <Navigate to="/pricing/business/payment-application" replace />, h5Element: <H5PaymentApplicationFormPage /> },
   { path: 'business/payment-application/detail', element: <Navigate to="/pricing/business/payment-application" replace />, h5Element: <H5PaymentApplicationDetailPage /> },
   { path: 'sales/finished-product-ledger/form', element: <Navigate to="/pricing/sales/finished-product-ledger" replace />, h5Element: <H5FinishedProductLedgerFormPage /> },
   { path: 'sales/part-ledger/form', element: <Navigate to="/pricing/sales/part-ledger" replace />, h5Element: <H5PartLedgerFormPage /> },
@@ -511,7 +530,7 @@ export const pricingChildDefs: AdminRouteDef[] = [
   { path: 'basic/supplier/form', element: <Navigate to="/pricing/basic/supplier" replace />, h5Element: h5BizRemoved('供应商') },
   { path: 'basic/vehicle-model/form', element: <Navigate to="/pricing/basic/vehicle-model" replace />, h5Element: h5BizRemoved('车辆型号') },
   { path: 'basic/product-name/form', element: <Navigate to="/pricing/basic/product-name" replace />, h5Element: h5BizRemoved('产品名称') },
-  { path: 'basic/payee-info/form', element: <Navigate to="/pricing/basic/payee-info" replace />, h5Element: h5BizRemoved('收款信息') },
+  { path: 'basic/payee-info/form', element: <Navigate to="/pricing/basic/payee-info" replace />, h5Element: <H5PayeeInfoFormPage /> },
   { path: 'basic/staff/form', element: <Navigate to="/pricing/basic/staff" replace />, h5Element: h5BizRemoved('生产人员') },
   { path: 'agriculture/recycle-certificate-daily/form', element: <Navigate to="/pricing/agriculture/recycle-certificate-daily" replace />, h5Element: h5BizRemoved('回收证明日报') },
   { path: 'agriculture/recycle-certificate-ledger/form', element: <Navigate to="/pricing/agriculture/recycle-certificate-ledger" replace />, h5Element: h5BizRemoved('回收证明台账') },

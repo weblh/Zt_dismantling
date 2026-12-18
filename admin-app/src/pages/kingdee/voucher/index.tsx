@@ -26,12 +26,12 @@ import {
   getLocalBizRows,
   addLocalBizRow,
   upsertLocalBizRow,
-  deleteLocalBizRows,
   setLocalBizRows,
   flushBizLocalServerSync,
 } from '@/utils/localBizStore';
 import { getStoredUser } from '@/config/apps';
 import { useIsMobile } from '@/hooks/useIsMobile';
+import { useMenuAccess } from '@/contexts/MenuAccessContext';
 import BusinessJdySyncButtons from '@/components/BusinessJdySyncButtons';
 import {
   getJdyBusinessData,
@@ -47,6 +47,7 @@ import { useListTableConfig } from '@/hooks/useListTableConfig';
 import { useServerListQuery } from '@/hooks/useServerListQuery';
 import { getPageListConfig, setPageSearchFieldKeys } from '@/utils/listUiConfig';
 import type { FieldFilterOp } from '@/utils/fieldFilterOps';
+import { moveBizRowsToRecycleBin } from '@/utils/bizSoftDelete';
 
 const BIZ_KEY = 'weighing-sync';
 const PAGE_LIST_KEY = 'kingdee.voucher';
@@ -126,6 +127,8 @@ function rowSavingKey(row: SyncDataItem) {
 
 export default function SyncDataPage() {
   const isMobile = useIsMobile();
+  const { canDeleteBiz } = useMenuAccess();
+  const canDelete = canDeleteBiz(BIZ_KEY);
   const [items, setItems] = useState<SyncDataItem[]>([]);
   const [total, setTotal] = useState(0);
   const [pageNo, setPageNo] = useState(1);
@@ -456,38 +459,35 @@ export default function SyncDataPage() {
   };
 
   const handleDelete = () => {
+    if (!canDelete) {
+      message.warning('无删除权限');
+      return;
+    }
     if (selectedRowKeys.length === 0) {
       message.warning('请先勾选要删除的数据');
       return;
     }
-    const selected = items.filter((row) =>
-      selectedRowKeys.includes(String(row.dataId || row.id)),
-    );
-    const localIds = selected
-      .filter((row) => !row.dataId)
-      .map((row) => row.id);
-    const remoteCount = selected.length - localIds.length;
-    if (localIds.length === 0) {
-      message.warning(
-        remoteCount > 0
-          ? '简道云同步数据请在简道云中删除；本地新增数据可勾选后删除'
-          : '请先勾选要删除的数据',
-      );
+    // rowKey 为 dataId || id，需按同一规则匹配勾选行
+    const keySet = new Set(selectedRowKeys.map(String));
+    const rows = items.filter((row) => keySet.has(String(row.dataId || row.id)));
+    if (!rows.length) {
+      message.warning('勾选的数据不在当前列表中，请重新勾选');
       return;
     }
     Modal.confirm({
-      title: '确认删除？',
-      content:
-        remoteCount > 0
-          ? `将删除 ${localIds.length} 条本地数据；另有 ${remoteCount} 条简道云数据无法在此删除。`
-          : `将删除选中的 ${localIds.length} 条本地数据。`,
-      okText: '删除',
+      title: '确认删除',
+      content: `将选中的 ${rows.length} 条过磅同步数据移入回收站，可在「系统管理 → 回收站」恢复或彻底删除。`,
+      okText: '移入回收站',
       okType: 'danger',
       cancelText: '取消',
-      onOk: () => {
-        deleteLocalBizRows(BIZ_KEY, localIds);
-        message.success(`已删除 ${localIds.length} 条`);
+      onOk: async () => {
+        const count = await moveBizRowsToRecycleBin(BIZ_KEY, rows);
+        message.success(`已移入回收站 ${count} 条`);
         setSelectedRowKeys([]);
+        setItems((prev) =>
+          prev.filter((row) => !keySet.has(String(row.dataId || row.id))),
+        );
+        setTotal((t) => Math.max(0, t - count));
         setReloadKey((k) => k + 1);
       },
     });
@@ -503,6 +503,18 @@ export default function SyncDataPage() {
   return (
     <div className="page-container">
       <Card title="过磅同步数据">
+        <div
+          style={{
+            marginBottom: 12,
+            padding: '8px 12px',
+            background: '#fffbe6',
+            color: '#ad6800',
+            border: '1px solid #ffe58f',
+            borderRadius: 6,
+          }}
+        >
+          删除会移入「系统管理 → 回收站」（含地磅/镜像数据），列表不再显示；可在回收站恢复或彻底删除。
+        </div>
         <div
           style={{
             display: 'flex',
@@ -524,9 +536,11 @@ export default function SyncDataPage() {
                 setReloadKey((k) => k + 1);
               }}
             />
-            <Button icon={<DeleteOutlined />} danger onClick={handleDelete}>
-              删除
-            </Button>
+            {canDelete ? (
+              <Button icon={<DeleteOutlined />} danger onClick={handleDelete}>
+                删除
+              </Button>
+            ) : null}
             <Tooltip title="恢复默认列宽与列顺序">
               <Button
                 icon={<ColumnWidthOutlined />}

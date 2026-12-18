@@ -1,7 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button, Divider, Form, Input, Tabs, message } from 'antd';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { dingtalkFreeLogin, dingtalkQrCallback, getDingtalkQrConfig, login } from '@/api/auth';
+import {
+  dingtalkFreeLogin,
+  dingtalkQrCallback,
+  getDingtalkQrConfig,
+  login,
+  type DingtalkOrgItem,
+} from '@/api/auth';
 import IcpBeianLink from '@/components/IcpBeianLink';
 import { currentAppBrandName, isBargainApp } from '@/config/apps';
 import { isDingTalkEnv, requestDingTalkAuthCode } from '@/utils/dingtalk';
@@ -11,11 +17,29 @@ function persistLogin(token: string, user: unknown) {
   setAuth(token, user);
 }
 
+function collectCorpIds(orgs: DingtalkOrgItem[] | undefined, preferred?: string | null): string[] {
+  const ordered: string[] = [];
+  const push = (id?: string | null) => {
+    const v = (id || '').trim();
+    if (v && !ordered.includes(v)) ordered.push(v);
+  };
+  push(preferred);
+  if (orgs?.length) {
+    const primary = orgs.find((o) => o.primary);
+    push(primary?.corpId);
+    for (const o of orgs) push(o.corpId);
+  }
+  push(import.meta.env.VITE_DINGTALK_CORP_ID as string | undefined);
+  push('dingcb1f88f31ec617c6f5bf40eda33b7ba0');
+  return ordered;
+}
+
 export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [qrLoading, setQrLoading] = useState(false);
   const [freeLoading, setFreeLoading] = useState(false);
   const [authUrl, setAuthUrl] = useState('');
+  const orgsRef = useRef<DingtalkOrgItem[]>([]);
   const navigate = useNavigate();
   const [params] = useSearchParams();
 
@@ -30,10 +54,11 @@ export default function LoginPage() {
       void handleOauthCallback(code, state || '');
       return;
     }
-    void loadQr();
-    if (isDingTalkEnv()) {
-      void tryFreeLogin();
-    }
+    void loadQr().then(() => {
+      if (isDingTalkEnv()) {
+        void tryFreeLogin();
+      }
+    });
   }, [navigate, params]);
 
   const loadQr = async () => {
@@ -41,6 +66,7 @@ export default function LoginPage() {
       setQrLoading(true);
       const res = await getDingtalkQrConfig();
       setAuthUrl(res.data.authUrl);
+      orgsRef.current = res.data.orgs || [];
     } catch {
       // ignore
     } finally {
@@ -65,13 +91,25 @@ export default function LoginPage() {
   const tryFreeLogin = async () => {
     try {
       setFreeLoading(true);
-      const authCode = await requestDingTalkAuthCode();
-      const res = await dingtalkFreeLogin({ authCode });
-      persistLogin(res.data.token, res.data.user);
-      message.success('钉钉免登成功');
-      navigate('/app', { replace: true });
-    } catch (e) {
-      console.warn('钉钉免登未完成', e);
+      const preferred = params.get('corpId');
+      const corpIds = collectCorpIds(orgsRef.current, preferred);
+      let lastError: unknown;
+      for (const corpId of corpIds) {
+        try {
+          const authCode = await requestDingTalkAuthCode(corpId);
+          const res = await dingtalkFreeLogin({ authCode, corpId });
+          persistLogin(res.data.token, res.data.user);
+          message.success('钉钉免登成功');
+          navigate('/app', { replace: true });
+          return;
+        } catch (e) {
+          lastError = e;
+          console.warn('钉钉免登尝试失败', corpId, e);
+        }
+      }
+      if (lastError) {
+        console.warn('钉钉免登未完成', lastError);
+      }
     } finally {
       setFreeLoading(false);
     }

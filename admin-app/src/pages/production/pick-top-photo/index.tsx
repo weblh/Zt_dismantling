@@ -278,9 +278,9 @@ export default function PickTopPhoto() {
         }));
         let merged = remote;
 
-        // 列表回填：挑顶单若缺查验照片，按入场编号从查验照片带出
+        // 列表回填：挑顶单缺查验图或张数偏少时，按入场编号从查验照片补全（最多 9 张）
         const needFillCodes = merged
-          .filter((r) => !(r.inspectionPhotos || []).length && r.entryCode)
+          .filter((r) => r.entryCode && (r.inspectionPhotos || []).length < 9)
           .map((r) => String(r.entryCode).trim());
         if (needFillCodes.length) {
           const needSet = new Set(needFillCodes);
@@ -290,13 +290,18 @@ export default function PickTopPhoto() {
             if (!code || !needSet.has(code)) return;
             const imgs = normalizeImages(row.images);
             if (!imgs.length) return;
-            inspMap.set(code, [...(inspMap.get(code) || []), ...imgs].slice(0, 8));
+            inspMap.set(
+              code,
+              Array.from(new Set([...(inspMap.get(code) || []), ...imgs])).slice(0, 9),
+            );
           };
           (await loadMergedBizRows('inspection-photo', { maxPages: 15 })).forEach(pushInsp);
           merged = merged.map((r) => {
-            if ((r.inspectionPhotos || []).length || !r.entryCode) return r;
+            if (!r.entryCode) return r;
             const imgs = inspMap.get(String(r.entryCode).trim());
             if (!imgs?.length) return r;
+            const current = r.inspectionPhotos || [];
+            if (current.length >= imgs.length) return r;
             const next = { ...r, inspectionPhotos: imgs };
             try {
               upsertLocalBizRow<PickTopPhotoItem>('pick-top-photo', next);
@@ -308,7 +313,7 @@ export default function PickTopPhoto() {
         }
 
         if (cancelled) return;
-        setDataSource(remote);
+        setDataSource(merged);
         setTotal(res.data?.total || 0);
       } catch {
         if (!cancelled) {

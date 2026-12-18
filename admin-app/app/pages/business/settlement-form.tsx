@@ -17,6 +17,7 @@ import {
   TOTAL_PRICE_FACTOR_KEYS,
 } from '@/utils/settlementTotalPrice';
 import { normalizeTernaryBatteryMark } from '@/utils/ternaryBatteryMark';
+import { parseBizDate, toBizDateString } from '@/utils/bizDate';
 import H5FormPage from '@app/components/H5FormPage';
 import { h5BackToList } from '@app/utils/h5Nav';
 
@@ -59,11 +60,6 @@ export default function H5SettlementFormPage() {
   );
 
   useEffect(() => {
-    const toFormDate = (raw: string | undefined) => {
-      if (!raw) return undefined;
-      const m = String(raw).trim().match(/^(\d{4}-\d{2}-\d{2})/);
-      return m ? dayjs(m[1]) : undefined;
-    };
     if (editing) {
       const status =
         editing.settlementStatus === 'settled' || editing.settlementStatus === '已结账'
@@ -73,8 +69,8 @@ export default function H5SettlementFormPage() {
       form.setFieldsValue({
         settlementStatus: status,
         code: editing.code,
-        returnDate: toFormDate(editing.returnDate) || dayjs(),
-        weighDate: toFormDate(editing.weighDate) || dayjs(),
+        returnDate: parseBizDate(editing.returnDate) || dayjs(),
+        weighDate: parseBizDate(editing.weighDate) || dayjs(),
         plateNumber: editing.plateNumber,
         vehicleType: editing.vehicleType,
         vehicleModel: editing.vehicleModel,
@@ -82,6 +78,8 @@ export default function H5SettlementFormPage() {
         salesperson: editing.salesperson,
         returnLocation: editing.returnLocation,
         tonnage: editing.tonnage,
+        iron: editing.iron,
+        aluminum: editing.aluminum,
         deductNetWeight: editing.deductNetWeight,
         kgDiff: editing.kgDiff,
         deductBattery: editing.deductBattery,
@@ -100,6 +98,9 @@ export default function H5SettlementFormPage() {
         returnDate: dayjs(),
         settlementStatus: 'unsettled',
         code: `JZ${Date.now().toString().slice(-6)}`,
+        iron: null,
+        aluminum: null,
+        deductIronRing: null,
         unitPrice: null,
         totalPrice: null,
       });
@@ -129,8 +130,8 @@ export default function H5SettlementFormPage() {
       const payload = {
         settlementStatus: values.settlementStatus || 'unsettled',
         code: values.code || `JZ${Date.now().toString().slice(-6)}`,
-        returnDate: values.returnDate ? dayjs(values.returnDate).format('YYYY-MM-DD') : '',
-        weighDate: values.weighDate ? dayjs(values.weighDate).format('YYYY-MM-DD') : '',
+        returnDate: toBizDateString(values.returnDate),
+        weighDate: toBizDateString(values.weighDate),
         plateNumber: values.plateNumber || '',
         vehicleType: values.vehicleType || '',
         vehicleModel: values.vehicleModel || '',
@@ -138,8 +139,8 @@ export default function H5SettlementFormPage() {
         salesperson: values.salesperson || '',
         returnLocation: values.returnLocation || '',
         tonnage,
-        iron: Number(editing?.iron || 0),
-        aluminum: Number(editing?.aluminum || 0),
+        iron: Number(values.iron ?? editing?.iron ?? 0),
+        aluminum: Number(values.aluminum ?? editing?.aluminum ?? 0),
         // 三元/电瓶为 √/× 标记，禁止 Number() 写成 0
         ternary: normalizeTernaryBatteryMark(editing?.ternary),
         battery: normalizeTernaryBatteryMark(editing?.battery),
@@ -238,6 +239,15 @@ export default function H5SettlementFormPage() {
         </Form.Item>
         <Form.Item name="tonnage" label="吨位">
           <InputNumber style={{ width: '100%' }} min={0} step={0.01} />
+        </Form.Item>
+        <Form.Item name="iron" label="铁 / 铁圈">
+          <InputNumber style={{ width: '100%' }} min={0} step={0.01} />
+        </Form.Item>
+        <Form.Item name="aluminum" label="铝 / 铝圈">
+          <InputNumber style={{ width: '100%' }} min={0} step={0.01} />
+        </Form.Item>
+        <Form.Item name="deductIronRing" label="扣铁圈">
+          <InputNumber style={{ width: '100%' }} min={0} step={1} precision={0} />
         </Form.Item>
         <Form.Item name="unitPrice" label="单价">
           <InputNumber style={{ width: '100%' }} min={0} step={1} precision={0} />

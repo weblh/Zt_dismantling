@@ -8,6 +8,7 @@
  *
  * 选号上游映射：
  * - 过磅查验 → 查验照片 / 报废入库 / 拆解 / 综合拆解  → loadWeighingSelectableRows
+ *   （优先一次 /biz-local/selectable/weighing，与挑顶同模式）
  * - 挑顶照片 ← 过磅查验 + 报废入库 + 查验照片（有图则带出）→ loadPickTopSelectableRows
  *   不要求先做查验/入库顺序；近 2 天未挑顶即可选，有查验图则自动带图。
  */
@@ -261,7 +262,7 @@ function mapToPickTopSelectableRow(row: Record<string, unknown>): PickTopSelecta
   if (!code) return null;
   const images = normalizeBizImages(row.images ?? row.photos ?? row.inspectionPhotos)
     .filter((u) => u && !/^data:/i.test(u))
-    .slice(0, 2);
+    .slice(0, 9);
   return {
     key: code,
     entryCode: code,
@@ -323,7 +324,7 @@ async function loadPickTopSelectableRowsUncached(options?: {
       selectableTimeMs(row) >= selectableTimeMs(prev as unknown as Record<string, unknown>);
     const imgs = [...(prev.images || []), ...(mapped.images || [])]
       .filter(Boolean)
-      .slice(0, 2);
+      .slice(0, 9);
     map.set(mapped.entryCode, {
       ...(preferIncoming ? { ...prev, ...mapped } : prev),
       images: imgs.length ? imgs : prev.images,

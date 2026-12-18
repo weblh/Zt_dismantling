@@ -129,7 +129,8 @@ public class RoleService {
         }
         if (AppPermissionUtil.ROLE_SUPER_ADMIN.equals(role.getCode())
                 || AppPermissionUtil.ROLE_USER.equals(role.getCode())
-                || AppPermissionUtil.ROLE_INSPECTOR.equals(role.getCode())) {
+                || AppPermissionUtil.ROLE_INSPECTOR.equals(role.getCode())
+                || AppPermissionUtil.ROLE_GONGCHENG.equals(role.getCode())) {
             throw new RuntimeException("系统内置角色不可删除");
         }
         Long used = userMapper.selectCount(new LambdaQueryWrapper<SysUser>().eq(SysUser::getRole, role.getCode()));

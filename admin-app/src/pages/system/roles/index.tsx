@@ -33,7 +33,7 @@ import { useIsMobile } from '@/hooks/useIsMobile';
 import { useListTableConfig } from '@/hooks/useListTableConfig';
 
 const PAGE_LIST_KEY = 'system.roles';
-const BUILTIN = new Set(['SUPER_ADMIN', 'USER', 'INSPECTOR']);
+const BUILTIN = new Set(['SUPER_ADMIN', 'USER', 'INSPECTOR', 'GONGCHENG']);
 
 export default function SystemRolesPage() {
   const isMobile = useIsMobile();

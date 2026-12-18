@@ -12,6 +12,8 @@ public final class AppPermissionUtil {
     public static final String ROLE_USER = "USER";
     /** 查验员：查验模块数据权限默认仅本人，且可变更权限分类 */
     public static final String ROLE_INSPECTOR = "INSPECTOR";
+    /** 广州华翔共成 / HCR 第二组织用户 */
+    public static final String ROLE_GONGCHENG = "GONGCHENG";
 
     public static final String APP_RECEIPT = "receipt";
     public static final String APP_PRICING = "pricing";
@@ -61,7 +63,10 @@ public final class AppPermissionUtil {
     }
 
     public static boolean isValidRole(String role) {
-        return ROLE_SUPER_ADMIN.equals(role) || ROLE_USER.equals(role) || ROLE_INSPECTOR.equals(role);
+        return ROLE_SUPER_ADMIN.equals(role)
+                || ROLE_USER.equals(role)
+                || ROLE_INSPECTOR.equals(role)
+                || ROLE_GONGCHENG.equals(role);
     }
 
     public static List<String> parsePermissions(String raw) {

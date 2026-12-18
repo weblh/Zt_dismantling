@@ -8,6 +8,7 @@ import {
   formatBizDateTime,
   getLocalBizRows,
 } from '@/utils/localBizStore';
+import { toBizDateString } from '@/utils/bizDate';
 import { normalizeTernaryBatteryMark } from '@/utils/ternaryBatteryMark';
 
 export interface WeighingForSettlement {
@@ -86,12 +87,11 @@ export async function ensureSettlementFromWeighing(
       ? String(weighing.id)
       : '';
   // 过磅日期优先用查验单；缺失时回退今天，避免汇总/筛选丢数
-  const weighDateRaw = norm(weighing.weighDate);
+  // 用本地日历日解析，避免 ISO(Z) 被 slice(0,10) 收成昨天
   const weighDate =
-    weighDateRaw.match(/^\d{4}-\d{2}-\d{2}/)?.[0] || now.slice(0, 10);
-  const returnDateRaw = norm(weighing.returnDate);
+    toBizDateString(weighing.weighDate) || now.slice(0, 10);
   const returnDate =
-    returnDateRaw.match(/^\d{4}-\d{2}-\d{2}/)?.[0] || returnDateRaw || weighDate;
+    toBizDateString(weighing.returnDate) || weighDate;
 
   const row = addLocalBizRow<{
     id: number;

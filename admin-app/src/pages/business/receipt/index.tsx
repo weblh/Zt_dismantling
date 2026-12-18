@@ -53,6 +53,7 @@ import {
   exportListRows,
   formatBoolCell,
   mergeImportedRows,
+  normalizeExcelDateCell,
   parseBoolCell,
 } from '@/utils/excelIo';
 import { fetchAllFilteredBizRows } from '@/utils/fetchAllFilteredBizRows';
@@ -85,6 +86,7 @@ const RECEIPT_EXCEL_COLUMNS: ExcelColumn[] = [
     key: 'datetime',
     title: '日期时间',
     aliases: ['日期时间(年-月-日)', '日期时间(年-月-日)(必填)', '日期'],
+    importParse: (raw) => normalizeExcelDateCell(raw),
   },
   {
     key: 'bigTruck',
@@ -646,10 +648,12 @@ export default function ReceiptPage() {
         selectedRowKeys,
         columns: RECEIPT_EXCEL_COLUMNS,
         fileName: '业务收货',
+        expectedTotal: total,
         fetchAllRows: () =>
           fetchAllFilteredBizRows<ReceiptItem>(BIZ_KEY, {
             keyword: keyword || undefined,
             ...listQuery,
+            expectedTotal: total,
           }),
       });
     } finally {
@@ -667,12 +671,7 @@ export default function ReceiptPage() {
     const normalized: Record<string, unknown>[] = [];
     rows.forEach((r, idx) => {
       const supplierName = String(r.supplierName ?? '').trim();
-      const datetimeRaw = String(r.datetime ?? '').trim();
-      const datetime = datetimeRaw
-        ? dayjs(datetimeRaw).isValid()
-          ? dayjs(datetimeRaw).format('YYYY-MM-DD')
-          : datetimeRaw.slice(0, 10)
-        : '';
+      const datetime = normalizeExcelDateCell(r.datetime);
       const plateNo = String(r.plateNo ?? '').trim();
       // 散户可不填；大板车数据填车牌。字面量「大板车」视为未填
       const bigTruckRaw = String(r.bigTruck ?? '').trim();
@@ -817,9 +816,17 @@ export default function ReceiptPage() {
             <Button icon={<ImportOutlined />} onClick={handleImport}>
               导入
             </Button>
-            <Tooltip title={selectedRowKeys.length ? `导出勾选的 ${selectedRowKeys.length} 条` : '未勾选时导出当前筛选的全部数据'}>
+            <Tooltip
+              title={
+                selectedRowKeys.length && selectedRowKeys.length < dataSource.length
+                  ? `导出勾选的 ${selectedRowKeys.length} 条`
+                  : '导出当前筛选条件下的全部数据（含跨页；表头全选也按全部筛选导出）'
+              }
+            >
               <Button icon={<ExportOutlined />} loading={exporting} onClick={() => void handleExport()}>
-                {selectedRowKeys.length ? `导出(${selectedRowKeys.length})` : '导出'}
+                {selectedRowKeys.length && selectedRowKeys.length < dataSource.length
+                  ? `导出(${selectedRowKeys.length})`
+                  : '导出'}
               </Button>
             </Tooltip>
             {canDelete ? (

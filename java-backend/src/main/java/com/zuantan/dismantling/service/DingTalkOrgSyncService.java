@@ -6,6 +6,8 @@ import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.zuantan.dismantling.config.DingtalkOrgCredential;
+import com.zuantan.dismantling.config.DingtalkOrgRegistry;
 import com.zuantan.dismantling.dto.OrgSyncResult;
 import com.zuantan.dismantling.entity.SysDept;
 import com.zuantan.dismantling.entity.SysUser;
@@ -20,7 +22,6 @@ import okhttp3.RequestBody;
 import okhttp3.Response;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -54,36 +55,53 @@ public class DingTalkOrgSyncService {
     private static final String USER_GET_URL = "https://oapi.dingtalk.com/topapi/v2/user/get";
     private static final long ROOT_DEPT_ID = 1L;
     private static final int USER_PAGE_SIZE = 100;
+    /** 钉钉通讯录接口约 20 QPS，间隔 80ms 留余量 */
+    private static final long API_MIN_INTERVAL_MS = 80L;
+    private static final int API_MAX_ATTEMPTS = 5;
+    private static final long API_RETRY_BASE_DELAY_MS = 1000L;
 
     private final OkHttpClient httpClient = new OkHttpClient.Builder()
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
             .build();
 
+    private final Object apiRateLock = new Object();
+    private long lastApiCallAtMs = 0L;
+
     private final SysDeptMapper deptMapper;
     private final SysUserMapper userMapper;
+    private final DingtalkOrgRegistry orgRegistry;
 
-    @Value("${dingtalk.stream.client-id:}")
-    private String clientId;
-
-    @Value("${dingtalk.stream.client-secret:}")
-    private String clientSecret;
-
-    public DingTalkOrgSyncService(SysDeptMapper deptMapper, SysUserMapper userMapper) {
+    public DingTalkOrgSyncService(SysDeptMapper deptMapper, SysUserMapper userMapper,
+                                  DingtalkOrgRegistry orgRegistry) {
         this.deptMapper = deptMapper;
         this.userMapper = userMapper;
+        this.orgRegistry = orgRegistry;
     }
 
     public OrgSyncResult syncAll(boolean syncUsers) {
-        if (!StringUtils.hasText(clientId) || !StringUtils.hasText(clientSecret)) {
-            throw new RuntimeException("未配置钉钉 Client ID/Secret（dingtalk.stream.client-id/secret）");
+        return syncAll(syncUsers, null);
+    }
+
+    /**
+     * @param orgKey null/primary=主组织；secondary/hcr=第二组织（共成）
+     */
+    public OrgSyncResult syncAll(boolean syncUsers, String orgKey) {
+        DingtalkOrgCredential cred = resolveCredential(orgKey);
+        if (!cred.isConfigured()) {
+            throw new RuntimeException("未配置钉钉 Client ID/Secret（组织: " + cred.getKey() + "）");
         }
         try {
-            String token = getAppAccessToken();
+            String token = getAppAccessToken(cred);
             List<JSONObject> remoteDepts = fetchAllDepartments(token);
             OrgSyncResult result = upsertDepartments(remoteDepts);
             if (syncUsers) {
-                syncUsersFromDepartments(token, remoteDepts, result);
+                String defaultRole = (!cred.isPrimary() && "hcr".equalsIgnoreCase(cred.getKey()))
+                        || (!cred.isPrimary() && "gongcheng".equalsIgnoreCase(cred.getKey()))
+                        || !cred.isPrimary()
+                        ? AppPermissionUtil.ROLE_GONGCHENG
+                        : AppPermissionUtil.ROLE_USER;
+                syncUsersFromDepartments(token, remoteDepts, result, defaultRole);
                 if (result.getUserUpserted() == 0 && result.getUserSkipped() == 0) {
                     throw new IOException(
                             "未拉取到任何人员。请确认钉钉应用已开通「通讯录部门成员读权限」「成员信息读权限」"
@@ -91,7 +109,8 @@ public class DingTalkOrgSyncService {
                 }
             }
             result.setMessage(String.format(
-                    "部门更新 %d，停用 %d；用户更新 %d，跳过 %d",
+                    "[%s] 部门更新 %d，停用 %d；用户更新 %d，跳过 %d",
+                    cred.getName(),
                     result.getDeptUpserted(), result.getDeptDisabled(),
                     result.getUserUpserted(), result.getUserSkipped()));
             log.info("钉钉组织同步完成: {}", result.getMessage());
@@ -221,11 +240,13 @@ public class DingTalkOrgSyncService {
         return result;
     }
 
-    private void syncUsersFromDepartments(String token, List<JSONObject> remoteDepts, OrgSyncResult result)
+    private void syncUsersFromDepartments(String token, List<JSONObject> remoteDepts, OrgSyncResult result,
+                                          String defaultRole)
             throws IOException {
         Set<String> processedUserIds = new HashSet<>();
         int upserted = 0;
         int skipped = 0;
+        String role = StringUtils.hasText(defaultRole) ? defaultRole : AppPermissionUtil.ROLE_USER;
         for (JSONObject dept : remoteDepts) {
             Long deptId = dept.getLong("dept_id");
             if (deptId == null) {
@@ -245,7 +266,7 @@ public class DingTalkOrgSyncService {
                             detail = full;
                         }
                     }
-                    if (upsertUserFromDingTalk(detail)) {
+                    if (upsertUserFromDingTalk(detail, role)) {
                         upserted++;
                     } else {
                         skipped++;
@@ -267,7 +288,7 @@ public class DingTalkOrgSyncService {
     /**
      * @return true 表示新建或更新成功
      */
-    private boolean upsertUserFromDingTalk(JSONObject detail) {
+    private boolean upsertUserFromDingTalk(JSONObject detail, String defaultRole) {
         String userid = detail.getString("userid");
         if (!StringUtils.hasText(userid)) {
             return false;
@@ -301,7 +322,7 @@ public class DingTalkOrgSyncService {
             user.setUsername(username);
             user.setPassword(BCrypt.hashpw(UUID.randomUUID().toString(), BCrypt.gensalt()));
             user.setNickname(StringUtils.hasText(name) ? name : username);
-            user.setRole(AppPermissionUtil.ROLE_USER);
+            user.setRole(StringUtils.hasText(defaultRole) ? defaultRole : AppPermissionUtil.ROLE_USER);
             user.setAppPermissions("receipt");
             user.setStatus(1);
             user.setDingtalkUserid(userid);
@@ -375,10 +396,33 @@ public class DingTalkOrgSyncService {
                 .eq(SysUser::getUsername, username).last("LIMIT 1"));
     }
 
-    private String getAppAccessToken() throws IOException {
+    private DingtalkOrgCredential resolveCredential(String orgKey) {
+        if (!StringUtils.hasText(orgKey) || "primary".equalsIgnoreCase(orgKey.trim())) {
+            return orgRegistry.primary();
+        }
+        final String normalized = orgKey.trim();
+        if ("secondary".equalsIgnoreCase(normalized)
+                || "hcr".equalsIgnoreCase(normalized)
+                || "gongcheng".equalsIgnoreCase(normalized)) {
+            return orgRegistry.secondary().orElseThrow(() ->
+                    new RuntimeException("未启用第二组织（dingtalk.secondary），无法同步共成通讯录"));
+        }
+        java.util.Optional<DingtalkOrgCredential> byClient = orgRegistry.findByClientId(normalized);
+        if (byClient.isPresent()) {
+            return byClient.get();
+        }
+        for (DingtalkOrgCredential c : orgRegistry.allConfigured()) {
+            if (normalized.equalsIgnoreCase(c.getKey())) {
+                return c;
+            }
+        }
+        throw new RuntimeException("未知钉钉组织: " + normalized);
+    }
+
+    private String getAppAccessToken(DingtalkOrgCredential cred) throws IOException {
         JSONObject body = new JSONObject();
-        body.put("appKey", clientId);
-        body.put("appSecret", clientSecret);
+        body.put("appKey", cred.getClientId());
+        body.put("appSecret", cred.getClientSecret());
         Request request = new Request.Builder()
                 .url(APP_TOKEN_URL)
                 .post(RequestBody.create(body.toJSONString(), JSON_TYPE))
@@ -402,26 +446,15 @@ public class DingTalkOrgSyncService {
         JSONObject body = new JSONObject();
         body.put("dept_id", deptId);
         String url = LIST_SUB_URL + "?access_token=" + urlEncode(accessToken);
-        Request request = new Request.Builder()
-                .url(url)
-                .post(RequestBody.create(body.toJSONString(), JSON_TYPE))
-                .addHeader("Content-Type", "application/json")
-                .build();
-        try (Response response = httpClient.newCall(request).execute()) {
-            String resp = response.body() != null ? response.body().string() : "";
-            JSONObject json = JSON.parseObject(resp);
-            if (json == null || json.getIntValue("errcode") != 0) {
-                throw new IOException("department/listsub 失败: " + resp);
+        JSONObject json = postDingTalkApi(url, body, "department/listsub");
+        JSONArray result = json.getJSONArray("result");
+        List<JSONObject> list = new ArrayList<>();
+        if (result != null) {
+            for (int i = 0; i < result.size(); i++) {
+                list.add(result.getJSONObject(i));
             }
-            JSONArray result = json.getJSONArray("result");
-            List<JSONObject> list = new ArrayList<>();
-            if (result != null) {
-                for (int i = 0; i < result.size(); i++) {
-                    list.add(result.getJSONObject(i));
-                }
-            }
-            return list;
         }
+        return list;
     }
 
     /** 分页获取部门下用户详情（topapi/v2/user/list） */
@@ -435,35 +468,24 @@ public class DingTalkOrgSyncService {
             body.put("cursor", cursor);
             body.put("size", USER_PAGE_SIZE);
             String url = USER_LIST_URL + "?access_token=" + urlEncode(accessToken);
-            Request request = new Request.Builder()
-                    .url(url)
-                    .post(RequestBody.create(body.toJSONString(), JSON_TYPE))
-                    .addHeader("Content-Type", "application/json")
-                    .build();
-            try (Response response = httpClient.newCall(request).execute()) {
-                String resp = response.body() != null ? response.body().string() : "";
-                JSONObject json = JSON.parseObject(resp);
-                if (json == null || json.getIntValue("errcode") != 0) {
-                    throw new IOException("user/list 失败 deptId=" + deptId + ": " + resp);
-                }
-                JSONObject result = json.getJSONObject("result");
-                if (result == null) {
-                    break;
-                }
-                JSONArray list = result.getJSONArray("list");
-                if (list != null) {
-                    for (int i = 0; i < list.size(); i++) {
-                        JSONObject item = list.getJSONObject(i);
-                        if (item != null) {
-                            all.add(item);
-                        }
+            JSONObject json = postDingTalkApi(url, body, "user/list deptId=" + deptId);
+            JSONObject result = json.getJSONObject("result");
+            if (result == null) {
+                break;
+            }
+            JSONArray list = result.getJSONArray("list");
+            if (list != null) {
+                for (int i = 0; i < list.size(); i++) {
+                    JSONObject item = list.getJSONObject(i);
+                    if (item != null) {
+                        all.add(item);
                     }
                 }
-                hasMore = result.getBooleanValue("has_more");
-                if (hasMore) {
-                    Long next = result.getLong("next_cursor");
-                    cursor = next != null ? next : cursor + USER_PAGE_SIZE;
-                }
+            }
+            hasMore = result.getBooleanValue("has_more");
+            if (hasMore) {
+                Long next = result.getLong("next_cursor");
+                cursor = next != null ? next : cursor + USER_PAGE_SIZE;
             }
         }
         return all;
@@ -473,18 +495,80 @@ public class DingTalkOrgSyncService {
         JSONObject body = new JSONObject();
         body.put("userid", userid);
         String url = USER_GET_URL + "?access_token=" + urlEncode(accessToken);
-        Request request = new Request.Builder()
-                .url(url)
-                .post(RequestBody.create(body.toJSONString(), JSON_TYPE))
-                .addHeader("Content-Type", "application/json")
-                .build();
-        try (Response response = httpClient.newCall(request).execute()) {
-            String resp = response.body() != null ? response.body().string() : "";
-            JSONObject json = JSON.parseObject(resp);
-            if (json == null || json.getIntValue("errcode") != 0) {
-                throw new IOException("user/get 失败 userid=" + userid + ": " + resp);
+        JSONObject json = postDingTalkApi(url, body, "user/get userid=" + userid);
+        return json.getJSONObject("result");
+    }
+
+    /**
+     * 带 QPS 间隔与限流重试的钉钉 open API 调用。
+     * errcode=88 / sub_code=90018 时指数退避重试。
+     */
+    private JSONObject postDingTalkApi(String url, JSONObject body, String apiLabel) throws IOException {
+        IOException lastError = null;
+        for (int attempt = 1; attempt <= API_MAX_ATTEMPTS; attempt++) {
+            awaitApiSlot();
+            Request request = new Request.Builder()
+                    .url(url)
+                    .post(RequestBody.create(body.toJSONString(), JSON_TYPE))
+                    .addHeader("Content-Type", "application/json")
+                    .build();
+            try (Response response = httpClient.newCall(request).execute()) {
+                String resp = response.body() != null ? response.body().string() : "";
+                JSONObject json = JSON.parseObject(resp);
+                if (json != null && json.getIntValue("errcode") == 0) {
+                    return json;
+                }
+                if (isQpsLimited(json) && attempt < API_MAX_ATTEMPTS) {
+                    long delayMs = API_RETRY_BASE_DELAY_MS * (1L << (attempt - 1));
+                    log.warn("钉钉接口限流, 第 {} 次重试 {}ms 后继续: {} -> {}",
+                            attempt, delayMs, apiLabel, resp);
+                    sleepQuietly(delayMs);
+                    continue;
+                }
+                lastError = new IOException(apiLabel + " 失败: " + resp);
+                break;
+            } catch (IOException e) {
+                lastError = e;
+                if (attempt < API_MAX_ATTEMPTS) {
+                    long delayMs = API_RETRY_BASE_DELAY_MS * (1L << (attempt - 1));
+                    log.warn("钉钉接口网络异常, 第 {} 次重试 {}ms 后继续: {}",
+                            attempt, delayMs, apiLabel, e);
+                    sleepQuietly(delayMs);
+                    continue;
+                }
             }
-            return json.getJSONObject("result");
+        }
+        throw lastError != null ? lastError : new IOException(apiLabel + " 失败");
+    }
+
+    private void awaitApiSlot() throws IOException {
+        synchronized (apiRateLock) {
+            long now = System.currentTimeMillis();
+            long waitMs = lastApiCallAtMs + API_MIN_INTERVAL_MS - now;
+            if (waitMs > 0) {
+                sleepQuietly(waitMs);
+            }
+            lastApiCallAtMs = System.currentTimeMillis();
+        }
+    }
+
+    private static boolean isQpsLimited(JSONObject json) {
+        if (json == null) {
+            return false;
+        }
+        if (json.getIntValue("errcode") == 88) {
+            return true;
+        }
+        String msg = json.getString("errmsg");
+        return msg != null && (msg.contains("QPS") || msg.contains("flow control") || msg.contains("90018"));
+    }
+
+    private static void sleepQuietly(long ms) throws IOException {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("钉钉接口调用被中断", e);
         }
     }
 

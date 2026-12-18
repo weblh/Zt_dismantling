@@ -43,10 +43,12 @@ export function listDeptOptions() {
   });
 }
 
-export function syncDeptsFromDingTalk(syncUsers = true) {
+/** @param org primary=主组织；secondary/hcr/gongcheng=共成第二组织 */
+export function syncDeptsFromDingTalk(syncUsers = true, org?: string) {
   return request<OrgSyncResult>({
     url: '/depts/sync',
     method: 'post',
-    params: { syncUsers },
+    params: { syncUsers, org },
+    timeout: 180000,
   });
 }

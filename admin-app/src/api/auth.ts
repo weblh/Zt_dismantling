@@ -30,6 +30,14 @@ export function logout() {
   return request<null>({ url: '/auth/logout', method: 'get' });
 }
 
+export interface DingtalkOrgItem {
+  key: string;
+  name: string;
+  clientId: string;
+  corpId: string;
+  primary?: boolean;
+}
+
 export function getDingtalkQrConfig() {
   return request<{
     clientId: string;
@@ -37,10 +45,11 @@ export function getDingtalkQrConfig() {
     state: string;
     redirectUri: string;
     authUrl: string;
+    orgs?: DingtalkOrgItem[];
   }>({ url: '/auth/dingtalk/qr-config', method: 'get' });
 }
 
-export function dingtalkQrCallback(data: { code: string; state?: string }) {
+export function dingtalkQrCallback(data: { code: string; state?: string; clientId?: string }) {
   return request<LoginResult>({
     url: '/auth/dingtalk/qr-callback',
     method: 'post',
@@ -48,7 +57,7 @@ export function dingtalkQrCallback(data: { code: string; state?: string }) {
   });
 }
 
-export function dingtalkFreeLogin(data: { authCode: string }) {
+export function dingtalkFreeLogin(data: { authCode: string; corpId?: string }) {
   return request<LoginResult>({
     url: '/auth/dingtalk/free-login',
     method: 'post',

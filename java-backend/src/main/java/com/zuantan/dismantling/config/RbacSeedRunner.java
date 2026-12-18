@@ -68,6 +68,7 @@ public class RbacSeedRunner implements ApplicationRunner {
 
     private void seedRoles() {
         ensureRole(AppPermissionUtil.ROLE_SUPER_ADMIN, "超级管理员", "拥有全部菜单与权限");
+        ensureRole(AppPermissionUtil.ROLE_GONGCHENG, "共成用户", "广州华翔共成 / HCR 第二组织默认角色");
         ensureRole(AppPermissionUtil.ROLE_USER, "普通用户", "默认业务菜单");
         ensureRole(AppPermissionUtil.ROLE_INSPECTOR, "查验员", "偏生产/查验相关菜单");
         // 付款申请审批岗位（与 biz_process_assignee 角色码一致；人员绑定由 DatabaseMigrationRunner 挂超管）
@@ -180,8 +181,9 @@ public class RbacSeedRunner implements ApplicationRunner {
         systemMenuIds.add(menu(system, "组织架构", "/system/org", "ApartmentOutlined", "M", 2));
         systemMenuIds.add(menu(system, "角色权限", "/system/roles", "SafetyCertificateOutlined", "M", 3));
         systemMenuIds.add(menu(system, "菜单管理", "/system/menus", "AppstoreOutlined", "M", 4));
-        systemMenuIds.add(menu(system, "字典管理", "/system/dicts", "TagOutlined", "M", 5));
-        systemMenuIds.add(menu(system, "回收站", "/system/recycle-bin", "DeleteOutlined", "M", 6));
+        systemMenuIds.add(menu(system, "共成权限配置", "/system/gongcheng-permissions", "SafetyCertificateOutlined", "M", 5));
+        systemMenuIds.add(menu(system, "字典管理", "/system/dicts", "TagOutlined", "M", 6));
+        systemMenuIds.add(menu(system, "回收站", "/system/recycle-bin", "DeleteOutlined", "M", 7));
         allMenuIds.addAll(systemMenuIds);
 
         // USER / INSPECTOR：全部业务菜单（不含系统管理）；超管不靠关联表
@@ -213,8 +215,9 @@ public class RbacSeedRunner implements ApplicationRunner {
         ensureChild(system.getId(), "组织架构", "/system/org", "ApartmentOutlined", 2);
         ensureChild(system.getId(), "角色权限", "/system/roles", "SafetyCertificateOutlined", 3);
         ensureChild(system.getId(), "菜单管理", "/system/menus", "AppstoreOutlined", 4);
-        ensureChild(system.getId(), "字典管理", "/system/dicts", "TagOutlined", 5);
-        ensureChild(system.getId(), "回收站", "/system/recycle-bin", "DeleteOutlined", 6);
+        ensureChild(system.getId(), "共成权限配置", "/system/gongcheng-permissions", "SafetyCertificateOutlined", 5);
+        ensureChild(system.getId(), "字典管理", "/system/dicts", "TagOutlined", 6);
+        ensureChild(system.getId(), "回收站", "/system/recycle-bin", "DeleteOutlined", 7);
     }
 
     /** 已有菜单库时，补齐「询价」目录与列表页，并授权普通角色 */

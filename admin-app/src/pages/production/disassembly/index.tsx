@@ -376,10 +376,16 @@ export default function Disassembly() {
   }, [searchValue, keyword]);
 
 
-  const loadWeighingEntryOptions = async (keyword?: string) => {
+  const loadWeighingEntryOptions = async (keepCode?: string, keyword?: string) => {
     setEntryOptionsLoading(true);
     try {
-      const rows = await loadWeighingSelectableRows({ keyword });
+      const keep = (keepCode ?? editing?.entryCode)?.trim() || '';
+      const rows = await loadWeighingSelectableRows({
+        keyword,
+        keepEntryCode: keep || undefined,
+        excludeUsedBizKey: BIZ_KEY,
+        extraUsedCodes: dataSource.map((r) => String(r.entryCode || '').trim()).filter(Boolean),
+      });
       const map = new Map<string, WeighingEntryOption>();
       rows.forEach((row) => {
         const opt = toWeighingOption(row);
@@ -394,12 +400,17 @@ export default function Disassembly() {
   };
 
   const entrySearchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const handleEntrySearch = useCallback((kw: string) => {
-    if (entrySearchTimer.current) clearTimeout(entrySearchTimer.current);
-    entrySearchTimer.current = setTimeout(() => {
-      void loadWeighingEntryOptions(kw.trim() || undefined);
-    }, 300);
-  }, []);
+  const handleEntrySearch = useCallback(
+    (kw: string) => {
+      if (entrySearchTimer.current) clearTimeout(entrySearchTimer.current);
+      entrySearchTimer.current = setTimeout(() => {
+        void loadWeighingEntryOptions(editing?.entryCode, kw.trim() || undefined);
+      }, 300);
+    },
+    // loadWeighingEntryOptions 每次渲染新建；仅随编辑编号变化重建搜索防抖
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [editing?.entryCode],
+  );
 
   const entrySelectOptions = useMemo(() => {
     const list = [...weighingEntryOptions];
@@ -453,7 +464,7 @@ export default function Disassembly() {
       });
       setPhotoFileList(urlsToFileList(record.photos));
       setAddModalOpen(true);
-      if (mode === 'edit') void loadWeighingEntryOptions();
+      if (mode === 'edit') void loadWeighingEntryOptions(record.entryCode);
     },
     [form],
   );
@@ -470,7 +481,7 @@ export default function Disassembly() {
     });
     setPhotoFileList([]);
     setAddModalOpen(true);
-    void loadWeighingEntryOptions();
+    void loadWeighingEntryOptions('');
   };
 
   const handleEdit = useCallback(
@@ -601,6 +612,21 @@ export default function Disassembly() {
     try {
       if (modalMode === 'view') return;
       const values = await form.validateFields();
+      const entryCode = String(
+        (editing ? editing.entryCode : values.entryCode) || editing?.entryCode || '',
+      ).trim();
+      const keep = editing?.entryCode?.trim() || '';
+      const duplicated =
+        !!entryCode &&
+        entryCode !== keep &&
+        (getLocalBizRows<DisassemblyItem>(BIZ_KEY).some(
+          (r) => String(r.entryCode || '').trim() === entryCode,
+        ) ||
+          dataSource.some((r) => String(r.entryCode || '').trim() === entryCode && r.id !== editing?.id));
+      if (duplicated) {
+        message.warning('该入场编号已添加过拆解，请选择其他编号');
+        return;
+      }
       const user = getStoredUser();
       const now = formatBizDateTime();
       const operator = user.nickname || user.username || '系统';
@@ -626,10 +652,7 @@ export default function Disassembly() {
       const payload = {
         ...values,
         ...upstream,
-        entryCode:
-          (editing ? editing.entryCode : values.entryCode) ||
-          editing?.entryCode ||
-          `CJ${Date.now()}`,
+        entryCode: entryCode || `CJ${Date.now()}`,
         weighDate: editing
           ? editing.weighDate
           : values.weighDate?.format?.('YYYY-MM-DD') || values.weighDate || '',
@@ -977,7 +1000,9 @@ export default function Disassembly() {
                     onSearch={handleEntrySearch}
                     onChange={handleEntryCodeChange}
                     notFoundContent={
-                      entryOptionsLoading ? '加载中…' : '暂无过磅查验编号，可输入编号搜索'
+                      entryOptionsLoading
+                        ? '加载中…'
+                        : '暂无可选编号（可输入搜索；已添加过的不可再选）'
                     }
                   />
                 </Form.Item>

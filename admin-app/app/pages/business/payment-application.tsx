@@ -1,11 +1,13 @@
 import { Button, Pagination, Spin, message } from 'antd';
+import { PlusOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import { syncJdyPaymentApplication } from '@/api/jdy';
 import H5ListCard from '@app/components/H5ListCard';
 import H5ListToolbar from '@app/components/H5ListToolbar';
+import H5Fab from '@app/components/H5Fab';
 import { fmtNum, statusTag, useH5BizList } from '@app/hooks/useH5BizList';
 import { buildH5BizMoreItems } from '@app/utils/h5BizOps';
-import { h5OpenDetail } from '@app/utils/h5Nav';
+import { h5OpenDetail, h5OpenForm } from '@app/utils/h5Nav';
 
 type Item = {
   id: number;
@@ -24,9 +26,15 @@ type Item = {
   currentHandler: string;
   submitTime: string;
   updateTime: string;
+  paymentReceipt?: string | string[];
   details?: unknown[];
   [key: string]: unknown;
 };
+
+function hasReceipt(v: unknown) {
+  if (Array.isArray(v)) return v.some((x) => String(x || '').trim());
+  return String(v ?? '').trim().length > 0;
+}
 
 function mapRow(r: Record<string, unknown>): Item {
   return {
@@ -47,6 +55,7 @@ function mapRow(r: Record<string, unknown>): Item {
     currentHandler: String(r.currentHandler || ''),
     submitTime: String(r.submitTime || ''),
     updateTime: String(r.updateTime || ''),
+    paymentReceipt: r.paymentReceipt as string | string[] | undefined,
     details: Array.isArray(r.details) ? r.details : [],
   };
 }
@@ -74,8 +83,10 @@ export default function H5PaymentApplicationPage() {
   });
 
   return (
-    <div className="h5-page">
-      <div className="h5-tip">付款申请与电脑端共用同一数据。手机可查、可看流程；「同步」仅拉取简道云；新建完整单据请用电脑端。</div>
+    <div className="h5-page h5-page--with-fab">
+      <div className="h5-tip">
+        付款申请与电脑端共用同一数据。手机可勾选未结账发起结账提交；「同步」仅拉取简道云。
+      </div>
       <H5ListToolbar
         placeholder="搜索申请人 / 收款单位 / 金额"
         searchValue={list.searchValue}
@@ -106,6 +117,7 @@ export default function H5PaymentApplicationPage() {
                 <>
                   {processTag(item.processStatus)}
                   {item.currentNode ? statusTag(item.currentNode, 'info') : null}
+                  {hasReceipt(item.paymentReceipt) ? statusTag('有凭证', 'success') : null}
                 </>
               }
               fields={[
@@ -156,6 +168,14 @@ export default function H5PaymentApplicationPage() {
           />
         </div>
       ) : null}
+
+      <H5Fab
+        icon={<PlusOutlined />}
+        label="结账提交"
+        onClick={() =>
+          h5OpenForm(navigate, '/business/payment-application', { title: '结账提交' })
+        }
+      />
     </div>
   );
 }

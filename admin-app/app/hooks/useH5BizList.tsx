@@ -21,6 +21,8 @@ type Options<T> = {
   overwriteLocalOnSync?: boolean;
   /** 默认排序（传给后端全量排序） */
   defaultSort?: { key: string; order: 'ascend' | 'descend' };
+  /** 分字段筛选，对全量本库生效（与 PC 表头筛选同格式） */
+  filters?: Array<{ field: string; op: string; value: string }>;
 };
 
 function rowId(r: { id?: number | string; dataId?: string; key?: string }) {
@@ -39,7 +41,9 @@ export function useH5BizList<T extends { id?: number | string; dataId?: string; 
     mergeLocal = true,
     overwriteLocalOnSync = false,
     defaultSort,
+    filters,
   } = options;
+  const filtersKey = filters?.length ? JSON.stringify(filters) : '';
   const [searchValue, setSearchValue] = useState('');
   const [keyword, setKeyword] = useState('');
   const [dataSource, setDataSource] = useState<T[]>([]);
@@ -74,6 +78,7 @@ export function useH5BizList<T extends { id?: number | string; dataId?: string; 
             keyword: keyword || undefined,
             sortField: defaultSort?.key,
             sortOrder: defaultSort?.order,
+            filters: filtersKey || undefined,
           });
           if (cancelled) return;
           const remoteRaw = (res.data?.records || []) as Record<string, unknown>[];
@@ -88,6 +93,24 @@ export function useH5BizList<T extends { id?: number | string; dataId?: string; 
           if (keyword) {
             const kw = keyword.toLowerCase();
             localRaw = localRaw.filter((row) => JSON.stringify(row).toLowerCase().includes(kw));
+          }
+          if (filters?.length) {
+            localRaw = localRaw.filter((row) =>
+              filters.every((f) => {
+                const raw = row[f.field];
+                const val = raw == null ? '' : String(raw);
+                if (f.op === 'eq') {
+                  if (f.field === 'settlementStatus') {
+                    const settled = val === 'settled' || val === '已结账';
+                    if (f.value === 'settled' || f.value === '已结账') return settled;
+                    if (f.value === 'unsettled' || f.value === '未结账') return !settled;
+                  }
+                  return val === f.value;
+                }
+                if (f.op === 'contains') return val.toLowerCase().includes(f.value.toLowerCase());
+                return true;
+              }),
+            );
           }
           // 本地行也走 mapRow，保证 /images 等字段与远端归一化一致
           const local = (
@@ -129,7 +152,17 @@ export function useH5BizList<T extends { id?: number | string; dataId?: string; 
     };
     // mapRow 由各页用模块级函数传入，保持稳定
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bizKey, pageNo, pageSize, keyword, reloadKey, mergeLocal, defaultSort?.key, defaultSort?.order]);
+  }, [
+    bizKey,
+    pageNo,
+    pageSize,
+    keyword,
+    reloadKey,
+    mergeLocal,
+    defaultSort?.key,
+    defaultSort?.order,
+    filtersKey,
+  ]);
 
   const handleSearch = (value?: string) => {
     setPageNo(1);

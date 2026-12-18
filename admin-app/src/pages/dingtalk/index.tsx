@@ -246,9 +246,25 @@ export default function DingtalkDataPage() {
                 <Tag color={status?.connected ? 'green' : 'default'}>
                   {status?.connected ? '已连接' : '未连接'}
                 </Tag>
+                {status?.message ? (
+                  <span style={{ marginLeft: 8, color: '#888', fontSize: 12 }}>{status.message}</span>
+                ) : null}
               </div>
               <div>Client ID：{status?.clientId || '未配置'}</div>
               <div>配置状态：{status?.configured ? '已配置' : '未配置'}</div>
+              {status?.orgs && status.orgs.length > 0 ? (
+                <div>
+                  {status.orgs.map((o) => (
+                    <div key={o.key} style={{ fontSize: 12, color: '#666', marginTop: 4 }}>
+                      <Tag color={o.connected ? 'green' : 'default'} style={{ marginRight: 6 }}>
+                        {o.connected ? '已连' : '未连'}
+                      </Tag>
+                      {o.name}
+                      {o.primary ? '（主）' : ''} · {o.clientId}
+                    </div>
+                  ))}
+                </div>
+              ) : null}
               <Space>
                 <Button
                   type="primary"

@@ -40,17 +40,20 @@ import QrPhotoUpload from '@/components/QrPhotoUpload';
 import { printPaymentApplication } from '@/utils/printPaymentApplication';
 import { matchesUserName } from '@/pages/workbench/mapFlowItem';
 import { isProcessingStatus } from '@/pages/workbench/types';
-import { collectUploadImages, urlsToUploadFileList } from '@/utils/h5Upload';
+import { collectUploadImages, resolvePersistableImageUrl, urlsToUploadFileList } from '@/utils/h5Upload';
+import { cosUrl } from '@/config/api';
 
 function resolveLocalImage(url?: string): string {
   if (!url) return '';
-  if (/^(https?:|data:|blob:)/i.test(url)) return url;
-  // /images/** 由站点根 nginx→后端提供，勿拼 Vite BASE（议价 /bargain-web 会 404）
-  if (url.startsWith('/images/')) {
-    return url;
+  const raw = String(url).trim();
+  if (!raw) return '';
+  // COS / /images / 绝对地址统一归一，避免 H5 上看不到转账凭证
+  const viaCos = cosUrl(raw) || resolvePersistableImageUrl(raw) || raw;
+  if (/^(https?:|data:|blob:)/i.test(viaCos) || viaCos.startsWith('/images/')) {
+    return viaCos;
   }
   const base = (import.meta.env.BASE_URL || '/').replace(/\/$/, '');
-  return url.startsWith('/') ? `${base}${url}` : url;
+  return viaCos.startsWith('/') ? `${base}${viaCos}` : viaCos;
 }
 
 function ImageStack({ urls }: { urls?: string[] | string }) {
@@ -581,17 +584,55 @@ export default function PaymentDetailDrawer({
       </Row>
 
       <div style={{ margin: '4px 0 10px', fontWeight: 500, color: '#595959' }}>付款明细</div>
-      <Table
-        rowKey="key"
-        size="small"
-        bordered
-        pagination={false}
-        scroll={{ x: 2600 }}
-        columns={detailColumns}
-        dataSource={detailRows}
-        locale={{ emptyText: '暂无付款明细' }}
-        style={{ marginBottom: 16 }}
-      />
+      {isMobile || asPage ? (
+        <div style={{ marginBottom: 16 }}>
+          {detailRows.length === 0 ? (
+            <div style={{ color: '#999', padding: '12px 0' }}>暂无付款明细</div>
+          ) : (
+            detailRows.map((d, i) => (
+              <div
+                key={d.key ?? i}
+                style={{
+                  border: '1px solid #f0f0f0',
+                  borderRadius: 8,
+                  padding: 12,
+                  marginBottom: 8,
+                  background: '#fafafa',
+                }}
+              >
+                <div style={{ fontWeight: 600, marginBottom: 8 }}>
+                  {d.serialNo ?? i + 1}. {d.plateNo || '无车牌'} · {d.vehicleVin || '—'}
+                </div>
+                <Row gutter={[8, 6]} style={{ fontSize: 13, color: '#595959' }}>
+                  <Col span={12}>过磅：{display(d.overweightDate)}</Col>
+                  <Col span={12}>供应商：{display(d.supplier)}</Col>
+                  <Col span={12}>吨位：{display(d.tonnage)}</Col>
+                  <Col span={12}>单价：{display(d.unitPrice)}</Col>
+                  <Col span={12}>铁/铁圈：{display(d.iron)}</Col>
+                  <Col span={12}>铝/铝圈：{display(d.aluminum)}</Col>
+                  <Col span={12}>扣铁圈：{display(d.deductIronRing)}</Col>
+                  <Col span={12}>总价：{display(d.totalPrice)}</Col>
+                  <Col span={12}>三元：{display(d.ternary)}</Col>
+                  <Col span={12}>电瓶：{display(d.battery)}</Col>
+                  {d.remark ? <Col span={24}>备注：{display(d.remark)}</Col> : null}
+                </Row>
+              </div>
+            ))
+          )}
+        </div>
+      ) : (
+        <Table
+          rowKey="key"
+          size="small"
+          bordered
+          pagination={false}
+          scroll={{ x: 2600 }}
+          columns={detailColumns}
+          dataSource={detailRows}
+          locale={{ emptyText: '暂无付款明细' }}
+          style={{ marginBottom: 16 }}
+        />
+      )}
 
       <Row gutter={24}>
         <Col xs={24} sm={6}>
@@ -673,14 +714,14 @@ export default function PaymentDetailDrawer({
           </FieldBlock>
         </Col>
         <Col xs={24} sm={canUpload ? 12 : 6}>
-          <FieldBlock label="付款回执单">
+          <FieldBlock label="转账凭证 / 付款回执单">
             {canUpload ? (
               <QrPhotoUpload
                 fileList={receiptFileList}
                 onFiles={setReceiptFileList}
-                label="拍照/选择回执单"
+                label="拍照/选择转账凭证"
                 active={open && canUpload}
-                title="付款回执单上传"
+                title="转账凭证上传"
                 bizKey="payment-application-receipt"
               />
             ) : (

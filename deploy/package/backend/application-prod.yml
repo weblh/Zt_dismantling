@@ -37,6 +37,17 @@ dingtalk:
     auto-start: ${DINGTALK_AUTO_START:true}
   corp-id: ${DINGTALK_CORP_ID:dingcb1f88f31ec617c6f5bf40eda33b7ba0}
   agent-id: ${DINGTALK_AGENT_ID:${JDY_AGENT_ID:4699470741}}
+  # 第二组织（华翔共成HCR），与主组织并存
+  secondary:
+    enabled: ${DINGTALK_SECONDARY_ENABLED:true}
+    key: hcr
+    name: 华翔共成HCR
+    app-id: ${DINGTALK_SECONDARY_APP_ID:7d06232c-ca26-41c4-abd4-a4ba51db6676}
+    client-id: ${DINGTALK_SECONDARY_CLIENT_ID:dingu7hmfyoqty2c59py}
+    client-secret: ${DINGTALK_SECONDARY_CLIENT_SECRET:dv9FTmFKcTckDAl2yQnl88AX8905pZMn1NXjTcVMpSTja35fcNi9C4fcYzixj1lf}
+    corp-id: ${DINGTALK_SECONDARY_CORP_ID:dinged14c00f0e0daff8f2c783f7214b6d69}
+    agent-id: ${DINGTALK_SECONDARY_AGENT_ID:5197146248}
+    stream-enabled: ${DINGTALK_SECONDARY_STREAM_ENABLED:true}
   login:
     # 线上登录页：https://hxgc.cc/login（须与钉钉开放平台「登录回调」一致）
     redirect-uri: ${DINGTALK_LOGIN_REDIRECT:https://hxgc.cc/login}

@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { DatePicker } from 'antd';
-import { ReloadOutlined } from '@ant-design/icons';
+import { DatePicker, message } from 'antd';
+import { ReloadOutlined, SyncOutlined } from '@ant-design/icons';
 import type { Dayjs } from 'dayjs';
 import { useLocation } from 'react-router-dom';
 import {
   getDigitalDashboard,
+  syncPricingMirror,
   type DashboardKpiCard,
   type PartStats,
   type ProductionSummary,
@@ -72,10 +73,13 @@ export default function MobileScreen() {
     return 'all';
   }, [location.pathname]);
   const isReceiptOnly = dashboardSource === 'receipt';
+  /** 仅合屏展示「同步议价」按钮（与 PC 大屏一致） */
+  const showPricingSync = !isBargainApp() && !isReceiptOnly;
   const [datePreset, setDatePreset] = useState<DateRangePreset>('thisYear');
   const [customRange, setCustomRange] = useState<[Dayjs, Dayjs] | null>(null);
   const [rangeLabel, setRangeLabel] = useState('今年');
   const [loading, setLoading] = useState(false);
+  const [syncing, setSyncing] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [kpiCards, setKpiCards] = useState<DashboardKpiCard[]>(emptyKpi);
   const [productionSummary, setProductionSummary] = useState<ProductionSummary>({
@@ -185,6 +189,31 @@ export default function MobileScreen() {
     return () => clearInterval(timer);
   }, [load, datePreset]);
 
+  const handleSyncPricingMirror = async () => {
+    if (syncing) return;
+    setSyncing(true);
+    const hide = message.loading('正在从议价库同步到合屏…', 0);
+    try {
+      const res = await syncPricingMirror();
+      const data = res.data;
+      hide();
+      if (data?.ok === false) {
+        message.error(data.message || '同步失败');
+        return;
+      }
+      message.success(
+        data?.message
+          || `同步完成：更新 ${data?.upserted ?? 0} 条，清理 ${data?.deletedOrphans ?? 0} 条`,
+      );
+      await load();
+    } catch {
+      hide();
+      // 失败提示由 request 拦截器统一弹出
+    } finally {
+      setSyncing(false);
+    }
+  };
+
   const salesHero = useMemo(() => {
     const found = kpiCards.find((k) => k.title === '销售金额');
     if (found) return found;
@@ -236,6 +265,18 @@ export default function MobileScreen() {
               size="small"
               className="m-screen__range"
             />
+          )}
+          {showPricingSync && (
+            <button
+              type="button"
+              className="m-screen__sync"
+              onClick={handleSyncPricingMirror}
+              disabled={syncing || loading}
+              title="从议价库同步到合屏"
+            >
+              <SyncOutlined spin={syncing} />
+              <span>{syncing ? '同步中' : '同步议价'}</span>
+            </button>
           )}
           <button type="button" className="m-screen__refresh" onClick={() => load()} aria-label="刷新">
             <ReloadOutlined spin={loading} />

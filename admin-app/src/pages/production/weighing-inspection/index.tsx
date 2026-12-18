@@ -50,6 +50,7 @@ import {
   type ImportMode,
   exportListRows,
   mergeImportedRows,
+  normalizeExcelDateCell,
 } from '@/utils/excelIo';
 import { fetchAllFilteredBizRows } from '@/utils/fetchAllFilteredBizRows';
 import { getJdyBusinessData, syncJdyWeighingInspection, updateWeighingSyncStatus } from '@/api/jdy';
@@ -64,6 +65,7 @@ import { useServerListQuery } from '@/hooks/useServerListQuery';
 import { getPageListConfig, setPageSearchFieldKeys } from '@/utils/listUiConfig';
 import { loadMergedBizRows } from '@/utils/loadMergedBizRows';
 import { compareSelectableNewestFirst, entryCodeOf } from '@/utils/productionChainData';
+import { parseBizDate, toBizDateString } from '@/utils/bizDate';
 import dayjs from 'dayjs';
 import type { FieldFilterOp } from '@/utils/fieldFilterOps';
 
@@ -73,9 +75,9 @@ const PAGE_LIST_KEY = 'production.weighing-inspection';
 const WEIGHING_EXCEL_COLUMNS: ExcelColumn[] = [
   { key: 'code', title: '编号' },
   { key: 'negotiation', title: '销户/议价' },
-  { key: 'weighDate', title: '过磅日期' },
+  { key: 'weighDate', title: '过磅日期', importParse: (raw) => normalizeExcelDateCell(raw) },
   { key: 'plateNumber', title: '车牌号' },
-  { key: 'returnDate', title: '回车日期' },
+  { key: 'returnDate', title: '回车日期', importParse: (raw) => normalizeExcelDateCell(raw) },
   { key: 'vehicleType', title: '车辆类型' },
   { key: 'vehicleModel', title: '车辆型号' },
   { key: 'supplier', title: '供应商' },
@@ -161,9 +163,7 @@ function toReceiptPlateOption(row: Record<string, unknown>): ReceiptPlateOption 
 }
 
 function parseReceiptDate(val: unknown) {
-  if (!val) return undefined;
-  const d = dayjs(String(val));
-  return d.isValid() ? d : undefined;
+  return parseBizDate(val);
 }
 
 /** 过磅同步 type：√→收车/销户，×→议价 */
@@ -209,9 +209,9 @@ interface WeighingInspectionItem {
 const FILTER_FIELDS = [
   { key: 'code', label: '编号' },
   { key: 'negotiation', label: '销户/议价' },
-  { key: 'weighDate', label: '过磅日期' },
+  { key: 'weighDate', label: '过磅日期', inputType: 'date' as const },
   { key: 'plateNumber', label: '车牌号' },
-  { key: 'returnDate', label: '回车日期' },
+  { key: 'returnDate', label: '回车日期', inputType: 'date' as const },
   { key: 'vehicleType', label: '车辆类型' },
   { key: 'vehicleModel', label: '车辆型号' },
   { key: 'supplier', label: '供应商' },
@@ -270,9 +270,19 @@ const baseColumns: ColumnsType<WeighingInspectionItem> = [
       </span>
     ),
   },
-  { title: <span style={{ whiteSpace: 'nowrap' }}>过磅日期</span>, dataIndex: 'weighDate', width: 110 },
+  {
+    title: <span style={{ whiteSpace: 'nowrap' }}>过磅日期</span>,
+    dataIndex: 'weighDate',
+    width: 110,
+    render: (v: string) => toBizDateString(v) || v || '',
+  },
   { title: <span style={{ whiteSpace: 'nowrap' }}>车牌号</span>, dataIndex: 'plateNumber', width: 130 },
-  { title: <span style={{ whiteSpace: 'nowrap' }}>回车日期</span>, dataIndex: 'returnDate', width: 110 },
+  {
+    title: <span style={{ whiteSpace: 'nowrap' }}>回车日期</span>,
+    dataIndex: 'returnDate',
+    width: 110,
+    render: (v: string) => toBizDateString(v) || v || '',
+  },
   { title: <span style={{ whiteSpace: 'nowrap' }}>车辆类型</span>, dataIndex: 'vehicleType', width: 100 },
   { title: <span style={{ whiteSpace: 'nowrap' }}>车辆型号</span>, dataIndex: 'vehicleModel', width: 90 },
   { title: <span style={{ whiteSpace: 'nowrap' }}>供应商</span>, dataIndex: 'supplier', width: 160, ellipsis: true },
@@ -506,6 +516,11 @@ export default function WeighingInspection() {
     };
   }, [pageNo, pageSize, keyword, reloadKey, listQuery]);
 
+  // 筛选变化后清空勾选，避免残留勾选被当成「只导当前页」
+  useEffect(() => {
+    setSelectedRowKeys([]);
+  }, [keyword, listQuery]);
+
   useEffect(() => {
     const timer = setTimeout(() => {
       const next = searchValue.trim();
@@ -713,7 +728,8 @@ export default function WeighingInspection() {
     const hit = plateSelectOptions.find((o) => normalizePlate(o.value) === normalizePlate(plate));
     if (!hit) return;
     const dateVal = parseReceiptDate(hit.datetime);
-    // 仅回填回车日期/供应商等；过磅日期保持新建默认「今天」，避免被收货日带偏一天
+    // 只回填回车日期/供应商等。过磅日期保持新建时的「今天」，
+    // 禁止用收货日覆盖（旧逻辑会导致查验当天显示成昨天）。
     addForm.setFieldsValue({
       returnDate: dateVal,
       supplier: hit.supplier || undefined,
@@ -739,17 +755,11 @@ export default function WeighingInspection() {
     setEditing(record);
     const rawType = String(record.vehicleType || '').trim();
     const isKnown = KNOWN_VEHICLE_TYPES.has(rawType);
-    // 只取 YYYY-MM-DD 前缀，避免 ISO/时区串被解析偏一天
-    const toFormDate = (raw?: string) => {
-      if (!raw) return undefined;
-      const m = String(raw).trim().match(/^(\d{4}-\d{2}-\d{2})/);
-      return m ? dayjs(m[1]) : undefined;
-    };
     addForm.setFieldsValue({
       ...record,
       negotiation: mapNegotiation(record.negotiation) || '销户',
-      weighDate: toFormDate(record.weighDate),
-      returnDate: toFormDate(record.returnDate),
+      weighDate: parseBizDate(record.weighDate),
+      returnDate: parseBizDate(record.returnDate),
       vehicleType: isKnown ? rawType : '其他',
       vehicleTypeOther: isKnown || !rawType ? undefined : rawType,
       ternary: normalizeYesNoMark(record.ternary) || undefined,
@@ -958,7 +968,7 @@ export default function WeighingInspection() {
         linkedCode !== keepCode &&
         (usedWeighingCodesRef.current.has(linkedCode) ||
           getLocalBizRows<WeighingInspectionItem>(BIZ_KEY).some(
-            (r) => String(r.code || r.entryCode || '').trim() === linkedCode,
+            (r) => String(r.code || '').trim() === linkedCode,
           ) ||
           dataSource.some((r) => String(r.code || '').trim() === linkedCode && r.id !== editing?.id))
       ) {
@@ -976,9 +986,9 @@ export default function WeighingInspection() {
       const payload = {
         code: values.code || '',
         negotiation: values.negotiation || '',
-        weighDate: values.weighDate?.format?.('YYYY-MM-DD') || values.weighDate || '',
+        weighDate: toBizDateString(values.weighDate) || dayjs().format('YYYY-MM-DD'),
         plateNumber: values.plateNumber || '',
-        returnDate: values.returnDate?.format?.('YYYY-MM-DD') || values.returnDate || '',
+        returnDate: toBizDateString(values.returnDate),
         vehicleType,
         vehicleModel: values.vehicleModel || '',
         supplier: values.supplier || '',
@@ -1101,10 +1111,12 @@ export default function WeighingInspection() {
         selectedRowKeys,
         columns: WEIGHING_EXCEL_COLUMNS,
         fileName: '过磅查验',
+        expectedTotal: total,
         fetchAllRows: () =>
           fetchAllFilteredBizRows<WeighingInspectionItem>(BIZ_KEY, {
             keyword: keyword || undefined,
             ...listQuery,
+            expectedTotal: total,
           }),
       });
     } finally {
@@ -1120,9 +1132,9 @@ export default function WeighingInspection() {
     const normalized = rows.map((r) => ({
       code: String(r.code ?? ''),
       negotiation: String(r.negotiation ?? ''),
-      weighDate: String(r.weighDate ?? ''),
+      weighDate: normalizeExcelDateCell(r.weighDate) || toBizDateString(r.weighDate),
       plateNumber: String(r.plateNumber ?? ''),
-      returnDate: String(r.returnDate ?? ''),
+      returnDate: normalizeExcelDateCell(r.returnDate) || toBizDateString(r.returnDate),
       vehicleType: String(r.vehicleType ?? ''),
       vehicleModel: String(r.vehicleModel ?? ''),
       supplier: String(r.supplier ?? ''),
@@ -1219,7 +1231,13 @@ export default function WeighingInspection() {
               }}
             />
             <Button icon={<ImportOutlined />} onClick={handleImport}>导入</Button>
-            <Tooltip title={selectedRowKeys.length ? `导出勾选的 ${selectedRowKeys.length} 条` : '未勾选时导出当前筛选的全部数据'}>
+            <Tooltip
+              title={
+                selectedRowKeys.length
+                  ? `已勾选 ${selectedRowKeys.length} 条：若本页未全选则只导勾选；本页全选或未勾选则导当前筛选全部（含跨页）`
+                  : '导出当前筛选条件下的全部数据（含跨页，不限当前页）'
+              }
+            >
               <Button icon={<ExportOutlined />} loading={exporting} onClick={() => void handleExport()}>
                 {selectedRowKeys.length ? `导出(${selectedRowKeys.length})` : '导出'}
               </Button>
